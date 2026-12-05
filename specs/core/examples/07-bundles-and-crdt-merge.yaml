@@ -1,0 +1,2961 @@
+metadata:
+  version: "0.1.0"
+  version_date: "2026-12-02"
+  status: "Draft"
+  specification:
+    title: "Nitpicking Core Library (core) — Behavioral Specification"
+    location: "specs/core/SPEC.md"
+    version: "0.1.0"
+    version_date: "2026-12-02"
+
+examples:
+  - id: bundle-create-captures-durable-state-excludes-local
+    summary: "CreateBundle exports all durable Causal Tree operations including tombstones while excluding local claims and reset tokens."
+    illustrates:
+      - CORE-CRDT-001
+      - CORE-CRDT-002
+      - CORE-CRDT-006
+      - CORE-CLAIM-002
+      - CORE-CLAIM-007
+      - CORE-ENV-007
+    given:
+      workspace:
+        prefix: "APP"
+        replica_id: "replica-a-000000000001"
+        clock: "2026-12-01T12:00:05.000Z"
+        hlc:
+          physical_ms: 1796126403000
+          logical_counter: 0
+        durable_operations:
+          - op_id: "op-create-1"
+            causal_parent: null
+            replica_id: "replica-a-000000000001"
+            hlc: {physical_ms: 1796126400000, logical_counter: 0}
+            wall_time: "2026-12-01T12:00:00.000Z"
+            author: "alice"
+            ticket_id: "APP-00001"
+            op_type: "ticket_create"
+            payload:
+              title: "Active task"
+              description: ""
+              acceptance_criteria: ""
+              priority: "P2"
+              state: "open"
+              parent: null
+          - op_id: "op-lbl-1"
+            causal_parent: "op-create-1"
+            replica_id: "replica-a-000000000001"
+            hlc: {physical_ms: 1796126400000, logical_counter: 1}
+            wall_time: "2026-12-01T12:00:00.000Z"
+            author: "alice"
+            ticket_id: "APP-00001"
+            op_type: "label_set"
+            payload:
+              key: "area"
+              value: "core"
+          - op_id: "op-create-2"
+            causal_parent: null
+            replica_id: "replica-a-000000000001"
+            hlc: {physical_ms: 1796126401000, logical_counter: 0}
+            wall_time: "2026-12-01T12:00:01.000Z"
+            author: "alice"
+            ticket_id: "APP-00002"
+            op_type: "ticket_create"
+            payload:
+              title: "Deleted task"
+              description: ""
+              acceptance_criteria: ""
+              priority: "P3"
+              state: "open"
+              parent: null
+          - op_id: "op-del-2"
+            causal_parent: "op-create-2"
+            replica_id: "replica-a-000000000001"
+            hlc: {physical_ms: 1796126403000, logical_counter: 0}
+            wall_time: "2026-12-01T12:00:03.000Z"
+            author: "alice"
+            ticket_id: "APP-00002"
+            op_type: "ticket_delete"
+            payload:
+              observed_leaf_ops: ["op-create-2"]
+        local_claims:
+          - ticket_id: "APP-00001"
+            author: "alice"
+            claimed_at: "2026-12-01T12:00:04.000Z"
+            claim_token: "secret-claim-token-000001"
+        active_reset_token: "secret-reset-token-000001"
+    when:
+      operation: "CreateBundle"
+      input: {}
+    then:
+      result:
+        bundle_version: 1
+        prefix: "APP"
+        operation_count: 4
+        operation_op_id_set:
+          - "op-create-1"
+          - "op-lbl-1"
+          - "op-create-2"
+          - "op-del-2"
+        contains_tombstone_for: "APP-00002"
+        contains_local_claims: false
+        contains_claim_tokens: false
+        contains_reset_tokens: false
+    because: >
+      CreateBundle returns bundle_version 1, the workspace prefix "APP", and every durable Operation
+      in the Causal Tree — including APP-00002's ticket_create and ticket_delete tombstone with its
+      causal_parent and observed_leaf_ops — while excluding all workspace-local claims, claim_tokens,
+      and reset confirmation tokens.
+
+  - id: crdt-hlc-local-multifield-update-and-clock-behind-prev-ms
+    summary: "Multi-field UpdateTicket emits field_update ops in canonical field order while preserving prev_ms when the clock lags behind HLC."
+    illustrates:
+      - CORE-CRDT-002
+      - CORE-CRDT-003
+      - CORE-DET-001
+      - CORE-TYPE-014
+    given:
+      workspace:
+        prefix: "APP"
+        replica_id: "replica-a-000000000001"
+        clock: "2026-12-01T12:00:00.000Z"
+        hlc:
+          physical_ms: 1796126405000
+          logical_counter: 2
+        durable_operations:
+          - op_id: "op-create-1"
+            causal_parent: null
+            replica_id: "replica-a-000000000001"
+            hlc: {physical_ms: 1796126400000, logical_counter: 0}
+            wall_time: "2026-12-01T12:00:00.000Z"
+            author: "alice"
+            ticket_id: "APP-00001"
+            op_type: "ticket_create"
+            payload:
+              title: "Old title"
+              description: "Old desc"
+              acceptance_criteria: "Old ac"
+              priority: "P2"
+              state: "open"
+              parent: null
+          - op_id: "op-create-2"
+            causal_parent: null
+            replica_id: "replica-a-000000000001"
+            hlc: {physical_ms: 1796126405000, logical_counter: 2}
+            wall_time: "2026-12-01T12:00:05.000Z"
+            author: "alice"
+            ticket_id: "APP-00002"
+            op_type: "ticket_create"
+            payload:
+              title: "Parent ticket"
+              description: ""
+              acceptance_criteria: ""
+              priority: "P1"
+              state: "open"
+              parent: null
+    when:
+      operation: "UpdateTicket"
+      input:
+        ticket_id: "APP-00001"
+        author: "alice"
+        patch:
+          parent: "APP-00002"
+          priority: "P0"
+          acceptance_criteria: "All tests pass"
+          description: "Updated description"
+          title: "New title"
+    then:
+      result:
+        id: "APP-00001"
+        title: "New title"
+        description: "Updated description"
+        acceptance_criteria: "All tests pass"
+        priority: "P0"
+        parent: "APP-00002"
+      observable_bundle:
+        newly_emitted_operations_in_order:
+          - op_type: "field_update"
+            causal_parent: "op-create-1"
+            hlc: {physical_ms: 1796126405000, logical_counter: 3}
+            wall_time: "2026-12-01T12:00:00.000Z"
+            author: "alice"
+            ticket_id: "APP-00001"
+            payload: {field: "title", value: "New title"}
+          - op_type: "field_update"
+            causal_parent: "op-create-1"
+            hlc: {physical_ms: 1796126405000, logical_counter: 4}
+            wall_time: "2026-12-01T12:00:00.000Z"
+            author: "alice"
+            ticket_id: "APP-00001"
+            payload: {field: "description", value: "Updated description"}
+          - op_type: "field_update"
+            causal_parent: "op-create-1"
+            hlc: {physical_ms: 1796126405000, logical_counter: 5}
+            wall_time: "2026-12-01T12:00:00.000Z"
+            author: "alice"
+            ticket_id: "APP-00001"
+            payload: {field: "acceptance_criteria", value: "All tests pass"}
+          - op_type: "field_update"
+            causal_parent: "op-create-1"
+            hlc: {physical_ms: 1796126405000, logical_counter: 6}
+            wall_time: "2026-12-01T12:00:00.000Z"
+            author: "alice"
+            ticket_id: "APP-00001"
+            payload: {field: "priority", value: "P0"}
+          - op_type: "field_update"
+            causal_parent: "op-create-1"
+            hlc: {physical_ms: 1796126405000, logical_counter: 7}
+            wall_time: "2026-12-01T12:00:00.000Z"
+            author: "alice"
+            ticket_id: "APP-00001"
+            payload: {field: "parent", value: "APP-00002"}
+        op_id_constraints:
+          non_empty_printable_non_whitespace_ascii: true
+          distinct_across_all_ops: true
+      observable_workspace:
+        hlc:
+          physical_ms: 1796126405000
+          logical_counter: 7
+    because: >
+      UpdateTicket emits changed scalar fields in canonical order (title, description,
+      acceptance_criteria, priority, parent). Because now_ms (1796126400000) is behind prev_ms
+      (1796126405000), each sequential write computes next_ms = max(1796126405000, 1796126400000) =
+      1796126405000 == prev_ms and increments logical_counter from 2 through 3, 4, 5, 6, 7 while
+      recording the supplied clock instant as wall_time.
+
+  - id: crdt-hlc-remote-integration-advances-past-ahead-remote
+    summary: "MergeBundle advances local HLC to (rem_ms, rem_c + 1) when an integrated remote operation is strictly ahead of local_ms and now_ms."
+    illustrates:
+      - CORE-CRDT-003
+      - CORE-CRDT-008
+    given:
+      workspace:
+        prefix: "APP"
+        replica_id: "replica-a-000000000001"
+        clock: "2026-12-01T12:00:01.000Z"
+        hlc:
+          physical_ms: 1796126400000
+          logical_counter: 1
+        durable_operations:
+          - op_id: "op-create-1"
+            causal_parent: null
+            replica_id: "replica-a-000000000001"
+            hlc: {physical_ms: 1796126400000, logical_counter: 1}
+            wall_time: "2026-12-01T12:00:00.000Z"
+            author: "alice"
+            ticket_id: "APP-00001"
+            op_type: "ticket_create"
+            payload:
+              title: "Local ticket"
+              description: ""
+              acceptance_criteria: ""
+              priority: "P2"
+              state: "open"
+              parent: null
+      remote_bundle:
+        bundle_version: 1
+        prefix: "APP"
+        operations:
+          - op_id: "op-create-1"
+            causal_parent: null
+            replica_id: "replica-a-000000000001"
+            hlc: {physical_ms: 1796126400000, logical_counter: 1}
+            wall_time: "2026-12-01T12:00:00.000Z"
+            author: "alice"
+            ticket_id: "APP-00001"
+            op_type: "ticket_create"
+            payload:
+              title: "Local ticket"
+              description: ""
+              acceptance_criteria: ""
+              priority: "P2"
+              state: "open"
+              parent: null
+          - op_id: "op-remote-ahead"
+            causal_parent: "op-create-1"
+            replica_id: "replica-b-000000000001"
+            hlc: {physical_ms: 1796126410000, logical_counter: 4}
+            wall_time: "2026-12-01T12:00:10.000Z"
+            author: "bob"
+            ticket_id: "APP-00001"
+            op_type: "field_update"
+            payload:
+              field: "title"
+              value: "Ahead remote title"
+    when:
+      operation: "MergeBundle"
+      input:
+        bundle: "remote_bundle"
+    then:
+      result:
+        operations_added: 1
+        operations_already_present: 1
+        structural_anomalies: []
+        conflicts: []
+      observable_workspace:
+        hlc:
+          physical_ms: 1796126410000
+          logical_counter: 5
+      observable_ticket:
+        id: "APP-00001"
+        title: "Ahead remote title"
+    because: >
+      Previous local HLC is (1796126400000, 1), clock now_ms is 1796126401000, and max newly
+      integrated remote HLC is (1796126410000, 4). Since next_ms = max(1796126400000, 1796126410000,
+      1796126401000) = 1796126410000 == rem_ms (and != local_ms), CORE-CRDT-003 sets next_c = rem_c
+      + 1 = 5, ensuring any subsequent local write at now_ms <= 1796126410000 advances to
+      (1796126410000, 6) and strictly outranks the merged remote op.
+
+  - id: crdt-stamp-tie-breaking-replica-id-and-op-id
+    summary: "Identical HLC pairs break ties by unsigned UTF-8 byte order on replica_id and then op_id."
+    illustrates:
+      - CORE-CRDT-004
+      - CORE-CRDT-005
+    given:
+      workspace:
+        prefix: "APP"
+        replica_id: "replica-B-000000000001"
+        clock: "2026-12-01T12:00:05.000Z"
+        hlc:
+          physical_ms: 1796126402000
+          logical_counter: 1
+        durable_operations:
+          - op_id: "op-create-1"
+            causal_parent: null
+            replica_id: "replica-B-000000000001"
+            hlc: {physical_ms: 1796126400000, logical_counter: 0}
+            wall_time: "2026-12-01T12:00:00.000Z"
+            author: "alice"
+            ticket_id: "APP-00001"
+            op_type: "ticket_create"
+            payload:
+              title: "Initial"
+              description: ""
+              acceptance_criteria: ""
+              priority: "P2"
+              state: "open"
+              parent: null
+          - op_id: "op-title-B"
+            causal_parent: "op-create-1"
+            replica_id: "replica-B-000000000001"
+            hlc: {physical_ms: 1796126402000, logical_counter: 0}
+            wall_time: "2026-12-01T12:00:02.000Z"
+            author: "alice"
+            ticket_id: "APP-00001"
+            op_type: "field_update"
+            payload:
+              field: "title"
+              value: "Uppercase B replica title"
+          - op_id: "op-prio-10"
+            causal_parent: "op-create-1"
+            replica_id: "replica-B-000000000001"
+            hlc: {physical_ms: 1796126402000, logical_counter: 1}
+            wall_time: "2026-12-01T12:00:02.000Z"
+            author: "alice"
+            ticket_id: "APP-00001"
+            op_type: "field_update"
+            payload:
+              field: "priority"
+              value: "P3"
+      remote_bundle:
+        bundle_version: 1
+        prefix: "APP"
+        operations:
+          - op_id: "op-create-1"
+            causal_parent: null
+            replica_id: "replica-B-000000000001"
+            hlc: {physical_ms: 1796126400000, logical_counter: 0}
+            wall_time: "2026-12-01T12:00:00.000Z"
+            author: "alice"
+            ticket_id: "APP-00001"
+            op_type: "ticket_create"
+            payload:
+              title: "Initial"
+              description: ""
+              acceptance_criteria: ""
+              priority: "P2"
+              state: "open"
+              parent: null
+          - op_id: "op-title-a"
+            causal_parent: "op-create-1"
+            replica_id: "replica-a-000000000001"
+            hlc: {physical_ms: 1796126402000, logical_counter: 0}
+            wall_time: "2026-12-01T12:00:02.000Z"
+            author: "bob"
+            ticket_id: "APP-00001"
+            op_type: "field_update"
+            payload:
+              field: "title"
+              value: "Lowercase a replica title"
+          - op_id: "op-prio-2"
+            causal_parent: "op-create-1"
+            replica_id: "replica-B-000000000001"
+            hlc: {physical_ms: 1796126402000, logical_counter: 1}
+            wall_time: "2026-12-01T12:00:02.000Z"
+            author: "bob"
+            ticket_id: "APP-00001"
+            op_type: "field_update"
+            payload:
+              field: "priority"
+              value: "P1"
+    when:
+      operation: "MergeBundle"
+      input:
+        bundle: "remote_bundle"
+    then:
+      observable_workspace:
+        hlc:
+          physical_ms: 1796126405000
+          logical_counter: 0
+      observable_ticket:
+        id: "APP-00001"
+        title: "Lowercase a replica title"
+        priority: "P1"
+      observable_history:
+        ticket_id: "APP-00001"
+        op_ids_in_order:
+          - "op-create-1"
+          - "op-title-B"
+          - "op-title-a"
+          - "op-prio-10"
+          - "op-prio-2"
+    because: >
+      Operation stamps compare (physical_ms, logical_counter, replica_id, op_id) using unsigned
+      UTF-8 byte order on replica_id and op_id. At HLC (1796126402000, 0), byte 'B' (0x42) < 'a'
+      (0x61), so "replica-a-000000000001" outranks "replica-B-000000000001" for title. At HLC
+      (1796126402000, 1) under the same replica_id "replica-B-000000000001", byte '1' (0x31) < '2'
+      (0x32), so "op-prio-2" outranks "op-prio-10" for priority. History orders all 5 ops in
+      ascending 4-tuple stamp order, and HLC advances to (1796126405000, 0) from clock now_ms.
+
+  - id: bundle-restore-success-replaces-state-clears-local-resets-hlc
+    summary: "RestoreBundle atomically replaces durable state, clears local claims and reset tokens, generates a fresh replica_id, and updates HLC from (0, 0)."
+    illustrates:
+      - CORE-CRDT-003
+      - CORE-CRDT-007
+      - CORE-DET-003
+    given:
+      workspace:
+        prefix: "APP"
+        replica_id: "replica-old-0000000001"
+        clock: "2026-12-01T12:00:02.000Z"
+        hlc:
+          physical_ms: 1796126460000
+          logical_counter: 9
+        durable_operations:
+          - op_id: "op-old-create"
+            causal_parent: null
+            replica_id: "replica-old-0000000001"
+            hlc: {physical_ms: 1796126460000, logical_counter: 9}
+            wall_time: "2026-12-01T12:01:00.000Z"
+            author: "alice"
+            ticket_id: "APP-00099"
+            op_type: "ticket_create"
+            payload:
+              title: "Stale local ticket"
+              description: ""
+              acceptance_criteria: ""
+              priority: "P2"
+              state: "open"
+              parent: null
+        local_claims:
+          - ticket_id: "APP-00099"
+            author: "alice"
+            claimed_at: "2026-12-01T12:00:01.000Z"
+            claim_token: "secret-claim-token-old001"
+        active_reset_token: "secret-reset-token-old001"
+      restore_bundle:
+        bundle_version: 1
+        prefix: "APP"
+        operations:
+          - op_id: "op-restored-1"
+            causal_parent: null
+            replica_id: "replica-b-000000000001"
+            hlc: {physical_ms: 1796126405000, logical_counter: 3}
+            wall_time: "2026-12-01T12:00:05.000Z"
+            author: "bob"
+            ticket_id: "APP-00001"
+            op_type: "ticket_create"
+            payload:
+              title: "Restored ticket"
+              description: "From snapshot"
+              acceptance_criteria: ""
+              priority: "P1"
+              state: "open"
+              parent: null
+    when:
+      operation: "RestoreBundle"
+      input:
+        bundle: "restore_bundle"
+    then:
+      observable_workspace:
+        prefix: "APP"
+        replica_id_not_equal: "replica-old-0000000001"
+        replica_id_constraints:
+          non_empty_printable_non_whitespace_ascii: true
+          satisfies_CORE_DET_003_encoding_length_floor: true
+        hlc:
+          physical_ms: 1796126405000
+          logical_counter: 4
+        ticket_ids: ["APP-00001"]
+        active_claims: []
+        active_reset_token_cleared: true
+      observable_ticket:
+        id: "APP-00001"
+        title: "Restored ticket"
+        description: "From snapshot"
+        priority: "P1"
+        state: "open"
+        claimed: false
+    because: >
+      RestoreBundle replaces durable state with APP-00001 only (removing APP-00099), clears all
+      local claims and active reset tokens, mints a fresh unpredictable replica_id, and initializes
+      HLC integration from (0, 0) rather than the pre-restore HLC (1796126460000, 9):
+      next_ms = max(0, 1796126405000, 1796126402000) = 1796126405000 == rem_ms, so next_c = 3 + 1 = 4.
+
+  - id: bundle-restore-unsupported-version-rejected
+    summary: "RestoreBundle rejects unsupported bundle_version with storage_error ahead of prefix checks and leaves workspace unmodified."
+    illustrates:
+      - CORE-CRDT-007
+      - CORE-COMPAT-001
+      - CORE-ERR-001
+      - CORE-ERR-003
+    given:
+      workspace:
+        prefix: "APP"
+        replica_id: "replica-a-000000000001"
+        clock: "2026-12-01T12:00:02.000Z"
+        hlc:
+          physical_ms: 1796126400000
+          logical_counter: 0
+        durable_operations:
+          - op_id: "op-create-1"
+            causal_parent: null
+            replica_id: "replica-a-000000000001"
+            hlc: {physical_ms: 1796126400000, logical_counter: 0}
+            wall_time: "2026-12-01T12:00:00.000Z"
+            author: "alice"
+            ticket_id: "APP-00001"
+            op_type: "ticket_create"
+            payload:
+              title: "Existing ticket"
+              description: ""
+              acceptance_criteria: ""
+              priority: "P2"
+              state: "open"
+              parent: null
+      unsupported_bundle:
+        bundle_version: 2
+        prefix: "OTHER"
+        operations: []
+    when:
+      operation: "RestoreBundle"
+      input:
+        bundle: "unsupported_bundle"
+    then:
+      error:
+        category: "storage_error"
+      observable_workspace:
+        prefix: "APP"
+        replica_id: "replica-a-000000000001"
+        hlc: {physical_ms: 1796126400000, logical_counter: 0}
+        ticket_ids: ["APP-00001"]
+    because: >
+      CORE-CRDT-007 validates bundle_version (step 1, storage_error) before prefix matching (step 2,
+      prefix_mismatch), so bundle_version 2 fails with storage_error even though prefix also differs,
+      leaving the workspace untouched.
+
+  - id: bundle-restore-prefix-mismatch-rejected
+    summary: "RestoreBundle rejects a valid bundle whose prefix differs from the workspace prefix with prefix_mismatch."
+    illustrates:
+      - CORE-CRDT-007
+      - CORE-ERR-001
+      - CORE-ERR-002
+      - CORE-ERR-003
+    given:
+      workspace:
+        prefix: "APP"
+        replica_id: "replica-a-000000000001"
+        clock: "2026-12-01T12:00:02.000Z"
+        hlc:
+          physical_ms: 1796126400000
+          logical_counter: 0
+        durable_operations:
+          - op_id: "op-create-1"
+            causal_parent: null
+            replica_id: "replica-a-000000000001"
+            hlc: {physical_ms: 1796126400000, logical_counter: 0}
+            wall_time: "2026-12-01T12:00:00.000Z"
+            author: "alice"
+            ticket_id: "APP-00001"
+            op_type: "ticket_create"
+            payload:
+              title: "Existing ticket"
+              description: ""
+              acceptance_criteria: ""
+              priority: "P2"
+              state: "open"
+              parent: null
+      other_prefix_bundle:
+        bundle_version: 1
+        prefix: "OTHER"
+        operations:
+          - op_id: "op-other-1"
+            causal_parent: null
+            replica_id: "replica-b-000000000001"
+            hlc: {physical_ms: 1796126401000, logical_counter: 0}
+            wall_time: "2026-12-01T12:00:01.000Z"
+            author: "bob"
+            ticket_id: "OTHER-00001"
+            op_type: "ticket_create"
+            payload:
+              title: "Other project ticket"
+              description: ""
+              acceptance_criteria: ""
+              priority: "P2"
+              state: "open"
+              parent: null
+    when:
+      operation: "RestoreBundle"
+      input:
+        bundle: "other_prefix_bundle"
+    then:
+      error:
+        category: "prefix_mismatch"
+        message_non_empty: true
+        context:
+          expected_prefix: "APP"
+          actual_prefix: "OTHER"
+      observable_workspace:
+        prefix: "APP"
+        replica_id: "replica-a-000000000001"
+        ticket_ids: ["APP-00001"]
+    because: >
+      bundle_version 1 is supported and "OTHER" is a syntactically valid Prefix that differs from
+      the workspace's permanent prefix "APP", so step 2 of CORE-CRDT-007 rejects the restore with
+      prefix_mismatch without mutating state.
+
+  - id: bundle-restore-invalid-causal-parent-state-after-close-rejected
+    summary: "RestoreBundle rejects a state_set whose causal_parent is a state_set('closed') with validation_error."
+    illustrates:
+      - CORE-CRDT-007
+      - CORE-CONC-003
+      - CORE-ERR-001
+      - CORE-ERR-003
+    given:
+      workspace:
+        prefix: "APP"
+        replica_id: "replica-a-000000000001"
+        clock: "2026-12-01T12:00:05.000Z"
+        hlc:
+          physical_ms: 0
+          logical_counter: 0
+        durable_operations: []
+      invalid_bundle:
+        bundle_version: 1
+        prefix: "APP"
+        operations:
+          - op_id: "op-create-1"
+            causal_parent: null
+            replica_id: "replica-b-000000000001"
+            hlc: {physical_ms: 1796126400000, logical_counter: 0}
+            wall_time: "2026-12-01T12:00:00.000Z"
+            author: "bob"
+            ticket_id: "APP-00001"
+            op_type: "ticket_create"
+            payload:
+              title: "Ticket"
+              description: ""
+              acceptance_criteria: ""
+              priority: "P2"
+              state: "open"
+              parent: null
+          - op_id: "op-close-1"
+            causal_parent: "op-create-1"
+            replica_id: "replica-b-000000000001"
+            hlc: {physical_ms: 1796126401000, logical_counter: 0}
+            wall_time: "2026-12-01T12:00:01.000Z"
+            author: "bob"
+            ticket_id: "APP-00001"
+            op_type: "state_set"
+            payload:
+              state: "closed"
+          - op_id: "op-reopen-illegal"
+            causal_parent: "op-close-1"
+            replica_id: "replica-b-000000000001"
+            hlc: {physical_ms: 1796126402000, logical_counter: 0}
+            wall_time: "2026-12-01T12:00:02.000Z"
+            author: "bob"
+            ticket_id: "APP-00001"
+            op_type: "state_set"
+            payload:
+              state: "open"
+    when:
+      operation: "RestoreBundle"
+      input:
+        bundle: "invalid_bundle"
+    then:
+      error:
+        category: "validation_error"
+      observable_workspace:
+        replica_id: "replica-a-000000000001"
+        hlc: {physical_ms: 0, logical_counter: 0}
+        ticket_ids: []
+    because: >
+      Under CORE-CRDT-007 step 3, a state_set operation's causal_parent must reference either a
+      ticket_create or a state_set whose state != "closed". Attaching op-reopen-illegal to
+      op-close-1 violates the Causal Tree parent constraint and fails with validation_error.
+
+  - id: bundle-restore-label-remove-targeting-create-rejected
+    summary: "RestoreBundle rejects a label_remove whose causal_parent is a ticket_create instead of a matching label_set."
+    illustrates:
+      - CORE-CRDT-007
+      - CORE-ERR-001
+      - CORE-ERR-003
+    given:
+      workspace:
+        prefix: "APP"
+        replica_id: "replica-a-000000000001"
+        clock: "2026-12-01T12:00:05.000Z"
+        hlc:
+          physical_ms: 0
+          logical_counter: 0
+        durable_operations: []
+      invalid_bundle:
+        bundle_version: 1
+        prefix: "APP"
+        operations:
+          - op_id: "op-create-1"
+            causal_parent: null
+            replica_id: "replica-b-000000000001"
+            hlc: {physical_ms: 1796126400000, logical_counter: 0}
+            wall_time: "2026-12-01T12:00:00.000Z"
+            author: "bob"
+            ticket_id: "APP-00001"
+            op_type: "ticket_create"
+            payload:
+              title: "Ticket"
+              description: ""
+              acceptance_criteria: ""
+              priority: "P2"
+              state: "open"
+              parent: null
+          - op_id: "op-lbl-rm-illegal"
+            causal_parent: "op-create-1"
+            replica_id: "replica-b-000000000001"
+            hlc: {physical_ms: 1796126401000, logical_counter: 0}
+            wall_time: "2026-12-01T12:00:01.000Z"
+            author: "bob"
+            ticket_id: "APP-00001"
+            op_type: "label_remove"
+            payload:
+              key: "env"
+    when:
+      operation: "RestoreBundle"
+      input:
+        bundle: "invalid_bundle"
+    then:
+      error:
+        category: "validation_error"
+      observable_workspace:
+        replica_id: "replica-a-000000000001"
+        hlc: {physical_ms: 0, logical_counter: 0}
+        ticket_ids: []
+    because: >
+      Under CORE-CRDT-007 step 3, a label_remove(key) operation's causal_parent must reference a
+      label_set with a matching ASCII case-folded key, never a ticket_create. RestoreBundle fails
+      with validation_error without modifying workspace state.
+
+  - id: bundle-restore-duplicate-op-id-differing-content-rejected
+    summary: "RestoreBundle fails with storage_error when two operations share an op_id with differing semantic content."
+    illustrates:
+      - CORE-CRDT-007
+      - CORE-CONC-003
+      - CORE-ERR-001
+      - CORE-ERR-003
+    given:
+      workspace:
+        prefix: "APP"
+        replica_id: "replica-a-000000000001"
+        clock: "2026-12-01T12:00:05.000Z"
+        hlc:
+          physical_ms: 0
+          logical_counter: 0
+        durable_operations: []
+      corrupted_bundle:
+        bundle_version: 1
+        prefix: "APP"
+        operations:
+          - op_id: "op-dup-1"
+            causal_parent: null
+            replica_id: "replica-b-000000000001"
+            hlc: {physical_ms: 1796126400000, logical_counter: 0}
+            wall_time: "2026-12-01T12:00:00.000Z"
+            author: "bob"
+            ticket_id: "APP-00001"
+            op_type: "ticket_create"
+            payload:
+              title: "Original title"
+              description: ""
+              acceptance_criteria: ""
+              priority: "P2"
+              state: "open"
+              parent: null
+          - op_id: "op-dup-1"
+            causal_parent: null
+            replica_id: "replica-b-000000000001"
+            hlc: {physical_ms: 1796126400000, logical_counter: 0}
+            wall_time: "2026-12-01T12:00:00.000Z"
+            author: "bob"
+            ticket_id: "APP-00001"
+            op_type: "ticket_create"
+            payload:
+              title: "Tampered title"
+              description: ""
+              acceptance_criteria: ""
+              priority: "P2"
+              state: "open"
+              parent: null
+    when:
+      operation: "RestoreBundle"
+      input:
+        bundle: "corrupted_bundle"
+    then:
+      error:
+        category: "storage_error"
+      observable_workspace:
+        replica_id: "replica-a-000000000001"
+        hlc: {physical_ms: 0, logical_counter: 0}
+        ticket_ids: []
+    because: >
+      CORE-CRDT-007 step 4 requires duplicate op_id records carrying non-identical semantic content
+      ("Original title" vs "Tampered title") to fail with storage_error without modifying workspace
+      state.
+
+  - id: bundle-restore-identical-duplicate-op-id-deduplicated
+    summary: "RestoreBundle deduplicates identical duplicate op_id entries whose parsed UTC wall_time instants match."
+    illustrates:
+      - CORE-CRDT-003
+      - CORE-CRDT-007
+      - CORE-TYPE-014
+    given:
+      workspace:
+        prefix: "APP"
+        replica_id: "replica-a-000000000001"
+        clock: "2026-12-01T12:00:05.000Z"
+        hlc:
+          physical_ms: 0
+          logical_counter: 0
+        durable_operations: []
+      duplicate_identical_bundle:
+        bundle_version: 1
+        prefix: "APP"
+        operations:
+          - op_id: "op-create-1"
+            causal_parent: null
+            replica_id: "replica-b-000000000001"
+            hlc: {physical_ms: 1796126400000, logical_counter: 0}
+            wall_time: "2026-12-01T12:00:00Z"
+            author: "bob"
+            ticket_id: "APP-00001"
+            op_type: "ticket_create"
+            payload:
+              title: "Deduped ticket"
+              description: ""
+              acceptance_criteria: ""
+              priority: "P2"
+              state: "open"
+              parent: null
+          - op_id: "op-create-1"
+            causal_parent: null
+            replica_id: "replica-b-000000000001"
+            hlc: {physical_ms: 1796126400000, logical_counter: 0}
+            wall_time: "2026-12-01T12:00:00.000Z"
+            author: "bob"
+            ticket_id: "APP-00001"
+            op_type: "ticket_create"
+            payload:
+              title: "Deduped ticket"
+              description: ""
+              acceptance_criteria: ""
+              priority: "P2"
+              state: "open"
+              parent: null
+    when:
+      operation: "RestoreBundle"
+      input:
+        bundle: "duplicate_identical_bundle"
+    then:
+      observable_workspace:
+        prefix: "APP"
+        ticket_ids: ["APP-00001"]
+        hlc: {physical_ms: 1796126405000, logical_counter: 0}
+      observable_bundle:
+        operation_count: 1
+        operation_op_id_set: ["op-create-1"]
+    because: >
+      Both records for op-create-1 carry identical fields and equivalent parsed UTC wall_time
+      instants ("2026-12-01T12:00:00Z" == "2026-12-01T12:00:00.000Z"), so CORE-CRDT-007 step 4
+      deduplicates them cleanly into one operation and advances HLC from (0, 0) to
+      max(0, 1796126400000, 1796126405000) = (1796126405000, 0).
+
+  - id: crdt-monotonic-tombstone-beats-higher-update-and-clears-deleted-claim
+    summary: "A lower-stamp ticket_delete tombstone beats a concurrent higher-stamp field_update, removes only the deleted ticket's local claim, and reports superseded_by_delete."
+    illustrates:
+      - CORE-CRDT-005
+      - CORE-CRDT-008
+      - CORE-CRDT-010
+      - CORE-TICKET-017
+    given:
+      workspace:
+        prefix: "APP"
+        replica_id: "replica-a-000000000001"
+        clock: "2026-12-01T12:00:12.000Z"
+        hlc:
+          physical_ms: 1796126410000
+          logical_counter: 0
+        durable_operations:
+          - op_id: "op-create-1"
+            causal_parent: null
+            replica_id: "replica-a-000000000001"
+            hlc: {physical_ms: 1796126400000, logical_counter: 0}
+            wall_time: "2026-12-01T12:00:00.000Z"
+            author: "alice"
+            ticket_id: "APP-00001"
+            op_type: "ticket_create"
+            payload:
+              title: "Doomed ticket"
+              description: ""
+              acceptance_criteria: ""
+              priority: "P2"
+              state: "open"
+              parent: null
+          - op_id: "op-create-2"
+            causal_parent: null
+            replica_id: "replica-a-000000000001"
+            hlc: {physical_ms: 1796126401000, logical_counter: 0}
+            wall_time: "2026-12-01T12:00:01.000Z"
+            author: "alice"
+            ticket_id: "APP-00002"
+            op_type: "ticket_create"
+            payload:
+              title: "Surviving ticket"
+              description: ""
+              acceptance_criteria: ""
+              priority: "P2"
+              state: "open"
+              parent: null
+          - op_id: "op-edit-1-late"
+            causal_parent: "op-create-1"
+            replica_id: "replica-a-000000000001"
+            hlc: {physical_ms: 1796126410000, logical_counter: 0}
+            wall_time: "2026-12-01T12:00:10.000Z"
+            author: "alice"
+            ticket_id: "APP-00001"
+            op_type: "field_update"
+            payload:
+              field: "title"
+              value: "Higher-stamp edit"
+        local_claims:
+          - ticket_id: "APP-00001"
+            author: "alice"
+            claimed_at: "2026-12-01T12:00:02.000Z"
+            claim_token: "secret-claim-token-000001"
+          - ticket_id: "APP-00002"
+            author: "alice"
+            claimed_at: "2026-12-01T12:00:02.000Z"
+            claim_token: "secret-claim-token-000002"
+      remote_bundle:
+        bundle_version: 1
+        prefix: "APP"
+        operations:
+          - op_id: "op-create-1"
+            causal_parent: null
+            replica_id: "replica-a-000000000001"
+            hlc: {physical_ms: 1796126400000, logical_counter: 0}
+            wall_time: "2026-12-01T12:00:00.000Z"
+            author: "alice"
+            ticket_id: "APP-00001"
+            op_type: "ticket_create"
+            payload:
+              title: "Doomed ticket"
+              description: ""
+              acceptance_criteria: ""
+              priority: "P2"
+              state: "open"
+              parent: null
+          - op_id: "op-del-1-early"
+            causal_parent: "op-create-1"
+            replica_id: "replica-b-000000000001"
+            hlc: {physical_ms: 1796126405000, logical_counter: 0}
+            wall_time: "2026-12-01T12:00:05.000Z"
+            author: "bob"
+            ticket_id: "APP-00001"
+            op_type: "ticket_delete"
+            payload:
+              observed_leaf_ops: ["op-create-1"]
+    when:
+      operation: "MergeBundle"
+      input:
+        bundle: "remote_bundle"
+    then:
+      result:
+        operations_added: 1
+        operations_already_present: 1
+        structural_anomalies: []
+        conflicts:
+          - ticket_id: "APP-00001"
+            category: "superseded_by_delete"
+            field_or_key: null
+            local_op:
+              op_id: "op-edit-1-late"
+              author: "alice"
+              wall_time: "2026-12-01T12:00:10.000Z"
+            incoming_op:
+              op_id: "op-del-1-early"
+              author: "bob"
+              wall_time: "2026-12-01T12:00:05.000Z"
+      observable_workspace:
+        ticket_ids: ["APP-00002"]
+        deleted_ticket_ids: ["APP-00001"]
+        active_claimed_ticket_ids: ["APP-00002"]
+      observable_ticket:
+        id: "APP-00002"
+        claimed: true
+        claim_author: "alice"
+    because: >
+      Tombstones are monotonic: op-del-1-early (1796126405000, 0) permanently deletes APP-00001
+      despite op-edit-1-late having a higher HLC (1796126410000, 0). Because op-edit-1-late is not
+      in or an ancestor of observed_leaf_ops ["op-create-1"], MergeBundle reports superseded_by_delete.
+      MergeBundle removes APP-00001's local claim while preserving APP-00002's active local claim.
+
+  - id: crdt-monotonic-closed-lattice-and-superseded-by-close
+    summary: "Closed beats concurrent higher-stamp deferred with the earliest state_set('closed') winning, reporting superseded_by_close only for concurrent state_set ops and not legal edits on closed tickets."
+    illustrates:
+      - CORE-CRDT-005
+      - CORE-CRDT-010
+    given:
+      workspace:
+        prefix: "APP"
+        replica_id: "replica-b-000000000001"
+        clock: "2026-12-01T12:00:12.000Z"
+        hlc:
+          physical_ms: 1796126406000
+          logical_counter: 2
+        durable_operations:
+          - op_id: "op-create-1"
+            causal_parent: null
+            replica_id: "replica-a-000000000001"
+            hlc: {physical_ms: 1796126400000, logical_counter: 0}
+            wall_time: "2026-12-01T12:00:00.000Z"
+            author: "alice"
+            ticket_id: "APP-00001"
+            op_type: "ticket_create"
+            payload:
+              title: "Initial title"
+              description: ""
+              acceptance_criteria: ""
+              priority: "P2"
+              state: "open"
+              parent: null
+          - op_id: "op-close-earliest"
+            causal_parent: "op-create-1"
+            replica_id: "replica-b-000000000001"
+            hlc: {physical_ms: 1796126403000, logical_counter: 0}
+            wall_time: "2026-12-01T12:00:03.000Z"
+            author: "bob"
+            ticket_id: "APP-00001"
+            op_type: "state_set"
+            payload:
+              state: "closed"
+          - op_id: "op-close-cmt-1"
+            causal_parent: "op-create-1"
+            replica_id: "replica-b-000000000001"
+            hlc: {physical_ms: 1796126403000, logical_counter: 1}
+            wall_time: "2026-12-01T12:00:03.000Z"
+            author: "bob"
+            ticket_id: "APP-00001"
+            op_type: "comment_add"
+            payload:
+              comment_id: "cmt-close-1"
+              body: "Resolved in PR 42"
+          - op_id: "op-close-later"
+            causal_parent: "op-create-1"
+            replica_id: "replica-c-000000000001"
+            hlc: {physical_ms: 1796126406000, logical_counter: 0}
+            wall_time: "2026-12-01T12:00:06.000Z"
+            author: "carol"
+            ticket_id: "APP-00001"
+            op_type: "state_set"
+            payload:
+              state: "closed"
+          - op_id: "op-close-cmt-2"
+            causal_parent: "op-create-1"
+            replica_id: "replica-c-000000000001"
+            hlc: {physical_ms: 1796126406000, logical_counter: 1}
+            wall_time: "2026-12-01T12:00:06.000Z"
+            author: "carol"
+            ticket_id: "APP-00001"
+            op_type: "comment_add"
+            payload:
+              comment_id: "cmt-close-2"
+              body: "Verified fixed"
+      remote_bundle:
+        bundle_version: 1
+        prefix: "APP"
+        operations:
+          - op_id: "op-create-1"
+            causal_parent: null
+            replica_id: "replica-a-000000000001"
+            hlc: {physical_ms: 1796126400000, logical_counter: 0}
+            wall_time: "2026-12-01T12:00:00.000Z"
+            author: "alice"
+            ticket_id: "APP-00001"
+            op_type: "ticket_create"
+            payload:
+              title: "Initial title"
+              description: ""
+              acceptance_criteria: ""
+              priority: "P2"
+              state: "open"
+              parent: null
+          - op_id: "op-defer-higher"
+            causal_parent: "op-create-1"
+            replica_id: "replica-a-000000000001"
+            hlc: {physical_ms: 1796126410000, logical_counter: 0}
+            wall_time: "2026-12-01T12:00:10.000Z"
+            author: "alice"
+            ticket_id: "APP-00001"
+            op_type: "state_set"
+            payload:
+              state: "deferred"
+          - op_id: "op-title-legal"
+            causal_parent: "op-create-1"
+            replica_id: "replica-a-000000000001"
+            hlc: {physical_ms: 1796126410000, logical_counter: 1}
+            wall_time: "2026-12-01T12:00:10.000Z"
+            author: "alice"
+            ticket_id: "APP-00001"
+            op_type: "field_update"
+            payload:
+              field: "title"
+              value: "Clarified closed title"
+          - op_id: "op-cmt-legal"
+            causal_parent: "op-create-1"
+            replica_id: "replica-a-000000000001"
+            hlc: {physical_ms: 1796126410000, logical_counter: 2}
+            wall_time: "2026-12-01T12:00:10.000Z"
+            author: "alice"
+            ticket_id: "APP-00001"
+            op_type: "comment_add"
+            payload:
+              comment_id: "cmt-followup"
+              body: "Post-closure note"
+    when:
+      operation: "MergeBundle"
+      input:
+        bundle: "remote_bundle"
+    then:
+      result:
+        operations_added: 3
+        operations_already_present: 1
+        structural_anomalies: []
+        conflicts:
+          - ticket_id: "APP-00001"
+            category: "superseded_by_close"
+            field_or_key: null
+            local_op:
+              op_id: "op-close-earliest"
+              author: "bob"
+              wall_time: "2026-12-01T12:00:03.000Z"
+            incoming_op:
+              op_id: "op-defer-higher"
+              author: "alice"
+              wall_time: "2026-12-01T12:00:10.000Z"
+      observable_ticket:
+        id: "APP-00001"
+        state: "closed"
+        title: "Clarified closed title"
+        ready: false
+        reasons_not_ready: ["closed"]
+        comment_ids_in_order:
+          - "cmt-close-1"
+          - "cmt-close-2"
+          - "cmt-followup"
+    because: >
+      Closed is monotonic under CORE-CRDT-005: op-close-earliest (1796126403000, 0) beats the
+      higher-stamp op-defer-higher (1796126410000, 0), and the winning state op is the earliest
+      state_set("closed") (op-close-earliest rather than op-close-later). Only op-defer-higher
+      triggers superseded_by_close; legal non-state edits (op-title-legal and op-cmt-legal) apply
+      cleanly with zero conflict.
+
+  - id: crdt-label-causal-tree-add-wins-over-higher-remove
+    summary: "A concurrent label_set sibling survives a higher-stamp label_remove attached to the same parent label_set."
+    illustrates:
+      - CORE-CRDT-005
+      - CORE-CRDT-008
+    given:
+      workspace:
+        prefix: "APP"
+        replica_id: "replica-a-000000000001"
+        clock: "2026-12-01T12:00:12.000Z"
+        hlc:
+          physical_ms: 1796126410000
+          logical_counter: 0
+        durable_operations:
+          - op_id: "op-create-1"
+            causal_parent: null
+            replica_id: "replica-a-000000000001"
+            hlc: {physical_ms: 1796126400000, logical_counter: 0}
+            wall_time: "2026-12-01T12:00:00.000Z"
+            author: "alice"
+            ticket_id: "APP-00001"
+            op_type: "ticket_create"
+            payload:
+              title: "Label test"
+              description: ""
+              acceptance_criteria: ""
+              priority: "P2"
+              state: "open"
+              parent: null
+          - op_id: "op-lbl-1"
+            causal_parent: "op-create-1"
+            replica_id: "replica-a-000000000001"
+            hlc: {physical_ms: 1796126401000, logical_counter: 0}
+            wall_time: "2026-12-01T12:00:01.000Z"
+            author: "alice"
+            ticket_id: "APP-00001"
+            op_type: "label_set"
+            payload:
+              key: "env"
+              value: "dev"
+          - op_id: "op-lbl-rm-high"
+            causal_parent: "op-lbl-1"
+            replica_id: "replica-a-000000000001"
+            hlc: {physical_ms: 1796126410000, logical_counter: 0}
+            wall_time: "2026-12-01T12:00:10.000Z"
+            author: "alice"
+            ticket_id: "APP-00001"
+            op_type: "label_remove"
+            payload:
+              key: "env"
+      remote_bundle:
+        bundle_version: 1
+        prefix: "APP"
+        operations:
+          - op_id: "op-create-1"
+            causal_parent: null
+            replica_id: "replica-a-000000000001"
+            hlc: {physical_ms: 1796126400000, logical_counter: 0}
+            wall_time: "2026-12-01T12:00:00.000Z"
+            author: "alice"
+            ticket_id: "APP-00001"
+            op_type: "ticket_create"
+            payload:
+              title: "Label test"
+              description: ""
+              acceptance_criteria: ""
+              priority: "P2"
+              state: "open"
+              parent: null
+          - op_id: "op-lbl-1"
+            causal_parent: "op-create-1"
+            replica_id: "replica-a-000000000001"
+            hlc: {physical_ms: 1796126401000, logical_counter: 0}
+            wall_time: "2026-12-01T12:00:01.000Z"
+            author: "alice"
+            ticket_id: "APP-00001"
+            op_type: "label_set"
+            payload:
+              key: "env"
+              value: "dev"
+          - op_id: "op-lbl-set-low"
+            causal_parent: "op-lbl-1"
+            replica_id: "replica-b-000000000001"
+            hlc: {physical_ms: 1796126405000, logical_counter: 0}
+            wall_time: "2026-12-01T12:00:05.000Z"
+            author: "bob"
+            ticket_id: "APP-00001"
+            op_type: "label_set"
+            payload:
+              key: "env"
+              value: "staging"
+    when:
+      operation: "MergeBundle"
+      input:
+        bundle: "remote_bundle"
+    then:
+      result:
+        operations_added: 1
+        operations_already_present: 2
+        structural_anomalies: []
+        conflicts: []
+      observable_ticket:
+        id: "APP-00001"
+        labels:
+          - key: "env"
+            value: "staging"
+    because: >
+      Both op-lbl-rm-high (1796126410000, 0) and op-lbl-set-low (1796126405000, 0) attach to
+      op-lbl-1. Under CORE-CRDT-005 item 4, op-lbl-1 has children so it does not survive, while
+      op-lbl-set-low has zero children targeting "env" and therefore survives regardless of
+      op-lbl-rm-high's higher HLC (Causal Tree add-wins).
+
+  - id: crdt-label-two-leaf-fork-cleanup-on-set-label
+    summary: "SetLabel on a forked two-leaf label key emits label_set under the winning leaf and label_remove under the losing surviving leaf."
+    illustrates:
+      - CORE-CRDT-002
+      - CORE-CRDT-003
+      - CORE-CRDT-005
+    given:
+      workspace:
+        prefix: "APP"
+        replica_id: "replica-c-000000000001"
+        clock: "2026-12-01T12:00:05.000Z"
+        hlc:
+          physical_ms: 1796126403000
+          logical_counter: 1
+        durable_operations:
+          - op_id: "op-create-1"
+            causal_parent: null
+            replica_id: "replica-a-000000000001"
+            hlc: {physical_ms: 1796126400000, logical_counter: 0}
+            wall_time: "2026-12-01T12:00:00.000Z"
+            author: "alice"
+            ticket_id: "APP-00001"
+            op_type: "ticket_create"
+            payload:
+              title: "Forked label ticket"
+              description: ""
+              acceptance_criteria: ""
+              priority: "P2"
+              state: "open"
+              parent: null
+          - op_id: "op-lbl-a"
+            causal_parent: "op-create-1"
+            replica_id: "replica-a-000000000001"
+            hlc: {physical_ms: 1796126402000, logical_counter: 0}
+            wall_time: "2026-12-01T12:00:02.000Z"
+            author: "alice"
+            ticket_id: "APP-00001"
+            op_type: "label_set"
+            payload:
+              key: "env"
+              value: "dev"
+          - op_id: "op-lbl-b"
+            causal_parent: "op-create-1"
+            replica_id: "replica-b-000000000001"
+            hlc: {physical_ms: 1796126403000, logical_counter: 0}
+            wall_time: "2026-12-01T12:00:03.000Z"
+            author: "bob"
+            ticket_id: "APP-00001"
+            op_type: "label_set"
+            payload:
+              key: "env"
+              value: "prod"
+    when:
+      operation: "SetLabel"
+      input:
+        ticket_id: "APP-00001"
+        key: "env"
+        value: "qa"
+        author: "carol"
+    then:
+      observable_ticket:
+        id: "APP-00001"
+        labels:
+          - key: "env"
+            value: "qa"
+      observable_bundle:
+        newly_emitted_operations_in_order:
+          - op_type: "label_set"
+            causal_parent: "op-lbl-b"
+            hlc: {physical_ms: 1796126405000, logical_counter: 0}
+            wall_time: "2026-12-01T12:00:05.000Z"
+            author: "carol"
+            ticket_id: "APP-00001"
+            payload:
+              key: "env"
+              value: "qa"
+          - op_type: "label_remove"
+            causal_parent: "op-lbl-a"
+            hlc: {physical_ms: 1796126405000, logical_counter: 1}
+            wall_time: "2026-12-01T12:00:05.000Z"
+            author: "carol"
+            ticket_id: "APP-00001"
+            payload:
+              key: "env"
+      observable_workspace:
+        hlc: {physical_ms: 1796126405000, logical_counter: 1}
+    because: >
+      Both op-lbl-a (1796126402000, 0) and op-lbl-b (1796126403000, 0) are surviving label_set
+      leaves for "env", with op-lbl-b winning. Per CORE-CRDT-002, SetLabel atomically emits
+      label_set("env", "qa") attached to winning leaf op-lbl-b at HLC (1796126405000, 0), followed
+      by label_remove("env") attached to losing leaf op-lbl-a at HLC (1796126405000, 1) so no stale
+      fork leaf remains active.
+
+  - id: crdt-related-to-add-wins-across-both-endpoint-subtrees
+    summary: "Removing related_to in one endpoint's subtree leaves a concurrent rel_add in the other endpoint's subtree active for both tickets."
+    illustrates:
+      - CORE-CRDT-005
+      - CORE-CRDT-008
+    given:
+      workspace:
+        prefix: "APP"
+        replica_id: "replica-a-000000000001"
+        clock: "2026-12-01T12:00:12.000Z"
+        hlc:
+          physical_ms: 1796126410000
+          logical_counter: 0
+        durable_operations:
+          - op_id: "op-create-1"
+            causal_parent: null
+            replica_id: "replica-a-000000000001"
+            hlc: {physical_ms: 1796126400000, logical_counter: 0}
+            wall_time: "2026-12-01T12:00:00.000Z"
+            author: "alice"
+            ticket_id: "APP-00001"
+            op_type: "ticket_create"
+            payload:
+              title: "Ticket A"
+              description: ""
+              acceptance_criteria: ""
+              priority: "P2"
+              state: "open"
+              parent: null
+          - op_id: "op-create-2"
+            causal_parent: null
+            replica_id: "replica-a-000000000001"
+            hlc: {physical_ms: 1796126401000, logical_counter: 0}
+            wall_time: "2026-12-01T12:00:01.000Z"
+            author: "alice"
+            ticket_id: "APP-00002"
+            op_type: "ticket_create"
+            payload:
+              title: "Ticket B"
+              description: ""
+              acceptance_criteria: ""
+              priority: "P2"
+              state: "open"
+              parent: null
+          - op_id: "op-rel-add-a"
+            causal_parent: "op-create-1"
+            replica_id: "replica-a-000000000001"
+            hlc: {physical_ms: 1796126402000, logical_counter: 0}
+            wall_time: "2026-12-01T12:00:02.000Z"
+            author: "alice"
+            ticket_id: "APP-00001"
+            op_type: "rel_add"
+            payload:
+              rel_type: "related_to"
+              target_id: "APP-00002"
+          - op_id: "op-rel-rm-a"
+            causal_parent: "op-rel-add-a"
+            replica_id: "replica-a-000000000001"
+            hlc: {physical_ms: 1796126410000, logical_counter: 0}
+            wall_time: "2026-12-01T12:00:10.000Z"
+            author: "alice"
+            ticket_id: "APP-00001"
+            op_type: "rel_remove"
+            payload:
+              rel_type: "related_to"
+              target_id: "APP-00002"
+      remote_bundle:
+        bundle_version: 1
+        prefix: "APP"
+        operations:
+          - op_id: "op-create-1"
+            causal_parent: null
+            replica_id: "replica-a-000000000001"
+            hlc: {physical_ms: 1796126400000, logical_counter: 0}
+            wall_time: "2026-12-01T12:00:00.000Z"
+            author: "alice"
+            ticket_id: "APP-00001"
+            op_type: "ticket_create"
+            payload:
+              title: "Ticket A"
+              description: ""
+              acceptance_criteria: ""
+              priority: "P2"
+              state: "open"
+              parent: null
+          - op_id: "op-create-2"
+            causal_parent: null
+            replica_id: "replica-a-000000000001"
+            hlc: {physical_ms: 1796126401000, logical_counter: 0}
+            wall_time: "2026-12-01T12:00:01.000Z"
+            author: "alice"
+            ticket_id: "APP-00002"
+            op_type: "ticket_create"
+            payload:
+              title: "Ticket B"
+              description: ""
+              acceptance_criteria: ""
+              priority: "P2"
+              state: "open"
+              parent: null
+          - op_id: "op-rel-add-b"
+            causal_parent: "op-create-2"
+            replica_id: "replica-b-000000000001"
+            hlc: {physical_ms: 1796126405000, logical_counter: 0}
+            wall_time: "2026-12-01T12:00:05.000Z"
+            author: "bob"
+            ticket_id: "APP-00002"
+            op_type: "rel_add"
+            payload:
+              rel_type: "related_to"
+              target_id: "APP-00001"
+    when:
+      operation: "MergeBundle"
+      input:
+        bundle: "remote_bundle"
+    then:
+      result:
+        operations_added: 1
+        operations_already_present: 2
+        structural_anomalies: []
+        conflicts: []
+      observable_tickets:
+        - id: "APP-00001"
+          related_to: ["APP-00002"]
+        - id: "APP-00002"
+          related_to: ["APP-00001"]
+    because: >
+      op-rel-rm-a removes only op-rel-add-a in APP-00001's subtree. In APP-00002's subtree,
+      op-rel-add-b has no rel_remove child and survives despite its lower HLC (1796126405000 <
+      1796126410000). Under CORE-CRDT-005 item 6, any surviving rel_add in either endpoint subtree
+      keeps the unordered pair {APP-00001, APP-00002} active in both views.
+
+  - id: crdt-comments-grow-only-dedup-and-wall-time-order
+    summary: "Comments deduplicate by comment_id keeping the smallest operation stamp and sort by parsed UTC wall_time then operation stamp."
+    illustrates:
+      - CORE-CRDT-004
+      - CORE-CRDT-005
+      - CORE-TYPE-014
+    given:
+      workspace:
+        prefix: "APP"
+        replica_id: "replica-a-000000000001"
+        clock: "2026-12-01T12:00:12.000Z"
+        hlc:
+          physical_ms: 1796126405000
+          logical_counter: 0
+        durable_operations:
+          - op_id: "op-create-1"
+            causal_parent: null
+            replica_id: "replica-a-000000000001"
+            hlc: {physical_ms: 1796126400000, logical_counter: 0}
+            wall_time: "2026-12-01T12:00:00.000Z"
+            author: "alice"
+            ticket_id: "APP-00001"
+            op_type: "ticket_create"
+            payload:
+              title: "Comment ordering test"
+              description: ""
+              acceptance_criteria: ""
+              priority: "P2"
+              state: "open"
+              parent: null
+          - op_id: "op-cmt-dup-early"
+            causal_parent: "op-create-1"
+            replica_id: "replica-a-000000000001"
+            hlc: {physical_ms: 1796126405000, logical_counter: 0}
+            wall_time: "2026-12-01T12:00:05.000Z"
+            author: "alice"
+            ticket_id: "APP-00001"
+            op_type: "comment_add"
+            payload:
+              comment_id: "cmt-dup"
+              body: "Earliest stamp wins"
+      remote_bundle:
+        bundle_version: 1
+        prefix: "APP"
+        operations:
+          - op_id: "op-create-1"
+            causal_parent: null
+            replica_id: "replica-a-000000000001"
+            hlc: {physical_ms: 1796126400000, logical_counter: 0}
+            wall_time: "2026-12-01T12:00:00.000Z"
+            author: "alice"
+            ticket_id: "APP-00001"
+            op_type: "ticket_create"
+            payload:
+              title: "Comment ordering test"
+              description: ""
+              acceptance_criteria: ""
+              priority: "P2"
+              state: "open"
+              parent: null
+          - op_id: "op-cmt-dup-late"
+            causal_parent: "op-create-1"
+            replica_id: "replica-b-000000000001"
+            hlc: {physical_ms: 1796126408000, logical_counter: 0}
+            wall_time: "2026-12-01T12:00:08.000Z"
+            author: "bob"
+            ticket_id: "APP-00001"
+            op_type: "comment_add"
+            payload:
+              comment_id: "cmt-dup"
+              body: "Later stamp loses"
+          - op_id: "op-cmt-earlier-wall"
+            causal_parent: "op-create-1"
+            replica_id: "replica-b-000000000001"
+            hlc: {physical_ms: 1796126410000, logical_counter: 0}
+            wall_time: "2026-12-01T12:00:01.000Z"
+            author: "bob"
+            ticket_id: "APP-00001"
+            op_type: "comment_add"
+            payload:
+              comment_id: "cmt-earlier-wall"
+              body: "Earlier wall_time despite higher HLC"
+    when:
+      operation: "MergeBundle"
+      input:
+        bundle: "remote_bundle"
+    then:
+      observable_ticket:
+        id: "APP-00001"
+        comments:
+          - comment_id: "cmt-earlier-wall"
+            author: "bob"
+            body: "Earlier wall_time despite higher HLC"
+            created_at: "2026-12-01T12:00:01.000Z"
+          - comment_id: "cmt-dup"
+            author: "alice"
+            body: "Earliest stamp wins"
+            created_at: "2026-12-01T12:00:05.000Z"
+    because: >
+      Under CORE-CRDT-005 item 7, op-cmt-dup-early (1796126405000, 0) beats op-cmt-dup-late
+      (1796126408000, 0) for duplicate comment_id "cmt-dup" because the smallest operation stamp
+      wins. Active comments then sort by (parsed UTC wall_time, op_stamp) ascending, placing
+      cmt-earlier-wall (12:00:01Z) before cmt-dup (12:00:05Z) even though cmt-earlier-wall carries a
+      larger HLC (1796126410000).
+
+  - id: crdt-merge-dry-run-previews-report-without-mutating
+    summary: "MergeBundle with dry_run true returns the exact MergeReport while leaving durable ops, HLC, materialized state, and claims unmodified."
+    illustrates:
+      - CORE-CRDT-008
+      - CORE-CRDT-010
+    given:
+      workspace:
+        prefix: "APP"
+        replica_id: "replica-a-000000000001"
+        clock: "2026-12-01T12:00:05.000Z"
+        hlc:
+          physical_ms: 1796126402000
+          logical_counter: 0
+        durable_operations:
+          - op_id: "op-create-1"
+            causal_parent: null
+            replica_id: "replica-a-000000000001"
+            hlc: {physical_ms: 1796126400000, logical_counter: 0}
+            wall_time: "2026-12-01T12:00:00.000Z"
+            author: "alice"
+            ticket_id: "APP-00001"
+            op_type: "ticket_create"
+            payload:
+              title: "Initial"
+              description: ""
+              acceptance_criteria: ""
+              priority: "P2"
+              state: "open"
+              parent: null
+          - op_id: "op-title-a"
+            causal_parent: "op-create-1"
+            replica_id: "replica-a-000000000001"
+            hlc: {physical_ms: 1796126402000, logical_counter: 0}
+            wall_time: "2026-12-01T12:00:02.000Z"
+            author: "alice"
+            ticket_id: "APP-00001"
+            op_type: "field_update"
+            payload:
+              field: "title"
+              value: "Alice local title"
+        local_claims:
+          - ticket_id: "APP-00001"
+            author: "alice"
+            claimed_at: "2026-12-01T12:00:03.000Z"
+            claim_token: "secret-claim-token-000001"
+      remote_bundle:
+        bundle_version: 1
+        prefix: "APP"
+        operations:
+          - op_id: "op-create-1"
+            causal_parent: null
+            replica_id: "replica-a-000000000001"
+            hlc: {physical_ms: 1796126400000, logical_counter: 0}
+            wall_time: "2026-12-01T12:00:00.000Z"
+            author: "alice"
+            ticket_id: "APP-00001"
+            op_type: "ticket_create"
+            payload:
+              title: "Initial"
+              description: ""
+              acceptance_criteria: ""
+              priority: "P2"
+              state: "open"
+              parent: null
+          - op_id: "op-title-b"
+            causal_parent: "op-create-1"
+            replica_id: "replica-b-000000000001"
+            hlc: {physical_ms: 1796126420000, logical_counter: 2}
+            wall_time: "2026-12-01T12:00:20.000Z"
+            author: "bob"
+            ticket_id: "APP-00001"
+            op_type: "field_update"
+            payload:
+              field: "title"
+              value: "Bob remote title"
+          - op_id: "op-create-2"
+            causal_parent: null
+            replica_id: "replica-b-000000000001"
+            hlc: {physical_ms: 1796126420000, logical_counter: 3}
+            wall_time: "2026-12-01T12:00:20.000Z"
+            author: "bob"
+            ticket_id: "APP-00002"
+            op_type: "ticket_create"
+            payload:
+              title: "New remote ticket"
+              description: ""
+              acceptance_criteria: ""
+              priority: "P1"
+              state: "open"
+              parent: null
+    when:
+      operation: "MergeBundle"
+      input:
+        bundle: "remote_bundle"
+        options:
+          dry_run: true
+    then:
+      result:
+        operations_added: 2
+        operations_already_present: 1
+        structural_anomalies: []
+        conflicts:
+          - ticket_id: "APP-00001"
+            category: "concurrent_field_write"
+            field_or_key: "title"
+            local_op:
+              op_id: "op-title-a"
+              author: "alice"
+              wall_time: "2026-12-01T12:00:02.000Z"
+            incoming_op:
+              op_id: "op-title-b"
+              author: "bob"
+              wall_time: "2026-12-01T12:00:20.000Z"
+      observable_workspace:
+        hlc: {physical_ms: 1796126402000, logical_counter: 0}
+        ticket_ids: ["APP-00001"]
+        active_claimed_ticket_ids: ["APP-00001"]
+      observable_ticket:
+        id: "APP-00001"
+        title: "Alice local title"
+        claimed: true
+      observable_bundle:
+        operation_count: 2
+        operation_op_id_set: ["op-create-1", "op-title-a"]
+    because: >
+      dry_run computes the exact MergeReport in memory (2 added, 1 already present, 1 concurrent
+      title write) while leaving durable ops, HLC (1796126402000, 0), APP-00001's title, absence of
+      APP-00002, and Alice's local claim completely unchanged.
+
+  - id: crdt-merge-idempotent-remerge-no-op-and-unchanged-hlc
+    summary: "Re-merging an already-integrated bundle adds zero operations, reports zero conflicts, and leaves HLC unchanged."
+    illustrates:
+      - CORE-CRDT-003
+      - CORE-CRDT-009
+      - CORE-CRDT-010
+    given:
+      workspace:
+        prefix: "APP"
+        replica_id: "replica-a-000000000001"
+        clock: "2026-12-01T12:00:10.000Z"
+        hlc:
+          physical_ms: 1796126405000
+          logical_counter: 1
+        durable_operations:
+          - op_id: "op-create-1"
+            causal_parent: null
+            replica_id: "replica-a-000000000001"
+            hlc: {physical_ms: 1796126400000, logical_counter: 0}
+            wall_time: "2026-12-01T12:00:00.000Z"
+            author: "alice"
+            ticket_id: "APP-00001"
+            op_type: "ticket_create"
+            payload:
+              title: "Stable ticket"
+              description: ""
+              acceptance_criteria: ""
+              priority: "P2"
+              state: "open"
+              parent: null
+          - op_id: "op-title-b"
+            causal_parent: "op-create-1"
+            replica_id: "replica-b-000000000001"
+            hlc: {physical_ms: 1796126405000, logical_counter: 0}
+            wall_time: "2026-12-01T12:00:05.000Z"
+            author: "bob"
+            ticket_id: "APP-00001"
+            op_type: "field_update"
+            payload:
+              field: "title"
+              value: "Already integrated"
+      already_merged_bundle:
+        bundle_version: 1
+        prefix: "APP"
+        operations:
+          - op_id: "op-create-1"
+            causal_parent: null
+            replica_id: "replica-a-000000000001"
+            hlc: {physical_ms: 1796126400000, logical_counter: 0}
+            wall_time: "2026-12-01T12:00:00.000Z"
+            author: "alice"
+            ticket_id: "APP-00001"
+            op_type: "ticket_create"
+            payload:
+              title: "Stable ticket"
+              description: ""
+              acceptance_criteria: ""
+              priority: "P2"
+              state: "open"
+              parent: null
+          - op_id: "op-title-b"
+            causal_parent: "op-create-1"
+            replica_id: "replica-b-000000000001"
+            hlc: {physical_ms: 1796126405000, logical_counter: 0}
+            wall_time: "2026-12-01T12:00:05.000Z"
+            author: "bob"
+            ticket_id: "APP-00001"
+            op_type: "field_update"
+            payload:
+              field: "title"
+              value: "Already integrated"
+    when:
+      operation: "MergeBundle"
+      input:
+        bundle: "already_merged_bundle"
+    then:
+      result:
+        operations_added: 0
+        operations_already_present: 2
+        structural_anomalies: []
+        conflicts: []
+      observable_workspace:
+        hlc: {physical_ms: 1796126405000, logical_counter: 1}
+      observable_bundle:
+        operation_count: 2
+        operation_op_id_set: ["op-create-1", "op-title-b"]
+    because: >
+      Both incoming op_ids are already present with identical content, so newly_integrated is empty
+      (operations_added: 0, operations_already_present: 2, conflicts: []). Per CORE-CRDT-003 item 2
+      and CORE-CRDT-009, integrating zero new operations leaves HLC at (1796126405000, 1) even
+      though clock now_ms (1796126410000) is ahead.
+
+  - id: crdt-merge-commutativity-ab-equals-ba
+    summary: "Merging two self-contained same-prefix bundles A then B yields the exact same materialized state, audit history, and operation set as B then A."
+    illustrates:
+      - CORE-CRDT-005
+      - CORE-CRDT-009
+    given:
+      workspace_ab:
+        prefix: "APP"
+        clock: "2026-12-01T12:00:10.000Z"
+        durable_operations: []
+      workspace_ba:
+        prefix: "APP"
+        clock: "2026-12-01T12:00:10.000Z"
+        durable_operations: []
+      bundle_a:
+        bundle_version: 1
+        prefix: "APP"
+        operations:
+          - op_id: "op-create-1"
+            causal_parent: null
+            replica_id: "replica-a-000000000001"
+            hlc: {physical_ms: 1796126400000, logical_counter: 0}
+            wall_time: "2026-12-01T12:00:00.000Z"
+            author: "alice"
+            ticket_id: "APP-00001"
+            op_type: "ticket_create"
+            payload:
+              title: "Shared root"
+              description: ""
+              acceptance_criteria: ""
+              priority: "P2"
+              state: "open"
+              parent: null
+          - op_id: "op-title-a"
+            causal_parent: "op-create-1"
+            replica_id: "replica-a-000000000001"
+            hlc: {physical_ms: 1796126402000, logical_counter: 0}
+            wall_time: "2026-12-01T12:00:02.000Z"
+            author: "alice"
+            ticket_id: "APP-00001"
+            op_type: "field_update"
+            payload:
+              field: "title"
+              value: "Alice title"
+          - op_id: "op-lbl-a"
+            causal_parent: "op-create-1"
+            replica_id: "replica-a-000000000001"
+            hlc: {physical_ms: 1796126402000, logical_counter: 1}
+            wall_time: "2026-12-01T12:00:02.000Z"
+            author: "alice"
+            ticket_id: "APP-00001"
+            op_type: "label_set"
+            payload:
+              key: "env"
+              value: "dev"
+          - op_id: "op-create-2"
+            causal_parent: null
+            replica_id: "replica-a-000000000001"
+            hlc: {physical_ms: 1796126403000, logical_counter: 0}
+            wall_time: "2026-12-01T12:00:03.000Z"
+            author: "alice"
+            ticket_id: "APP-00002"
+            op_type: "ticket_create"
+            payload:
+              title: "Alice only ticket"
+              description: ""
+              acceptance_criteria: ""
+              priority: "P1"
+              state: "open"
+              parent: null
+      bundle_b:
+        bundle_version: 1
+        prefix: "APP"
+        operations:
+          - op_id: "op-create-1"
+            causal_parent: null
+            replica_id: "replica-a-000000000001"
+            hlc: {physical_ms: 1796126400000, logical_counter: 0}
+            wall_time: "2026-12-01T12:00:00.000Z"
+            author: "alice"
+            ticket_id: "APP-00001"
+            op_type: "ticket_create"
+            payload:
+              title: "Shared root"
+              description: ""
+              acceptance_criteria: ""
+              priority: "P2"
+              state: "open"
+              parent: null
+          - op_id: "op-title-b"
+            causal_parent: "op-create-1"
+            replica_id: "replica-b-000000000001"
+            hlc: {physical_ms: 1796126404000, logical_counter: 0}
+            wall_time: "2026-12-01T12:00:04.000Z"
+            author: "bob"
+            ticket_id: "APP-00001"
+            op_type: "field_update"
+            payload:
+              field: "title"
+              value: "Bob title"
+          - op_id: "op-lbl-b"
+            causal_parent: "op-create-1"
+            replica_id: "replica-b-000000000001"
+            hlc: {physical_ms: 1796126404000, logical_counter: 1}
+            wall_time: "2026-12-01T12:00:04.000Z"
+            author: "bob"
+            ticket_id: "APP-00001"
+            op_type: "label_set"
+            payload:
+              key: "env"
+              value: "prod"
+          - op_id: "op-create-3"
+            causal_parent: null
+            replica_id: "replica-b-000000000001"
+            hlc: {physical_ms: 1796126405000, logical_counter: 0}
+            wall_time: "2026-12-01T12:00:05.000Z"
+            author: "bob"
+            ticket_id: "APP-00003"
+            op_type: "ticket_create"
+            payload:
+              title: "Bob only ticket"
+              description: ""
+              acceptance_criteria: ""
+              priority: "P3"
+              state: "deferred"
+              parent: null
+    when:
+      merge_orders:
+        order_ab:
+          target: "workspace_ab"
+          bundles: ["bundle_a", "bundle_b"]
+        order_ba:
+          target: "workspace_ba"
+          bundles: ["bundle_b", "bundle_a"]
+    then:
+      observable_equivalence:
+        materialized_tickets_equal: true
+        audit_histories_equal: true
+        operation_sets_equal: true
+      observable_tickets_both_orders:
+        - id: "APP-00001"
+          title: "Bob title"
+          labels:
+            - key: "env"
+              value: "prod"
+        - id: "APP-00002"
+          title: "Alice only ticket"
+        - id: "APP-00003"
+          title: "Bob only ticket"
+          state: "deferred"
+      observable_history_both_orders:
+        ticket_id: "APP-00001"
+        op_ids_in_order:
+          - "op-create-1"
+          - "op-title-a"
+          - "op-lbl-a"
+          - "op-title-b"
+          - "op-lbl-b"
+    because: >
+      Both merge orders form the identical 7-operation set union and reduce strictly via
+      CORE-CRDT-004 and CORE-CRDT-005, yielding identical materialized tickets, identical operation
+      sets, and identical stamp-ordered audit histories.
+
+  - id: crdt-merge-sequential-edit-then-delete-no-superseded-conflict
+    summary: "Deleting a ticket after observing its prior edit in observed_leaf_ops reports zero superseded_by_delete conflict."
+    illustrates:
+      - CORE-CRDT-002
+      - CORE-CRDT-010
+    given:
+      workspace:
+        prefix: "APP"
+        replica_id: "replica-a-000000000001"
+        clock: "2026-12-01T12:00:10.000Z"
+        hlc:
+          physical_ms: 1796126402000
+          logical_counter: 0
+        durable_operations:
+          - op_id: "op-create-1"
+            causal_parent: null
+            replica_id: "replica-a-000000000001"
+            hlc: {physical_ms: 1796126400000, logical_counter: 0}
+            wall_time: "2026-12-01T12:00:00.000Z"
+            author: "alice"
+            ticket_id: "APP-00001"
+            op_type: "ticket_create"
+            payload:
+              title: "Initial"
+              description: ""
+              acceptance_criteria: ""
+              priority: "P2"
+              state: "open"
+              parent: null
+          - op_id: "op-edit-1"
+            causal_parent: "op-create-1"
+            replica_id: "replica-a-000000000001"
+            hlc: {physical_ms: 1796126402000, logical_counter: 0}
+            wall_time: "2026-12-01T12:00:02.000Z"
+            author: "alice"
+            ticket_id: "APP-00001"
+            op_type: "field_update"
+            payload:
+              field: "title"
+              value: "Edited before delete"
+      remote_bundle:
+        bundle_version: 1
+        prefix: "APP"
+        operations:
+          - op_id: "op-create-1"
+            causal_parent: null
+            replica_id: "replica-a-000000000001"
+            hlc: {physical_ms: 1796126400000, logical_counter: 0}
+            wall_time: "2026-12-01T12:00:00.000Z"
+            author: "alice"
+            ticket_id: "APP-00001"
+            op_type: "ticket_create"
+            payload:
+              title: "Initial"
+              description: ""
+              acceptance_criteria: ""
+              priority: "P2"
+              state: "open"
+              parent: null
+          - op_id: "op-edit-1"
+            causal_parent: "op-create-1"
+            replica_id: "replica-a-000000000001"
+            hlc: {physical_ms: 1796126402000, logical_counter: 0}
+            wall_time: "2026-12-01T12:00:02.000Z"
+            author: "alice"
+            ticket_id: "APP-00001"
+            op_type: "field_update"
+            payload:
+              field: "title"
+              value: "Edited before delete"
+          - op_id: "op-del-1"
+            causal_parent: "op-create-1"
+            replica_id: "replica-b-000000000001"
+            hlc: {physical_ms: 1796126405000, logical_counter: 0}
+            wall_time: "2026-12-01T12:00:05.000Z"
+            author: "bob"
+            ticket_id: "APP-00001"
+            op_type: "ticket_delete"
+            payload:
+              observed_leaf_ops: ["op-edit-1"]
+    when:
+      operation: "MergeBundle"
+      input:
+        bundle: "remote_bundle"
+    then:
+      result:
+        operations_added: 1
+        operations_already_present: 2
+        structural_anomalies: []
+        conflicts: []
+      observable_workspace:
+        ticket_ids: []
+        deleted_ticket_ids: ["APP-00001"]
+    because: >
+      op-del-1 lists op-edit-1 in observed_leaf_ops, which directly observes op-edit-1 and
+      transitively observes its Causal Tree ancestor op-create-1. Every pre-merge non-delete op on
+      APP-00001 is observed by deletion, so zero superseded_by_delete conflict is reported.
+
+  - id: crdt-merge-concurrent-field-state-label-conflicts-sorted
+    summary: "Concurrent field, label, and state writes are reported in deterministic (ticket_id, category, field_or_key) order with lowercase label keys."
+    illustrates:
+      - CORE-CRDT-005
+      - CORE-CRDT-010
+    given:
+      workspace:
+        prefix: "APP"
+        replica_id: "replica-a-000000000001"
+        clock: "2026-12-01T12:00:10.000Z"
+        hlc:
+          physical_ms: 1796126402000
+          logical_counter: 3
+        durable_operations:
+          - op_id: "op-create-1"
+            causal_parent: null
+            replica_id: "replica-a-000000000001"
+            hlc: {physical_ms: 1796126400000, logical_counter: 0}
+            wall_time: "2026-12-01T12:00:00.000Z"
+            author: "alice"
+            ticket_id: "APP-00001"
+            op_type: "ticket_create"
+            payload:
+              title: "Initial title"
+              description: "Initial desc"
+              acceptance_criteria: ""
+              priority: "P2"
+              state: "open"
+              parent: null
+          - op_id: "op-title-a"
+            causal_parent: "op-create-1"
+            replica_id: "replica-a-000000000001"
+            hlc: {physical_ms: 1796126402000, logical_counter: 0}
+            wall_time: "2026-12-01T12:00:02.000Z"
+            author: "alice"
+            ticket_id: "APP-00001"
+            op_type: "field_update"
+            payload:
+              field: "title"
+              value: "Alice title"
+          - op_id: "op-desc-a"
+            causal_parent: "op-create-1"
+            replica_id: "replica-a-000000000001"
+            hlc: {physical_ms: 1796126402000, logical_counter: 1}
+            wall_time: "2026-12-01T12:00:02.000Z"
+            author: "alice"
+            ticket_id: "APP-00001"
+            op_type: "field_update"
+            payload:
+              field: "description"
+              value: "Alice desc"
+          - op_id: "op-state-a"
+            causal_parent: "op-create-1"
+            replica_id: "replica-a-000000000001"
+            hlc: {physical_ms: 1796126402000, logical_counter: 2}
+            wall_time: "2026-12-01T12:00:02.000Z"
+            author: "alice"
+            ticket_id: "APP-00001"
+            op_type: "state_set"
+            payload:
+              state: "deferred"
+          - op_id: "op-lbl-a"
+            causal_parent: "op-create-1"
+            replica_id: "replica-a-000000000001"
+            hlc: {physical_ms: 1796126402000, logical_counter: 3}
+            wall_time: "2026-12-01T12:00:02.000Z"
+            author: "alice"
+            ticket_id: "APP-00001"
+            op_type: "label_set"
+            payload:
+              key: "Env"
+              value: "dev"
+      remote_bundle:
+        bundle_version: 1
+        prefix: "APP"
+        operations:
+          - op_id: "op-create-1"
+            causal_parent: null
+            replica_id: "replica-a-000000000001"
+            hlc: {physical_ms: 1796126400000, logical_counter: 0}
+            wall_time: "2026-12-01T12:00:00.000Z"
+            author: "alice"
+            ticket_id: "APP-00001"
+            op_type: "ticket_create"
+            payload:
+              title: "Initial title"
+              description: "Initial desc"
+              acceptance_criteria: ""
+              priority: "P2"
+              state: "open"
+              parent: null
+          - op_id: "op-title-b"
+            causal_parent: "op-create-1"
+            replica_id: "replica-b-000000000001"
+            hlc: {physical_ms: 1796126403000, logical_counter: 0}
+            wall_time: "2026-12-01T12:00:03.000Z"
+            author: "bob"
+            ticket_id: "APP-00001"
+            op_type: "field_update"
+            payload:
+              field: "title"
+              value: "Bob title"
+          - op_id: "op-desc-b"
+            causal_parent: "op-create-1"
+            replica_id: "replica-b-000000000001"
+            hlc: {physical_ms: 1796126403000, logical_counter: 1}
+            wall_time: "2026-12-01T12:00:03.000Z"
+            author: "bob"
+            ticket_id: "APP-00001"
+            op_type: "field_update"
+            payload:
+              field: "description"
+              value: "Bob desc"
+          - op_id: "op-state-b1"
+            causal_parent: "op-create-1"
+            replica_id: "replica-b-000000000001"
+            hlc: {physical_ms: 1796126403000, logical_counter: 2}
+            wall_time: "2026-12-01T12:00:03.000Z"
+            author: "bob"
+            ticket_id: "APP-00001"
+            op_type: "state_set"
+            payload:
+              state: "deferred"
+          - op_id: "op-state-b2"
+            causal_parent: "op-state-b1"
+            replica_id: "replica-b-000000000001"
+            hlc: {physical_ms: 1796126404000, logical_counter: 0}
+            wall_time: "2026-12-01T12:00:04.000Z"
+            author: "bob"
+            ticket_id: "APP-00001"
+            op_type: "state_set"
+            payload:
+              state: "open"
+          - op_id: "op-lbl-b"
+            causal_parent: "op-create-1"
+            replica_id: "replica-b-000000000001"
+            hlc: {physical_ms: 1796126404000, logical_counter: 1}
+            wall_time: "2026-12-01T12:00:04.000Z"
+            author: "bob"
+            ticket_id: "APP-00001"
+            op_type: "label_set"
+            payload:
+              key: "env"
+              value: "prod"
+    when:
+      operation: "MergeBundle"
+      input:
+        bundle: "remote_bundle"
+    then:
+      result:
+        operations_added: 5
+        operations_already_present: 1
+        structural_anomalies: []
+        conflicts:
+          - ticket_id: "APP-00001"
+            category: "concurrent_field_write"
+            field_or_key: "description"
+            local_op:
+              op_id: "op-desc-a"
+              author: "alice"
+              wall_time: "2026-12-01T12:00:02.000Z"
+            incoming_op:
+              op_id: "op-desc-b"
+              author: "bob"
+              wall_time: "2026-12-01T12:00:03.000Z"
+          - ticket_id: "APP-00001"
+            category: "concurrent_field_write"
+            field_or_key: "title"
+            local_op:
+              op_id: "op-title-a"
+              author: "alice"
+              wall_time: "2026-12-01T12:00:02.000Z"
+            incoming_op:
+              op_id: "op-title-b"
+              author: "bob"
+              wall_time: "2026-12-01T12:00:03.000Z"
+          - ticket_id: "APP-00001"
+            category: "concurrent_label_write"
+            field_or_key: "env"
+            local_op:
+              op_id: "op-lbl-a"
+              author: "alice"
+              wall_time: "2026-12-01T12:00:02.000Z"
+            incoming_op:
+              op_id: "op-lbl-b"
+              author: "bob"
+              wall_time: "2026-12-01T12:00:04.000Z"
+          - ticket_id: "APP-00001"
+            category: "concurrent_state_write"
+            field_or_key: null
+            local_op:
+              op_id: "op-state-a"
+              author: "alice"
+              wall_time: "2026-12-01T12:00:02.000Z"
+            incoming_op:
+              op_id: "op-state-b2"
+              author: "bob"
+              wall_time: "2026-12-01T12:00:04.000Z"
+      observable_ticket:
+        id: "APP-00001"
+        title: "Bob title"
+        description: "Bob desc"
+        state: "open"
+        labels:
+          - key: "env"
+            value: "prod"
+    because: >
+      Conflicts sort by (ticket_id, category, field_or_key): concurrent_field_write ("description"
+      before "title"), then concurrent_label_write (ASCII case-folded lowercase "env"), then
+      concurrent_state_write (field_or_key: null, pairing pre-merge winning op-state-a with
+      greatest-stamp newly integrated state op op-state-b2).
+
+  - id: crdt-merge-ticket-id-suffix-collision-converges
+    summary: "Two sibling ticket_create operations sharing a TicketID converge deterministically and report ticket_id_collision."
+    illustrates:
+      - CORE-CRDT-001
+      - CORE-CRDT-005
+      - CORE-CRDT-010
+    given:
+      workspace:
+        prefix: "APP"
+        replica_id: "replica-a-000000000001"
+        clock: "2026-12-01T12:00:05.000Z"
+        hlc:
+          physical_ms: 1796126401000
+          logical_counter: 0
+        durable_operations:
+          - op_id: "op-create-a"
+            causal_parent: null
+            replica_id: "replica-a-000000000001"
+            hlc: {physical_ms: 1796126401000, logical_counter: 0}
+            wall_time: "2026-12-01T12:00:01.000Z"
+            author: "alice"
+            ticket_id: "APP-00001"
+            op_type: "ticket_create"
+            payload:
+              title: "Alice collided task"
+              description: "Alice desc"
+              acceptance_criteria: ""
+              priority: "P2"
+              state: "open"
+              parent: null
+      remote_bundle:
+        bundle_version: 1
+        prefix: "APP"
+        operations:
+          - op_id: "op-create-b"
+            causal_parent: null
+            replica_id: "replica-b-000000000001"
+            hlc: {physical_ms: 1796126402000, logical_counter: 0}
+            wall_time: "2026-12-01T12:00:02.000Z"
+            author: "bob"
+            ticket_id: "APP-00001"
+            op_type: "ticket_create"
+            payload:
+              title: "Bob collided task"
+              description: "Bob desc"
+              acceptance_criteria: "Ship it"
+              priority: "P1"
+              state: "deferred"
+              parent: null
+    when:
+      operation: "MergeBundle"
+      input:
+        bundle: "remote_bundle"
+    then:
+      result:
+        operations_added: 1
+        operations_already_present: 0
+        structural_anomalies: []
+        conflicts:
+          - ticket_id: "APP-00001"
+            category: "ticket_id_collision"
+            field_or_key: null
+            local_op:
+              op_id: "op-create-a"
+              author: "alice"
+              wall_time: "2026-12-01T12:00:01.000Z"
+            incoming_op:
+              op_id: "op-create-b"
+              author: "bob"
+              wall_time: "2026-12-01T12:00:02.000Z"
+      observable_ticket:
+        id: "APP-00001"
+        author: "alice"
+        created_at: "2026-12-01T12:00:01.000Z"
+        title: "Bob collided task"
+        description: "Bob desc"
+        acceptance_criteria: "Ship it"
+        priority: "P1"
+        state: "deferred"
+      observable_history:
+        ticket_id: "APP-00001"
+        op_ids_in_order:
+          - "op-create-a"
+          - "op-create-b"
+    because: >
+      Both sibling ticket_create operations attach directly to the implicit workspace root and merge
+      without aborting. Under CORE-CRDT-005, created_at and creating author come from the smallest
+      stamp (op-create-a at 1796126401000), while scalar fields and non-closed state take the
+      greatest stamp (op-create-b at 1796126402000). Under CORE-CRDT-010, colliding ticket_create
+      operations emit solely ticket_id_collision without additional concurrent_field_write or
+      concurrent_state_write entries.
+
+  - id: crdt-merge-structural-anomalies-cycle-depth-dangling
+    summary: "MergeBundle converges when concurrent reparenting and deletion introduce dangling_parent, depth_exceeded, and parent_cycle, reporting them in deterministic order."
+    illustrates:
+      - CORE-CRDT-008
+      - CORE-CRDT-010
+      - CORE-HIER-003
+      - CORE-READY-003
+    given:
+      workspace:
+        prefix: "APP"
+        replica_id: "replica-a-000000000001"
+        clock: "2026-12-01T12:00:15.000Z"
+        hlc:
+          physical_ms: 1796126405000
+          logical_counter: 0
+        durable_operations:
+          - op_id: "op-d1"
+            causal_parent: null
+            replica_id: "replica-a-000000000001"
+            hlc: {physical_ms: 1796126400000, logical_counter: 0}
+            wall_time: "2026-12-01T12:00:00.000Z"
+            author: "alice"
+            ticket_id: "APP-000d1"
+            op_type: "ticket_create"
+            payload: {title: "Dangling target", description: "", acceptance_criteria: "", priority: "P2", state: "open", parent: null}
+          - op_id: "op-d2"
+            causal_parent: null
+            replica_id: "replica-a-000000000001"
+            hlc: {physical_ms: 1796126400000, logical_counter: 1}
+            wall_time: "2026-12-01T12:00:00.000Z"
+            author: "alice"
+            ticket_id: "APP-000d2"
+            op_type: "ticket_create"
+            payload: {title: "Child of deleted", description: "", acceptance_criteria: "", priority: "P2", state: "open", parent: "APP-000d1"}
+          - op_id: "op-c1"
+            causal_parent: null
+            replica_id: "replica-a-000000000001"
+            hlc: {physical_ms: 1796126401000, logical_counter: 0}
+            wall_time: "2026-12-01T12:00:01.000Z"
+            author: "alice"
+            ticket_id: "APP-000c1"
+            op_type: "ticket_create"
+            payload: {title: "Cycle A", description: "", acceptance_criteria: "", priority: "P2", state: "open", parent: null}
+          - op_id: "op-c2"
+            causal_parent: null
+            replica_id: "replica-a-000000000001"
+            hlc: {physical_ms: 1796126401000, logical_counter: 1}
+            wall_time: "2026-12-01T12:00:01.000Z"
+            author: "alice"
+            ticket_id: "APP-000c2"
+            op_type: "ticket_create"
+            payload: {title: "Cycle B", description: "", acceptance_criteria: "", priority: "P2", state: "open", parent: null}
+          - op_id: "op-c3"
+            causal_parent: null
+            replica_id: "replica-a-000000000001"
+            hlc: {physical_ms: 1796126401000, logical_counter: 2}
+            wall_time: "2026-12-01T12:00:01.000Z"
+            author: "alice"
+            ticket_id: "APP-000c3"
+            op_type: "ticket_create"
+            payload: {title: "Hanging off cycle", description: "", acceptance_criteria: "", priority: "P2", state: "open", parent: "APP-000c2"}
+          - op_id: "op-c1-parent"
+            causal_parent: "op-c1"
+            replica_id: "replica-a-000000000001"
+            hlc: {physical_ms: 1796126405000, logical_counter: 0}
+            wall_time: "2026-12-01T12:00:05.000Z"
+            author: "alice"
+            ticket_id: "APP-000c1"
+            op_type: "field_update"
+            payload: {field: "parent", value: "APP-000c2"}
+          - op_id: "op-e1"
+            causal_parent: null
+            replica_id: "replica-a-000000000001"
+            hlc: {physical_ms: 1796126402000, logical_counter: 0}
+            wall_time: "2026-12-01T12:00:02.000Z"
+            author: "alice"
+            ticket_id: "APP-000e1"
+            op_type: "ticket_create"
+            payload: {title: "Depth 1", description: "", acceptance_criteria: "", priority: "P2", state: "open", parent: null}
+          - op_id: "op-e2"
+            causal_parent: null
+            replica_id: "replica-a-000000000001"
+            hlc: {physical_ms: 1796126402000, logical_counter: 1}
+            wall_time: "2026-12-01T12:00:02.000Z"
+            author: "alice"
+            ticket_id: "APP-000e2"
+            op_type: "ticket_create"
+            payload: {title: "Depth 2", description: "", acceptance_criteria: "", priority: "P2", state: "open", parent: "APP-000e1"}
+          - op_id: "op-e3"
+            causal_parent: null
+            replica_id: "replica-a-000000000001"
+            hlc: {physical_ms: 1796126402000, logical_counter: 2}
+            wall_time: "2026-12-01T12:00:02.000Z"
+            author: "alice"
+            ticket_id: "APP-000e3"
+            op_type: "ticket_create"
+            payload: {title: "Depth 3", description: "", acceptance_criteria: "", priority: "P2", state: "open", parent: "APP-000e2"}
+          - op_id: "op-e4"
+            causal_parent: null
+            replica_id: "replica-a-000000000001"
+            hlc: {physical_ms: 1796126402000, logical_counter: 3}
+            wall_time: "2026-12-01T12:00:02.000Z"
+            author: "alice"
+            ticket_id: "APP-000e4"
+            op_type: "ticket_create"
+            payload: {title: "Depth 4", description: "", acceptance_criteria: "", priority: "P2", state: "open", parent: null}
+          - op_id: "op-e5"
+            causal_parent: null
+            replica_id: "replica-a-000000000001"
+            hlc: {physical_ms: 1796126402000, logical_counter: 4}
+            wall_time: "2026-12-01T12:00:02.000Z"
+            author: "alice"
+            ticket_id: "APP-000e5"
+            op_type: "ticket_create"
+            payload: {title: "Depth 5", description: "", acceptance_criteria: "", priority: "P2", state: "open", parent: "APP-000e4"}
+          - op_id: "op-e6"
+            causal_parent: null
+            replica_id: "replica-a-000000000001"
+            hlc: {physical_ms: 1796126402000, logical_counter: 5}
+            wall_time: "2026-12-01T12:00:02.000Z"
+            author: "alice"
+            ticket_id: "APP-000e6"
+            op_type: "ticket_create"
+            payload: {title: "Depth 6", description: "", acceptance_criteria: "", priority: "P2", state: "open", parent: "APP-000e5"}
+      remote_bundle:
+        bundle_version: 1
+        prefix: "APP"
+        operations:
+          - op_id: "op-d1-del"
+            causal_parent: "op-d1"
+            replica_id: "replica-b-000000000001"
+            hlc: {physical_ms: 1796126406000, logical_counter: 0}
+            wall_time: "2026-12-01T12:00:06.000Z"
+            author: "bob"
+            ticket_id: "APP-000d1"
+            op_type: "ticket_delete"
+            payload:
+              observed_leaf_ops: ["op-d1"]
+          - op_id: "op-c2-parent"
+            causal_parent: "op-c2"
+            replica_id: "replica-b-000000000001"
+            hlc: {physical_ms: 1796126406000, logical_counter: 1}
+            wall_time: "2026-12-01T12:00:06.000Z"
+            author: "bob"
+            ticket_id: "APP-000c2"
+            op_type: "field_update"
+            payload: {field: "parent", value: "APP-000c1"}
+          - op_id: "op-e4-parent"
+            causal_parent: "op-e4"
+            replica_id: "replica-b-000000000001"
+            hlc: {physical_ms: 1796126406000, logical_counter: 2}
+            wall_time: "2026-12-01T12:00:06.000Z"
+            author: "bob"
+            ticket_id: "APP-000e4"
+            op_type: "field_update"
+            payload: {field: "parent", value: "APP-000e3"}
+    when:
+      operation: "MergeBundle"
+      input:
+        bundle: "remote_bundle"
+    then:
+      result:
+        operations_added: 3
+        operations_already_present: 0
+        conflicts: []
+        structural_anomalies:
+          - anomaly_type: "dangling_parent"
+            ticket_ids: ["APP-000d2"]
+          - anomaly_type: "depth_exceeded"
+            ticket_ids: ["APP-000e6"]
+          - anomaly_type: "parent_cycle"
+            ticket_ids: ["APP-000c1", "APP-000c2"]
+      observable_tickets:
+        - id: "APP-000d2"
+          parent: "APP-000d1"
+          reasons_not_ready: ["ancestor_missing"]
+        - id: "APP-000c3"
+          parent: "APP-000c2"
+          reasons_not_ready: ["ancestor_cycle"]
+    because: >
+      MergeBundle never aborts on post-merge hierarchy anomalies. Deleting APP-000d1 leaves
+      APP-000d2 dangling; linking APP-000e4 under APP-000e3 puts APP-000e6 at defined depth 6; and
+      linking APP-000c2 to APP-000c1 forms a 2-node cycle strictly containing [APP-000c1, APP-000c2]
+      (excluding hanging child APP-000c3, which has undefined depth per CORE-HIER-003). Anomalies
+      are ordered by (anomaly_type, first_ticket_id).
+
+  - id: crdt-merge-workspace-one-way-preserves-source
+    summary: "MergeWorkspace performs a one-way merge into target while leaving source_workspace and its local claims completely unmodified."
+    illustrates:
+      - CORE-CRDT-011
+      - CORE-CLAIM-002
+    given:
+      target_workspace:
+        prefix: "APP"
+        replica_id: "replica-a-000000000001"
+        clock: "2026-12-01T12:00:05.000Z"
+        hlc:
+          physical_ms: 1796126401000
+          logical_counter: 0
+        durable_operations:
+          - op_id: "op-create-1"
+            causal_parent: null
+            replica_id: "replica-a-000000000001"
+            hlc: {physical_ms: 1796126401000, logical_counter: 0}
+            wall_time: "2026-12-01T12:00:01.000Z"
+            author: "alice"
+            ticket_id: "APP-00001"
+            op_type: "ticket_create"
+            payload:
+              title: "Target ticket"
+              description: ""
+              acceptance_criteria: ""
+              priority: "P2"
+              state: "open"
+              parent: null
+        local_claims:
+          - ticket_id: "APP-00001"
+            author: "alice"
+            claimed_at: "2026-12-01T12:00:02.000Z"
+            claim_token: "secret-claim-token-target"
+      source_workspace:
+        prefix: "APP"
+        replica_id: "replica-b-000000000001"
+        clock: "2026-12-01T12:00:05.000Z"
+        hlc:
+          physical_ms: 1796126402000
+          logical_counter: 0
+        durable_operations:
+          - op_id: "op-create-2"
+            causal_parent: null
+            replica_id: "replica-b-000000000001"
+            hlc: {physical_ms: 1796126402000, logical_counter: 0}
+            wall_time: "2026-12-01T12:00:02.000Z"
+            author: "bob"
+            ticket_id: "APP-00002"
+            op_type: "ticket_create"
+            payload:
+              title: "Source ticket"
+              description: ""
+              acceptance_criteria: ""
+              priority: "P1"
+              state: "open"
+              parent: null
+        local_claims:
+          - ticket_id: "APP-00002"
+            author: "bob"
+            claimed_at: "2026-12-01T12:00:03.000Z"
+            claim_token: "secret-claim-token-source"
+    when:
+      operation: "MergeWorkspace"
+      target: "target_workspace"
+      input:
+        source_workspace: "source_workspace"
+    then:
+      result:
+        operations_added: 1
+        operations_already_present: 0
+        structural_anomalies: []
+        conflicts: []
+      observable_target_workspace:
+        ticket_ids: ["APP-00001", "APP-00002"]
+        active_claimed_ticket_ids: ["APP-00001"]
+      observable_source_workspace:
+        ticket_ids: ["APP-00002"]
+        active_claimed_ticket_ids: ["APP-00002"]
+        hlc: {physical_ms: 1796126402000, logical_counter: 0}
+    because: >
+      MergeWorkspace merges source_workspace's durable bundle one-way into target_workspace without
+      transferring local claims: target receives unclaimed APP-00002 while keeping Alice's claim on
+      APP-00001, and source_workspace retains only APP-00002 and Bob's local claim completely
+      unmodified.
+
+  - id: crdt-merge-workspace-self-merge-idempotent
+    summary: "Merging a workspace into itself succeeds as an idempotent no-op with zero added operations and unchanged HLC."
+    illustrates:
+      - CORE-CRDT-003
+      - CORE-CRDT-011
+    given:
+      workspace:
+        prefix: "APP"
+        replica_id: "replica-a-000000000001"
+        clock: "2026-12-01T12:00:10.000Z"
+        hlc:
+          physical_ms: 1796126400000
+          logical_counter: 0
+        durable_operations:
+          - op_id: "op-create-1"
+            causal_parent: null
+            replica_id: "replica-a-000000000001"
+            hlc: {physical_ms: 1796126400000, logical_counter: 0}
+            wall_time: "2026-12-01T12:00:00.000Z"
+            author: "alice"
+            ticket_id: "APP-00001"
+            op_type: "ticket_create"
+            payload:
+              title: "Self merge ticket"
+              description: ""
+              acceptance_criteria: ""
+              priority: "P2"
+              state: "open"
+              parent: null
+    when:
+      operation: "MergeWorkspace"
+      target: "workspace"
+      input:
+        source_workspace: "workspace"
+    then:
+      result:
+        operations_added: 0
+        operations_already_present: 1
+        structural_anomalies: []
+        conflicts: []
+      observable_workspace:
+        hlc: {physical_ms: 1796126400000, logical_counter: 0}
+        ticket_ids: ["APP-00001"]
+    because: >
+      CORE-CRDT-011 specifies that merging a workspace into the same canonical .np directory
+      succeeds as an idempotent no-op (operations_added: 0, conflicts: []), leaving durable
+      operations and HLC unchanged.
+
+  - id: bundle-merge-bundles-multi-union-relative-to-first
+    summary: "CombineBundles merges [B1, B2, B3] purely in memory, resolving cross-bundle causal_parent links across B2 U B3 and reporting relative to B1."
+    illustrates:
+      - CORE-CRDT-010
+      - CORE-CRDT-012
+    given:
+      bundle_1:
+        bundle_version: 1
+        prefix: "APP"
+        operations:
+          - op_id: "op-create-1"
+            causal_parent: null
+            replica_id: "replica-a-000000000001"
+            hlc: {physical_ms: 1796126400000, logical_counter: 0}
+            wall_time: "2026-12-01T12:00:00.000Z"
+            author: "alice"
+            ticket_id: "APP-00001"
+            op_type: "ticket_create"
+            payload:
+              title: "Base title"
+              description: ""
+              acceptance_criteria: ""
+              priority: "P2"
+              state: "open"
+              parent: null
+          - op_id: "op-title-b1"
+            causal_parent: "op-create-1"
+            replica_id: "replica-a-000000000001"
+            hlc: {physical_ms: 1796126402000, logical_counter: 0}
+            wall_time: "2026-12-01T12:00:02.000Z"
+            author: "alice"
+            ticket_id: "APP-00001"
+            op_type: "field_update"
+            payload:
+              field: "title"
+              value: "B1 title"
+      bundle_2:
+        bundle_version: 1
+        prefix: "APP"
+        operations:
+          - op_id: "op-title-b2"
+            causal_parent: "op-create-1"
+            replica_id: "replica-b-000000000001"
+            hlc: {physical_ms: 1796126403000, logical_counter: 0}
+            wall_time: "2026-12-01T12:00:03.000Z"
+            author: "bob"
+            ticket_id: "APP-00001"
+            op_type: "field_update"
+            payload:
+              field: "title"
+              value: "B2 title"
+          - op_id: "op-desc-b2"
+            causal_parent: "op-desc-b3"
+            replica_id: "replica-b-000000000001"
+            hlc: {physical_ms: 1796126405000, logical_counter: 0}
+            wall_time: "2026-12-01T12:00:05.000Z"
+            author: "bob"
+            ticket_id: "APP-00001"
+            op_type: "field_update"
+            payload:
+              field: "description"
+              value: "Refined in B2"
+      bundle_3:
+        bundle_version: 1
+        prefix: "APP"
+        operations:
+          - op_id: "op-create-1"
+            causal_parent: null
+            replica_id: "replica-a-000000000001"
+            hlc: {physical_ms: 1796126400000, logical_counter: 0}
+            wall_time: "2026-12-01T12:00:00.000Z"
+            author: "alice"
+            ticket_id: "APP-00001"
+            op_type: "ticket_create"
+            payload:
+              title: "Base title"
+              description: ""
+              acceptance_criteria: ""
+              priority: "P2"
+              state: "open"
+              parent: null
+          - op_id: "op-desc-b3"
+            causal_parent: "op-create-1"
+            replica_id: "replica-c-000000000001"
+            hlc: {physical_ms: 1796126404000, logical_counter: 0}
+            wall_time: "2026-12-01T12:00:04.000Z"
+            author: "carol"
+            ticket_id: "APP-00001"
+            op_type: "field_update"
+            payload:
+              field: "description"
+              value: "Added in B3"
+    when:
+      operation: "CombineBundles"
+      input:
+        bundles: ["bundle_1", "bundle_2", "bundle_3"]
+    then:
+      result:
+        bundle:
+          bundle_version: 1
+          prefix: "APP"
+          operation_count: 5
+          operation_op_id_set:
+            - "op-create-1"
+            - "op-title-b1"
+            - "op-title-b2"
+            - "op-desc-b3"
+            - "op-desc-b2"
+        report:
+          operations_added: 3
+          operations_already_present: 1
+          structural_anomalies: []
+          conflicts:
+            - ticket_id: "APP-00001"
+              category: "concurrent_field_write"
+              field_or_key: "title"
+              local_op:
+                op_id: "op-title-b1"
+                author: "alice"
+                wall_time: "2026-12-01T12:00:02.000Z"
+              incoming_op:
+                op_id: "op-title-b2"
+                author: "bob"
+                wall_time: "2026-12-01T12:00:03.000Z"
+    because: >
+      B1 is self-contained, while op-desc-b2 in B2 resolves its causal_parent op-desc-b3 in B3
+      across the combined union. Evaluating report relative to pre_merge_ops = B1 ({op-create-1,
+      op-title-b1}) against deduplicated(B2 U B3) ({op-create-1, op-title-b2, op-desc-b3,
+      op-desc-b2}) yields 3 added, 1 already present (op-create-1), and 1 concurrent_field_write on
+      title (description has no conflict because B1's winning op-create-1 is an ancestor of
+      op-desc-b2).
+
+  - id: bundle-merge-bundles-empty-list-rejected
+    summary: "CombineBundles fails with validation_error when given an empty bundle list."
+    illustrates:
+      - CORE-CRDT-012
+      - CORE-ERR-001
+    given: {}
+    when:
+      operation: "CombineBundles"
+      input:
+        bundles: []
+    then:
+      error:
+        category: "validation_error"
+    because: >
+      CORE-CRDT-012 item 1 requires an empty bundles list ([]) to fail with validation_error.
+
+  - id: bundle-merge-bundles-single-bundle-report
+    summary: "CombineBundles([B1]) returns B1 with zero added or already-present operations, zero conflicts, and B1's structural anomalies."
+    illustrates:
+      - CORE-CRDT-010
+      - CORE-CRDT-012
+    given:
+      bundle_1:
+        bundle_version: 1
+        prefix: "APP"
+        operations:
+          - op_id: "op-create-1"
+            causal_parent: null
+            replica_id: "replica-a-000000000001"
+            hlc: {physical_ms: 1796126400000, logical_counter: 0}
+            wall_time: "2026-12-01T12:00:00.000Z"
+            author: "alice"
+            ticket_id: "APP-00001"
+            op_type: "ticket_create"
+            payload:
+              title: "Parent to delete"
+              description: ""
+              acceptance_criteria: ""
+              priority: "P2"
+              state: "open"
+              parent: null
+          - op_id: "op-create-2"
+            causal_parent: null
+            replica_id: "replica-a-000000000001"
+            hlc: {physical_ms: 1796126401000, logical_counter: 0}
+            wall_time: "2026-12-01T12:00:01.000Z"
+            author: "alice"
+            ticket_id: "APP-00002"
+            op_type: "ticket_create"
+            payload:
+              title: "Child left dangling"
+              description: ""
+              acceptance_criteria: ""
+              priority: "P2"
+              state: "open"
+              parent: "APP-00001"
+          - op_id: "op-del-1"
+            causal_parent: "op-create-1"
+            replica_id: "replica-a-000000000001"
+            hlc: {physical_ms: 1796126402000, logical_counter: 0}
+            wall_time: "2026-12-01T12:00:02.000Z"
+            author: "alice"
+            ticket_id: "APP-00001"
+            op_type: "ticket_delete"
+            payload:
+              observed_leaf_ops: ["op-create-1"]
+    when:
+      operation: "CombineBundles"
+      input:
+        bundles: ["bundle_1"]
+    then:
+      result:
+        bundle:
+          bundle_version: 1
+          prefix: "APP"
+          operation_count: 3
+          operation_op_id_set:
+            - "op-create-1"
+            - "op-create-2"
+            - "op-del-1"
+        report:
+          operations_added: 0
+          operations_already_present: 0
+          conflicts: []
+          structural_anomalies:
+            - anomaly_type: "dangling_parent"
+              ticket_ids: ["APP-00002"]
+    because: >
+      Under CORE-CRDT-012 item 3, when n == 1 the incoming set B_2..B_n is empty, so
+      operations_added is 0, operations_already_present is 0, conflicts is [], and
+      structural_anomalies reflects the persistent anomalies in B1 (dangling_parent on APP-00002).

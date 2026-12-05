@@ -1,0 +1,491 @@
+metadata:
+  version: "0.1.0"
+  version_date: "2026-12-03"
+  status: "Draft"
+  specification:
+    title: "Nitpicking CLI (np) — Behavioral Specification"
+    location: "specs/np/SPEC.md"
+    version: "0.1.0"
+    version_date: "2026-12-03"
+
+examples:
+  - id: io-stdin-tty-fails-immediately-with-hint
+    summary: "Invoking a stdin-JSON command with stdin connected to a TTY fails immediately without blocking, emitting validation_error (exit 2) with a non-empty hint."
+    illustrates:
+      - NP-IO-001
+      - NP-IO-002
+      - NP-IO-005
+      - NP-IO-006
+    given:
+      cwd: "/work/repo"
+      workspaces:
+        - path: "/work/repo/.np"
+          prefix: "APP"
+          tickets: []
+      env:
+        NP_AUTHOR: "agent-1"
+      stdin:
+        tty: true
+    when:
+      invocation:
+        argv: ["np", "ticket", "create"]
+    then:
+      exit_status: 2
+      stdout_empty: true
+      stderr_json:
+        category: "validation_error"
+        title:
+          non_empty_string: true
+        detail:
+          non_empty_string: true
+        exit_code: 2
+        hint:
+          non_empty_string: true
+          shows_how_to_supply_stdin_json: true
+      observable_workspace:
+        ticket_count: 0
+    because: "NP-IO-002 requires ticket create, ticket update, comment add, and state close to fail immediately when stdin is a TTY, emitting a non-empty hint explaining how to supply JSON on stdin rather than blocking for interactive input."
+
+  - id: io-stdin-whitespace-only-fails-with-hint
+    summary: "Passing whitespace-only stdin to comment add fails with validation_error (exit 2) and a non-empty hint."
+    illustrates:
+      - NP-IO-002
+      - NP-IO-005
+      - NP-COMMENT-001
+    given:
+      cwd: "/work/repo"
+      workspaces:
+        - path: "/work/repo/.np"
+          prefix: "APP"
+          tickets:
+            - id: "APP-a1b2c"
+              title: "Target ticket"
+              state: "open"
+              priority: "P2"
+              author: "alice"
+              created_at: "2026-12-01T10:00:00.000Z"
+              comments: []
+      env:
+        NP_AUTHOR: "agent-1"
+      stdin:
+        utf8: "   \n\t  "
+    when:
+      invocation:
+        argv: ["np", "comment", "add", "--ticket", "APP-a1b2c"]
+    then:
+      exit_status: 2
+      stdout_empty: true
+      stderr_json:
+        category: "validation_error"
+        title:
+          non_empty_string: true
+        detail:
+          non_empty_string: true
+        exit_code: 2
+        hint:
+          non_empty_string: true
+      observable_workspace:
+        tickets:
+          - id: "APP-a1b2c"
+            comment_count: 0
+    because: "NP-IO-002 treats zero-byte and whitespace-only stdin identically to missing input, failing with validation_error (exit 2) and a non-empty hint."
+
+  - id: io-stdin-unknown-field-rejected-before-discovery
+    summary: "An unrecognized field in stdin JSON fails with validation_error (exit 2) before workspace discovery."
+    illustrates:
+      - NP-IO-003
+      - NP-IO-007
+      - NP-TICKET-001
+    given:
+      cwd: "/work/empty-dir"
+      filesystem:
+        directories:
+          - "/work/empty-dir"
+        note: "No .np workspace exists above cwd."
+      env:
+        NP_AUTHOR: "agent-1"
+      stdin:
+        utf8: '{"title":"Valid title","assignee":"alice"}'
+    when:
+      invocation:
+        argv: ["np", "ticket", "create"]
+    then:
+      exit_status: 2
+      stdout_empty: true
+      stderr_json:
+        category: "validation_error"
+        title:
+          non_empty_string: true
+        detail:
+          non_empty_string: true
+        exit_code: 2
+    because: "NP-IO-003 and NP-IO-007 step 1 require rejecting unrecognized stdin JSON keys with validation_error (exit 2) before opening or discovering any workspace."
+
+  - id: io-stdin-non-object-json-rejected
+    summary: "A valid JSON array supplied on stdin to ticket create fails with validation_error (exit 2)."
+    illustrates:
+      - NP-IO-003
+      - NP-IO-006
+    given:
+      cwd: "/work/repo"
+      workspaces:
+        - path: "/work/repo/.np"
+          prefix: "APP"
+          tickets: []
+      env:
+        NP_AUTHOR: "agent-1"
+      stdin:
+        utf8: '[{"title":"Not an object"}]'
+    when:
+      invocation:
+        argv: ["np", "ticket", "create"]
+    then:
+      exit_status: 2
+      stdout_empty: true
+      stderr_json:
+        category: "validation_error"
+        title:
+          non_empty_string: true
+        detail:
+          non_empty_string: true
+        exit_code: 2
+      observable_workspace:
+        ticket_count: 0
+    because: "NP-IO-003 requires every stdin payload to decode to a single top-level JSON object; arrays, primitives, and null fail with validation_error (exit 2)."
+
+  - id: io-stdin-invalid-utf8-rejected
+    summary: "Invalid UTF-8 bytes in stdin JSON fail with validation_error (exit 2) without mutating the workspace."
+    illustrates:
+      - NP-IO-003
+      - NP-IO-009
+      - NP-OPS-001
+    given:
+      cwd: "/work/repo"
+      workspaces:
+        - path: "/work/repo/.np"
+          prefix: "APP"
+          tickets: []
+      env:
+        NP_AUTHOR: "agent-1"
+      stdin:
+        bytes_hex: "7b227469746c65223a22fffe227d"
+        note: 'Raw bytes of {"title":"<0xff><0xfe>"}, which is invalid UTF-8.'
+    when:
+      invocation:
+        argv: ["np", "ticket", "create"]
+    then:
+      exit_status: 2
+      stdout_empty: true
+      stderr_json:
+        category: "validation_error"
+        title:
+          non_empty_string: true
+        detail:
+          non_empty_string: true
+        exit_code: 2
+      observable_workspace:
+        ticket_count: 0
+    because: "NP-IO-003 and NP-IO-009 require rejecting invalid UTF-8 byte sequences in stdin with validation_error (exit 2) before opening or mutating the workspace."
+
+  - id: io-non-stdin-command-ignores-open-stdin
+    summary: "Commands that do not accept stdin JSON ignore an open stdin pipe without blocking for EOF."
+    illustrates:
+      - NP-IO-001
+      - NP-READY-001
+    given:
+      cwd: "/work/repo"
+      workspaces:
+        - path: "/work/repo/.np"
+          prefix: "APP"
+          tickets: []
+      env: {}
+      stdin:
+        pipe_open_without_eof: true
+        note: "Write end of stdin pipe remains open and sends no bytes."
+    when:
+      invocation:
+        argv: ["np", "ready"]
+    then:
+      exit_status: 0
+      stderr_empty: true
+      stdout_json:
+        exact_array: []
+    because: "NP-IO-001 requires all commands other than ticket create, ticket update, comment add, and state close to ignore stdin and never block waiting for EOF."
+
+  - id: io-labels-case-insensitive-duplicate-rejected
+    summary: "Supplying label keys that collide under ASCII case-insensitive comparison on ticket create fails with validation_error (exit 2)."
+    illustrates:
+      - NP-IO-011
+      - NP-TICKET-001
+    given:
+      cwd: "/work/repo"
+      workspaces:
+        - path: "/work/repo/.np"
+          prefix: "APP"
+          tickets: []
+      env:
+        NP_AUTHOR: "agent-1"
+      stdin:
+        utf8: '{"title":"Duplicate label keys","labels":{"Env":"prod","env":"staging"}}'
+    when:
+      invocation:
+        argv: ["np", "ticket", "create"]
+    then:
+      exit_status: 2
+      stdout_empty: true
+      stderr_json:
+        category: "validation_error"
+        title:
+          non_empty_string: true
+        detail:
+          non_empty_string: true
+        exit_code: 2
+      observable_workspace:
+        ticket_count: 0
+    because: "NP-IO-011 requires rejecting duplicate label keys under ASCII case-insensitive comparison (such as Env and env) on input with validation_error (exit 2)."
+
+  - id: io-labels-non-string-value-rejected
+    summary: "Supplying a non-string value inside the labels object on ticket create fails with validation_error (exit 2)."
+    illustrates:
+      - NP-IO-003
+      - NP-IO-011
+      - NP-TICKET-001
+    given:
+      cwd: "/work/repo"
+      workspaces:
+        - path: "/work/repo/.np"
+          prefix: "APP"
+          tickets: []
+      env:
+        NP_AUTHOR: "agent-1"
+      stdin:
+        utf8: '{"title":"Numeric label value","labels":{"tier":1}}'
+    when:
+      invocation:
+        argv: ["np", "ticket", "create"]
+    then:
+      exit_status: 2
+      stdout_empty: true
+      stderr_json:
+        category: "validation_error"
+        title:
+          non_empty_string: true
+        detail:
+          non_empty_string: true
+        exit_code: 2
+      observable_workspace:
+        ticket_count: 0
+    because: "NP-IO-011 requires every value in labels to be a JSON string; numbers, booleans, arrays, objects, and null fail with validation_error (exit 2)."
+
+  - id: io-unicode-stored-verbatim-without-normalization
+    summary: "User-supplied non-ASCII Unicode strings created via ticket create and read back via ticket show are stored and emitted verbatim without silent NFC/NFD normalization or case folding."
+    illustrates:
+      - NP-IO-009
+      - NP-TICKET-001
+      - NP-TICKET-003
+    given:
+      cwd: "/work/repo"
+      workspaces:
+        - path: "/work/repo/.np"
+          prefix: "APP"
+          tickets: []
+      env:
+        NP_AUTHOR: "agent-1"
+    when:
+      sequential_invocations:
+        - name: "create"
+          argv: ["np", "ticket", "create"]
+          stdin:
+            utf8: '{"title":"Cafe\u0301 \u2014 NFD","description":"e\u0301 stays decomposed","labels":{"area":"Re\u0301seau"}}'
+        - name: "show"
+          argv: ["np", "ticket", "show", "--ticket", "<create.stdout_json.ticket_id>"]
+    then:
+      create:
+        exit_status: 0
+        stderr_empty: true
+        stdout_json:
+          exact_keys: ["ticket_id", "created_at"]
+          field_constraints:
+            ticket_id:
+              matches_regex: "^APP-[0-9a-hjkmnp-tv-z]{5}$"
+            created_at:
+              rfc3339_utc_ms: true
+      show:
+        exit_status: 0
+        stderr_empty: true
+        stdout_json:
+          subset_object:
+            title: "Cafe\u0301 \u2014 NFD"
+            description: "e\u0301 stays decomposed"
+            labels:
+              area: "Re\u0301seau"
+    because: "NP-IO-009 requires user-supplied strings created via ticket create (NP-TICKET-001) and retrieved via ticket show (NP-TICKET-003) to be stored and emitted verbatim as exact decoded Unicode scalar sequences without normalizing decomposed e+U+0301 to precomposed U+00E9."
+
+  - id: io-error-precedence-corrupted-workspace-vs-input-validation
+    summary: "Workspace-independent validation errors fail with exit 2 even when the target workspace is corrupted."
+    illustrates:
+      - NP-IO-007
+      - NP-CLI-007
+    given:
+      cwd: "/work/corrupt-repo"
+      filesystem:
+        files:
+          - path: "/work/corrupt-repo/.np"
+            content_utf8: "not a directory"
+            note: "A regular file named .np causes storage_error (exit 1) when discovered by non-doctor commands."
+      env:
+        NP_AUTHOR: "alice"
+    when:
+      invocation:
+        argv: ["np", "ticket", "show", "--ticket", "not-a-valid-id"]
+    then:
+      exit_status: 2
+      stdout_empty: true
+      stderr_json:
+        category: "validation_error"
+        title:
+          non_empty_string: true
+        detail:
+          non_empty_string: true
+        exit_code: 2
+    because: "Under NP-IO-007, workspace-independent input validation (step 1) runs before workspace discovery and open (step 3), so malformed --ticket syntax exits 2 rather than exit 1 (storage_error)."
+
+  - id: io-error-precedence-domain-before-claim-conflict
+    summary: "Domain precondition validation errors take precedence over claim_conflict when both apply to a state transition."
+    illustrates:
+      - NP-IO-007
+      - NP-STATE-001
+      - NP-STATE-002
+    given:
+      cwd: "/work/repo"
+      workspaces:
+        - path: "/work/repo/.np"
+          prefix: "APP"
+          tickets:
+            - id: "APP-a1b2c"
+              title: "Already closed and claimed"
+              state: "closed"
+              priority: "P2"
+              author: "alice"
+              created_at: "2026-12-01T10:00:00.000Z"
+              claim:
+                author: "agent-1"
+                token: "tok-secret-111"
+                claimed_at: "2026-12-01T10:05:00.000Z"
+      env:
+        NP_AUTHOR: "agent-2"
+      stdin:
+        utf8: '{"closing_reason":"Trying to close again"}'
+    when:
+      invocation:
+        argv: ["np", "state", "close", "--ticket", "APP-a1b2c"]
+    then:
+      exit_status: 2
+      stdout_empty: true
+      stderr_json:
+        category: "validation_error"
+        title:
+          non_empty_string: true
+        detail:
+          non_empty_string: true
+        exit_code: 2
+        must_not_contain_substring: "tok-secret-111"
+    because: "Under NP-IO-007 step 4 (delegating to CORE-ERR-004), closing an already-closed ticket is a domain precondition failure (validation_error, exit 2) evaluated before missing-claim-token authorization (claim_conflict, exit 4)."
+
+  - id: ops-post-commit-stdout-write-failure-exits-one
+    summary: "When writing the stdout success response fails after core commits a mutation, the committed mutation stands and np exits 1."
+    illustrates:
+      - NP-OPS-001
+      - NP-IO-006
+    given:
+      cwd: "/work/repo"
+      workspaces:
+        - path: "/work/repo/.np"
+          prefix: "APP"
+          tickets:
+            - id: "APP-a1b2c"
+              title: "Original title"
+              state: "open"
+              priority: "P2"
+              author: "alice"
+              created_at: "2026-12-01T10:00:00.000Z"
+      env:
+        NP_AUTHOR: "agent-1"
+      stdin:
+        utf8: '{"title":"Committed title"}'
+      stdout_condition:
+        write_fails: true
+        note: "stdout is directed to a closed pipe or full device so writing the JSON response returns an I/O error."
+    when:
+      invocation:
+        argv: ["np", "ticket", "update", "--ticket", "APP-a1b2c"]
+    then:
+      exit_status: 1
+      stderr_json_if_writable:
+        category: "storage_error"
+        title:
+          non_empty_string: true
+        detail:
+          non_empty_string: true
+        exit_code: 1
+      observable_workspace:
+        tickets:
+          - id: "APP-a1b2c"
+            title: "Committed title"
+    because: "NP-OPS-001 explicitly distinguishes pre-commit failures (which leave workspace state unchanged) from post-commit stdout write failures, where the committed mutation stands and np exits 1 (emitting storage_error to stderr if stderr is writable)."
+    observation_note: "Simulate a broken stdout pipe (for example, closing the read end of stdout before process completion) or write to an unwritable file descriptor in a boundary test."
+
+  - id: ops-concurrent-claim-acquire-single-winner
+    summary: "Two concurrent np claim acquire processes targeting the same ticket produce exactly one winner (exit 0) and one loser (exit 4)."
+    illustrates:
+      - NP-OPS-002
+      - NP-CLAIM-001
+      - NP-IO-013
+    given:
+      cwd: "/work/repo"
+      workspaces:
+        - path: "/work/repo/.np"
+          prefix: "APP"
+          tickets:
+            - id: "APP-a1b2c"
+              title: "Contested ticket"
+              state: "open"
+              priority: "P2"
+              author: "alice"
+              created_at: "2026-12-01T10:00:00.000Z"
+              claim: null
+      env: {}
+    when:
+      concurrent_invocations:
+        - name: "caller_a"
+          argv: ["np", "claim", "acquire", "--ticket", "APP-a1b2c", "--author", "agent-a"]
+        - name: "caller_b"
+          argv: ["np", "claim", "acquire", "--ticket", "APP-a1b2c", "--author", "agent-b"]
+    then:
+      multiset_outcomes:
+        - exit_status: 0
+          stderr_empty: true
+          stdout_json:
+            exact_keys: ["claim_token", "claimed_at"]
+            field_constraints:
+              claim_token:
+                non_empty_string: true
+              claimed_at:
+                rfc3339_utc_ms: true
+        - exit_status: 4
+          stdout_empty: true
+          stderr_json:
+            category: "claim_conflict"
+            title:
+              non_empty_string: true
+            detail:
+              non_empty_string: true
+            exit_code: 4
+            must_not_contain_winner_claim_token: true
+      observable_workspace:
+        tickets:
+          - id: "APP-a1b2c"
+            claimed: true
+            claim_author_is_winner: true
+    because: "NP-OPS-002 delegates mutation serialization to core's workspace locking, guaranteeing that at most one concurrent caller acquires the claim while the losing caller exits 4 without seeing the winner's claim_token (NP-IO-013)."
+    observation_note: "Requires spawning two concurrent OS processes against the same real .np/ workspace; best verified in an opt-in boundary or blackbox concurrency test."

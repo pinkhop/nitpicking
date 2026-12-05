@@ -1,0 +1,72 @@
+# Diagram 1: The Entire Workspace as One Single-Parent Causal Tree
+scale = 0.88
+fontscale = 0.92
+arrowht = 0.09
+arrowwid = 0.065
+
+# Implicit virtual workspace root
+Root: oval "Workspace Root  ∅" bold "(implicit, prefix: PRJ)" small fit \
+    fill 0xf1ecff color 0x6d28d9 thick
+
+# Ticket 1: PRJ-a1b2c (left subtree)
+C1: box "ticket_create" bold "PRJ-a1b2c" "parent: null" small fit rad 8px \
+    fill 0xe6f7ed color 0x15803d thick \
+    at (Root.x - 2.3in, Root.y - 1.25in)
+
+# Ticket 2: PRJ-d3e4f (right subtree, even though it is a sub-ticket of PRJ-a1b2c)
+C2: box "ticket_create" bold "PRJ-d3e4f" "parent: PRJ-a1b2c" small fit rad 8px \
+    fill 0xeaf4ff color 0x1d4ed8 thick \
+    at (Root.x + 2.3in, Root.y - 1.25in)
+
+# Ticket 1 per-aspect branches
+F1: box "field_update" bold "title: \"Fix auth\"" small fit rad 6px \
+    fill 0xf3f4f6 color 0x4b5563 \
+    at (C1.x - 1.65in, C1.y - 1.25in)
+S1: box "state_set" bold "state: deferred" small fit rad 6px \
+    fill 0xfff4e0 color 0xb45309 \
+    at (C1.x, C1.y - 1.25in)
+L1: box "label_set" bold "area:auth" small fit rad 6px \
+    fill 0xe6f7ed color 0x15803d \
+    at (C1.x + 1.4in, C1.y - 1.25in)
+
+F2: box "field_update" bold "title: \"Fix OAuth\"" small fit rad 6px \
+    fill 0xf3f4f6 color 0x4b5563 \
+    at (F1.x, F1.y - 1.0in)
+
+# Ticket 2 branches
+M1: box "comment_add" bold "\"Reproduced on CI\"" small fit rad 6px \
+    fill 0xf3f4f6 color 0x4b5563 \
+    at (C2.x - 1.0in, C2.y - 1.25in)
+R1: box "rel_add" bold "blocked_by PRJ-a1b2c" small fit rad 6px \
+    fill 0xfce8ec color 0xbe123c \
+    at (C2.x + 1.25in, C2.y - 1.25in)
+
+# Causal parent arrows (child -> causal_parent)
+arrow from C1.n up 0.35in then right until even with Root.sw then to Root.sw \
+    color 0x6d28d9
+text "causal_parent: null" italic small color 0x6d28d9 \
+    at (0.5*(C1.x + Root.sw.x) - 0.1in, C1.n.y + 0.48in)
+
+arrow from C2.n up 0.35in then left until even with Root.se then to Root.se \
+    color 0x6d28d9
+text "causal_parent: null" italic small color 0x6d28d9 \
+    at (0.5*(C2.x + Root.se.x) + 0.1in, C2.n.y + 0.48in)
+
+arrow from F1.n up 0.30in then right until even with C1.sw then to C1.sw color 0x4b5563
+arrow from S1.n to C1.s color 0x4b5563
+arrow from L1.n up 0.30in then left until even with C1.se then to C1.se color 0x4b5563
+arrow from F2.n to F1.s color 0x4b5563
+
+arrow from M1.n up 0.30in then right until even with C2.sw then to C2.sw color 0x4b5563
+arrow from R1.n up 0.30in then left until even with C2.se then to C2.se color 0x4b5563
+
+# Callout clarifying sub-tickets still attach to Root
+Note: box "Note: Sub-tickets (parent: PRJ-a1b2c) still attach to ∅," small \
+    "NOT to PRJ-a1b2c's ticket_create. Mutable hierarchy" small \
+    "stays decoupled from immutable causal history." small \
+    fit rad 6px fill 0xfefce8 color 0xa16207 dashed \
+    at (C2.x + 0.1in, F2.y)
+
+# Legend note at bottom left
+text "Arrows point up from each operation to its causal_parent." italic small \
+    with .w at (F1.w.x, F2.s.y - 0.35in)

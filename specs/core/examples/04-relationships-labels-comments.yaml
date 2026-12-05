@@ -1,0 +1,1747 @@
+metadata:
+  version: "0.1.0"
+  version_date: "2026-12-02"
+  status: "Draft"
+  specification:
+    title: "Nitpicking Core Library (core) — Behavioral Specification"
+    location: "specs/core/SPEC.md"
+    version: "0.1.0"
+    version_date: "2026-12-02"
+
+examples:
+  - id: rel-blocks-inverse-of-blocked-by
+    summary: Adding a blocks relationship from A to B stores a blocked_by operation on B targeting A and updates both tickets' views, readiness, and histories.
+    illustrates:
+      - CORE-TICKET-018
+      - CORE-TICKET-024
+      - CORE-CRDT-002
+      - CORE-CRDT-005
+      - CORE-READY-003
+      - CORE-QUERY-001
+    given:
+      workspace:
+        prefix: "NP"
+        replica_id: "replica-01-000000000001"
+        hlc:
+          physical_ms: 1796126460000
+          logical_counter: 0
+        clock: "2026-12-01T12:02:00.000Z"
+      tickets:
+        - id: "NP-a1b2c"
+          title: "Design schema"
+          priority: "P1"
+          state: "open"
+          author: "agent-alpha"
+          created_at: "2026-12-01T12:00:00.000Z"
+          create_op_id: "op-create-a"
+        - id: "NP-d3e4f"
+          title: "Implement migration"
+          priority: "P2"
+          state: "open"
+          author: "agent-alpha"
+          created_at: "2026-12-01T12:01:00.000Z"
+          create_op_id: "op-create-b"
+    when:
+      operation: AddRelationship
+      input:
+        source_id: "NP-a1b2c"
+        rel_type: "blocks"
+        target_id: "NP-d3e4f"
+        author: "agent-alpha"
+    then:
+      result:
+        succeeded: true
+      observable_tickets:
+        NP-a1b2c:
+          blocked_by: []
+          blocks:
+            - "NP-d3e4f"
+          related_to: []
+          ready: true
+          reasons_not_ready: []
+        NP-d3e4f:
+          blocked_by:
+            - "NP-a1b2c"
+          blocks: []
+          related_to: []
+          ready: false
+          reasons_not_ready:
+            - "blocked"
+      observable_bundle:
+        operations_added_count: 1
+        added_operations:
+          - op_id_format: "non_empty_printable_non_whitespace_ascii"
+            ticket_id: "NP-d3e4f"
+            causal_parent: "op-create-b"
+            replica_id: "replica-01-000000000001"
+            hlc:
+              physical_ms: 1796126520000
+              logical_counter: 0
+            wall_time: "2026-12-01T12:02:00.000Z"
+            author: "agent-alpha"
+            op_type: "rel_add"
+            payload:
+              rel_type: "blocked_by"
+              target_id: "NP-a1b2c"
+      observable_history:
+        NP-d3e4f:
+          appended_entry:
+            op_type: "rel_add"
+            author: "agent-alpha"
+            wall_time: "2026-12-01T12:02:00.000Z"
+            payload:
+              rel_type: "blocked_by"
+              target_id: "NP-a1b2c"
+        NP-a1b2c:
+          appended_entry:
+            op_type: "rel_add"
+            author: "agent-alpha"
+            wall_time: "2026-12-01T12:02:00.000Z"
+            payload:
+              rel_type: "blocks"
+              target_id: "NP-d3e4f"
+    because: >-
+      CORE-TICKET-018 defines AddRelationship(A, "blocks", B) as the exact
+      inverse of AddRelationship(B, "blocked_by", A), so CORE-CRDT-002 emits a
+      single rel_add(blocked_by, target_id=A) operation on B's Causal Tree
+      subtree while GetTicket and GetHistory project the inverse blocks view
+      onto A.
+
+  - id: rel-related-to-symmetric-source-owned
+    summary: Adding a symmetric related_to relationship exposes the link on both tickets while recording the single rel_add operation on source_id.
+    illustrates:
+      - CORE-TICKET-018
+      - CORE-CRDT-002
+      - CORE-CRDT-005
+      - CORE-QUERY-001
+    given:
+      workspace:
+        prefix: "NP"
+        replica_id: "replica-01-000000000001"
+        hlc:
+          physical_ms: 1796126460000
+          logical_counter: 0
+        clock: "2026-12-01T12:02:00.000Z"
+      tickets:
+        - id: "NP-a1b2c"
+          title: "Document webhook retries"
+          priority: "P2"
+          state: "open"
+          author: "agent-alpha"
+          created_at: "2026-12-01T12:00:00.000Z"
+          create_op_id: "op-create-a"
+        - id: "NP-d3e4f"
+          title: "Tune webhook backoff"
+          priority: "P2"
+          state: "open"
+          author: "agent-alpha"
+          created_at: "2026-12-01T12:01:00.000Z"
+          create_op_id: "op-create-b"
+    when:
+      operation: AddRelationship
+      input:
+        source_id: "NP-a1b2c"
+        rel_type: "related_to"
+        target_id: "NP-d3e4f"
+        author: "agent-alpha"
+    then:
+      result:
+        succeeded: true
+      observable_tickets:
+        NP-a1b2c:
+          blocked_by: []
+          blocks: []
+          related_to:
+            - "NP-d3e4f"
+          ready: true
+          reasons_not_ready: []
+        NP-d3e4f:
+          blocked_by: []
+          blocks: []
+          related_to:
+            - "NP-a1b2c"
+          ready: true
+          reasons_not_ready: []
+      observable_bundle:
+        operations_added_count: 1
+        added_operations:
+          - op_id_format: "non_empty_printable_non_whitespace_ascii"
+            ticket_id: "NP-a1b2c"
+            causal_parent: "op-create-a"
+            replica_id: "replica-01-000000000001"
+            hlc:
+              physical_ms: 1796126520000
+              logical_counter: 0
+            wall_time: "2026-12-01T12:02:00.000Z"
+            author: "agent-alpha"
+            op_type: "rel_add"
+            payload:
+              rel_type: "related_to"
+              target_id: "NP-d3e4f"
+    because: >-
+      CORE-CRDT-002 requires AddRelationship(source_id, "related_to", target_id)
+      to emit rel_add with ticket_id=source_id and target_id=target_id, while
+      CORE-TICKET-018 and CORE-CRDT-005 expose the unordered pair symmetrically
+      on both endpoints without affecting readiness.
+
+  - id: rel-blocking-cycle-allowed
+    summary: Adding a blocked_by relationship that introduces a blocking cycle succeeds without failing.
+    illustrates:
+      - CORE-TICKET-018
+      - CORE-TICKET-019
+      - CORE-READY-003
+      - CORE-QUERY-001
+    given:
+      workspace:
+        prefix: "NP"
+        replica_id: "replica-01-000000000001"
+        hlc:
+          physical_ms: 1796126520000
+          logical_counter: 0
+        clock: "2026-12-01T12:03:00.000Z"
+      tickets:
+        - id: "NP-a1b2c"
+          title: "Refactor auth client"
+          priority: "P2"
+          state: "open"
+          author: "agent-alpha"
+          created_at: "2026-12-01T12:00:00.000Z"
+          create_op_id: "op-create-a"
+        - id: "NP-d3e4f"
+          title: "Refactor token store"
+          priority: "P2"
+          state: "open"
+          author: "agent-alpha"
+          created_at: "2026-12-01T12:01:00.000Z"
+          create_op_id: "op-create-b"
+      relationships:
+        - op_id: "op-rel-1"
+          ticket_id: "NP-d3e4f"
+          causal_parent: "op-create-b"
+          rel_type: "blocked_by"
+          target_id: "NP-a1b2c"
+          wall_time: "2026-12-01T12:02:00.000Z"
+    when:
+      operation: AddRelationship
+      input:
+        source_id: "NP-a1b2c"
+        rel_type: "blocked_by"
+        target_id: "NP-d3e4f"
+        author: "agent-alpha"
+    then:
+      result:
+        succeeded: true
+      observable_tickets:
+        NP-a1b2c:
+          blocked_by:
+            - "NP-d3e4f"
+          blocks:
+            - "NP-d3e4f"
+          ready: false
+          reasons_not_ready:
+            - "blocked"
+        NP-d3e4f:
+          blocked_by:
+            - "NP-a1b2c"
+          blocks:
+            - "NP-a1b2c"
+          ready: false
+          reasons_not_ready:
+            - "blocked"
+      observable_bundle:
+        operations_added_count: 1
+        added_operations:
+          - op_id_format: "non_empty_printable_non_whitespace_ascii"
+            ticket_id: "NP-a1b2c"
+            causal_parent: "op-create-a"
+            hlc:
+              physical_ms: 1796126580000
+              logical_counter: 0
+            wall_time: "2026-12-01T12:03:00.000Z"
+            author: "agent-alpha"
+            op_type: "rel_add"
+            payload:
+              rel_type: "blocked_by"
+              target_id: "NP-d3e4f"
+    because: >-
+      CORE-TICKET-019 explicitly requires AddRelationship to permit cycles in
+      the blocking dependency graph rather than rejecting them on write; cycle
+      detection is reported separately by Diagnose.
+
+  - id: rel-self-relationship-rejected
+    summary: Adding a self-relationship on an existing ticket fails with validation_error without mutating workspace state.
+    illustrates:
+      - CORE-TICKET-018
+      - CORE-ERR-001
+      - CORE-ERR-002
+      - CORE-ERR-003
+      - CORE-ERR-004
+    given:
+      workspace:
+        prefix: "NP"
+        replica_id: "replica-01-000000000001"
+        hlc:
+          physical_ms: 1796126400000
+          logical_counter: 0
+        clock: "2026-12-01T12:01:00.000Z"
+      tickets:
+        - id: "NP-a1b2c"
+          title: "Audit startup sequence"
+          priority: "P2"
+          state: "open"
+          author: "agent-alpha"
+          created_at: "2026-12-01T12:00:00.000Z"
+          create_op_id: "op-create-a"
+    when:
+      operation: AddRelationship
+      input:
+        source_id: "NP-a1b2c"
+        rel_type: "blocked_by"
+        target_id: "NP-a1b2c"
+        author: "agent-alpha"
+    then:
+      error:
+        category: "validation_error"
+        message_non_empty: true
+      observable_workspace:
+        unchanged: true
+        operations_added_count: 0
+        hlc:
+          physical_ms: 1796126400000
+          logical_counter: 0
+      observable_ticket:
+        id: "NP-a1b2c"
+        blocked_by: []
+        blocks: []
+        related_to: []
+        ready: true
+        reasons_not_ready: []
+    because: >-
+      Under CORE-ERR-004, target existence (Step 4) succeeds because NP-a1b2c
+      exists, and domain precondition validation (Step 5) then rejects
+      source_id == target_id with validation_error before any state mutation.
+
+  - id: rel-add-duplicate-idempotent-noop
+    summary: Adding an already-active relationship (including via its inverse blocks form) succeeds idempotently without emitting an operation, advancing HLC, or appending history.
+    illustrates:
+      - CORE-TICKET-018
+      - CORE-TICKET-019
+      - CORE-TICKET-025
+      - CORE-CRDT-003
+    given:
+      workspace:
+        prefix: "NP"
+        replica_id: "replica-01-000000000001"
+        hlc:
+          physical_ms: 1796126520000
+          logical_counter: 0
+        clock: "2026-12-01T12:05:00.000Z"
+      tickets:
+        - id: "NP-a1b2c"
+          title: "Provision staging database"
+          priority: "P1"
+          state: "open"
+          author: "agent-alpha"
+          created_at: "2026-12-01T12:00:00.000Z"
+          create_op_id: "op-create-a"
+        - id: "NP-d3e4f"
+          title: "Run staging smoke tests"
+          priority: "P2"
+          state: "open"
+          author: "agent-alpha"
+          created_at: "2026-12-01T12:01:00.000Z"
+          create_op_id: "op-create-b"
+      relationships:
+        - op_id: "op-rel-1"
+          ticket_id: "NP-d3e4f"
+          causal_parent: "op-create-b"
+          rel_type: "blocked_by"
+          target_id: "NP-a1b2c"
+          wall_time: "2026-12-01T12:02:00.000Z"
+    when:
+      operation: AddRelationship
+      input:
+        source_id: "NP-a1b2c"
+        rel_type: "blocks"
+        target_id: "NP-d3e4f"
+        author: "agent-beta"
+    then:
+      result:
+        succeeded: true
+      observable_workspace:
+        operations_added_count: 0
+        hlc:
+          physical_ms: 1796126520000
+          logical_counter: 0
+      observable_tickets:
+        NP-a1b2c:
+          blocks:
+            - "NP-d3e4f"
+        NP-d3e4f:
+          blocked_by:
+            - "NP-a1b2c"
+      observable_history:
+        NP-a1b2c:
+          entry_count: 2
+        NP-d3e4f:
+          entry_count: 2
+    because: >-
+      AddRelationship(NP-a1b2c, "blocks", NP-d3e4f) normalizes to the
+      already-active edge NP-d3e4f blocked_by NP-a1b2c; CORE-TICKET-019 and
+      CORE-TICKET-025 require it to succeed without emitting any Operation,
+      advancing HLC, or adding history entries.
+
+  - id: rel-remove-symmetric-related-to-retires-owning-subtree
+    summary: Removing a symmetric related_to relationship from the non-owning endpoint emits a rel_remove child on the owning ticket's surviving rel_add node and removes the edge from both tickets while recording the removal in both histories.
+    illustrates:
+      - CORE-TICKET-018
+      - CORE-TICKET-024
+      - CORE-CRDT-002
+      - CORE-CRDT-005
+      - CORE-QUERY-001
+    given:
+      workspace:
+        prefix: "NP"
+        replica_id: "replica-01-000000000001"
+        hlc:
+          physical_ms: 1796126520000
+          logical_counter: 0
+        clock: "2026-12-01T12:03:00.000Z"
+      tickets:
+        - id: "NP-a1b2c"
+          title: "Document webhook retries"
+          priority: "P2"
+          state: "open"
+          author: "agent-alpha"
+          created_at: "2026-12-01T12:00:00.000Z"
+          create_op_id: "op-create-a"
+        - id: "NP-d3e4f"
+          title: "Tune webhook backoff"
+          priority: "P2"
+          state: "open"
+          author: "agent-alpha"
+          created_at: "2026-12-01T12:01:00.000Z"
+          create_op_id: "op-create-b"
+      relationships:
+        - op_id: "op-rel-1"
+          ticket_id: "NP-a1b2c"
+          causal_parent: "op-create-a"
+          rel_type: "related_to"
+          target_id: "NP-d3e4f"
+          wall_time: "2026-12-01T12:02:00.000Z"
+    when:
+      operation: RemoveRelationship
+      input:
+        source_id: "NP-d3e4f"
+        rel_type: "related_to"
+        target_id: "NP-a1b2c"
+        author: "alice"
+    then:
+      result:
+        succeeded: true
+      observable_tickets:
+        NP-a1b2c:
+          blocked_by: []
+          blocks: []
+          related_to: []
+          ready: true
+          reasons_not_ready: []
+        NP-d3e4f:
+          blocked_by: []
+          blocks: []
+          related_to: []
+          ready: true
+          reasons_not_ready: []
+      observable_bundle:
+        operations_added_count: 1
+        added_operations:
+          - op_id_format: "non_empty_printable_non_whitespace_ascii"
+            ticket_id: "NP-a1b2c"
+            causal_parent: "op-rel-1"
+            replica_id: "replica-01-000000000001"
+            hlc:
+              physical_ms: 1796126580000
+              logical_counter: 0
+            wall_time: "2026-12-01T12:03:00.000Z"
+            author: "alice"
+            op_type: "rel_remove"
+            payload:
+              rel_type: "related_to"
+              target_id: "NP-d3e4f"
+      observable_history:
+        NP-a1b2c:
+          appended_entry:
+            op_type: "rel_remove"
+            author: "alice"
+            wall_time: "2026-12-01T12:03:00.000Z"
+            payload:
+              rel_type: "related_to"
+              target_id: "NP-d3e4f"
+        NP-d3e4f:
+          appended_entry:
+            op_type: "rel_remove"
+            author: "alice"
+            wall_time: "2026-12-01T12:03:00.000Z"
+            payload:
+              rel_type: "related_to"
+              target_id: "NP-a1b2c"
+    because: >-
+      CORE-TICKET-018 treats related_to symmetrically regardless of which
+      endpoint is passed as source_id, and CORE-CRDT-002 requires
+      RemoveRelationship to emit a rel_remove child on whichever endpoint's
+      subtree owns each surviving rel_add leaf (here op-rel-1 on NP-a1b2c).
+      Under CORE-CRDT-005 and CORE-TICKET-024, retiring op-rel-1 removes the
+      unordered pair from both tickets' related_to lists and projects the
+      removal into both tickets' audit histories.
+
+  - id: rel-remove-absent-idempotent-noop
+    summary: Removing an absent relationship between two existing tickets succeeds idempotently without emitting an operation, advancing HLC, or appending history.
+    illustrates:
+      - CORE-TICKET-018
+      - CORE-TICKET-019
+      - CORE-TICKET-025
+      - CORE-CRDT-003
+    given:
+      workspace:
+        prefix: "NP"
+        replica_id: "replica-01-000000000001"
+        hlc:
+          physical_ms: 1796126460000
+          logical_counter: 0
+        clock: "2026-12-01T12:05:00.000Z"
+      tickets:
+        - id: "NP-a1b2c"
+          title: "Publish API docs"
+          priority: "P2"
+          state: "open"
+          author: "agent-alpha"
+          created_at: "2026-12-01T12:00:00.000Z"
+          create_op_id: "op-create-a"
+        - id: "NP-d3e4f"
+          title: "Publish SDK changelog"
+          priority: "P2"
+          state: "open"
+          author: "agent-alpha"
+          created_at: "2026-12-01T12:01:00.000Z"
+          create_op_id: "op-create-b"
+      relationships: []
+    when:
+      operation: RemoveRelationship
+      input:
+        source_id: "NP-a1b2c"
+        rel_type: "related_to"
+        target_id: "NP-d3e4f"
+        author: "agent-alpha"
+    then:
+      result:
+        succeeded: true
+      observable_workspace:
+        operations_added_count: 0
+        hlc:
+          physical_ms: 1796126460000
+          logical_counter: 0
+      observable_history:
+        NP-a1b2c:
+          entry_count: 1
+        NP-d3e4f:
+          entry_count: 1
+    because: >-
+      Both tickets exist and satisfy CORE-ERR-004 Steps 1-5, and the edge is
+      absent; CORE-TICKET-019 and CORE-TICKET-025 require an idempotent no-op
+      with zero emitted operations and no HLC advance.
+
+  - id: rel-delete-hides-edges-without-neighbor-ops
+    summary: Deleting a ticket hides its blocked_by and related_to edges from surviving neighbors' views and readiness without emitting mutation operations on the neighbors.
+    illustrates:
+      - CORE-TICKET-020
+      - CORE-TICKET-017
+      - CORE-CRDT-002
+      - CORE-CRDT-005
+      - CORE-READY-005
+      - CORE-QUERY-001
+    given:
+      workspace:
+        prefix: "NP"
+        replica_id: "replica-01-000000000001"
+        hlc:
+          physical_ms: 1796126640000
+          logical_counter: 0
+        clock: "2026-12-01T12:05:00.000Z"
+      tickets:
+        - id: "NP-a1b2c"
+          title: "Deprecated prerequisite"
+          priority: "P2"
+          state: "open"
+          author: "agent-alpha"
+          created_at: "2026-12-01T12:00:00.000Z"
+          create_op_id: "op-create-a"
+        - id: "NP-d3e4f"
+          title: "Waiting feature"
+          priority: "P2"
+          state: "open"
+          author: "agent-alpha"
+          created_at: "2026-12-01T12:01:00.000Z"
+          create_op_id: "op-create-b"
+        - id: "NP-g5h6j"
+          title: "Related investigation"
+          priority: "P3"
+          state: "open"
+          author: "agent-alpha"
+          created_at: "2026-12-01T12:02:00.000Z"
+          create_op_id: "op-create-c"
+      relationships:
+        - op_id: "op-rel-1"
+          ticket_id: "NP-d3e4f"
+          causal_parent: "op-create-b"
+          rel_type: "blocked_by"
+          target_id: "NP-a1b2c"
+          wall_time: "2026-12-01T12:03:00.000Z"
+        - op_id: "op-rel-2"
+          ticket_id: "NP-g5h6j"
+          causal_parent: "op-create-c"
+          rel_type: "related_to"
+          target_id: "NP-a1b2c"
+          wall_time: "2026-12-01T12:04:00.000Z"
+    when:
+      operation: DeleteTicket
+      input:
+        ticket_id: "NP-a1b2c"
+        author: "agent-alpha"
+    then:
+      result:
+        succeeded: true
+      observable_workspace:
+        visible_ticket_ids:
+          - "NP-d3e4f"
+          - "NP-g5h6j"
+      observable_tickets:
+        NP-d3e4f:
+          blocked_by: []
+          blocks: []
+          related_to: []
+          ready: true
+          reasons_not_ready: []
+        NP-g5h6j:
+          blocked_by: []
+          blocks: []
+          related_to: []
+          ready: true
+          reasons_not_ready: []
+      observable_bundle:
+        operations_added_count: 1
+        added_operations:
+          - op_id_format: "non_empty_printable_non_whitespace_ascii"
+            ticket_id: "NP-a1b2c"
+            causal_parent: "op-create-a"
+            hlc:
+              physical_ms: 1796126700000
+              logical_counter: 0
+            wall_time: "2026-12-01T12:05:00.000Z"
+            author: "agent-alpha"
+            op_type: "ticket_delete"
+            payload:
+              observed_leaf_ops:
+                - "op-create-a"
+        neighbor_mutation_ops_added: 0
+      observable_history:
+        NP-d3e4f:
+          entry_count: 2
+          contains_op_ids:
+            - "op-create-b"
+            - "op-rel-1"
+        NP-g5h6j:
+          entry_count: 2
+          contains_op_ids:
+            - "op-create-c"
+            - "op-rel-2"
+    because: >-
+      CORE-TICKET-020 prohibits emitting cleanup operations on unrelated
+      neighbor tickets during deletion; instead, CORE-CRDT-005 and
+      CORE-READY-005 filter out edges targeting deleted tickets at read and
+      readiness-computation time while leaving prior audit history intact.
+
+  - id: label-set-case-insensitive-replacement
+    summary: SetLabel replaces an existing label matching the key ASCII case-insensitively, preserving the newly supplied key casing and value.
+    illustrates:
+      - CORE-TICKET-021
+      - CORE-TYPE-001
+      - CORE-TYPE-011
+      - CORE-TYPE-012
+      - CORE-TYPE-015
+      - CORE-CRDT-002
+      - CORE-CRDT-005
+    given:
+      workspace:
+        prefix: "NP"
+        replica_id: "replica-01-000000000001"
+        hlc:
+          physical_ms: 1796126460000
+          logical_counter: 0
+        clock: "2026-12-01T12:02:00.000Z"
+      tickets:
+        - id: "NP-a1b2c"
+          title: "Deploy payment worker"
+          priority: "P2"
+          state: "open"
+          author: "agent-alpha"
+          created_at: "2026-12-01T12:00:00.000Z"
+          create_op_id: "op-create-a"
+          labels:
+            - op_id: "op-label-1"
+              causal_parent: "op-create-a"
+              key: "env"
+              value: "dev"
+              wall_time: "2026-12-01T12:01:00.000Z"
+    when:
+      operation: SetLabel
+      input:
+        ticket_id: "NP-a1b2c"
+        key: "ENV"
+        value: "prod"
+        author: "agent-alpha"
+    then:
+      result:
+        succeeded: true
+      observable_ticket:
+        id: "NP-a1b2c"
+        labels:
+          - key: "ENV"
+            value: "prod"
+      observable_bundle:
+        operations_added_count: 1
+        added_operations:
+          - op_id_format: "non_empty_printable_non_whitespace_ascii"
+            ticket_id: "NP-a1b2c"
+            causal_parent: "op-label-1"
+            hlc:
+              physical_ms: 1796126520000
+              logical_counter: 0
+            wall_time: "2026-12-01T12:02:00.000Z"
+            author: "agent-alpha"
+            op_type: "label_set"
+            payload:
+              key: "ENV"
+              value: "prod"
+    because: >-
+      CORE-TICKET-021 and CORE-TYPE-015 match label keys ASCII
+      case-insensitively so ENV replaces env, CORE-CRDT-002 attaches the new
+      label_set as a child of the prior winning label_set op-label-1, and
+      CORE-TYPE-001 preserves the caller-supplied key casing "ENV" verbatim.
+
+  - id: label-set-key-casing-change-emits-op
+    summary: SetLabel changing only the ASCII casing of an existing label key emits a label_set operation, updates stored key casing, advances HLC, and appends history.
+    illustrates:
+      - CORE-TICKET-021
+      - CORE-TICKET-024
+      - CORE-TICKET-025
+      - CORE-TYPE-001
+      - CORE-CRDT-002
+      - CORE-CRDT-003
+    given:
+      workspace:
+        prefix: "NP"
+        replica_id: "replica-01-000000000001"
+        hlc:
+          physical_ms: 1796126460000
+          logical_counter: 0
+        clock: "2026-12-01T12:02:00.000Z"
+      tickets:
+        - id: "NP-a1b2c"
+          title: "Normalize deployment metadata"
+          priority: "P2"
+          state: "open"
+          author: "agent-alpha"
+          created_at: "2026-12-01T12:00:00.000Z"
+          create_op_id: "op-create-a"
+          labels:
+            - op_id: "op-label-1"
+              causal_parent: "op-create-a"
+              key: "env"
+              value: "prod"
+              wall_time: "2026-12-01T12:01:00.000Z"
+    when:
+      operation: SetLabel
+      input:
+        ticket_id: "NP-a1b2c"
+        key: "Env"
+        value: "prod"
+        author: "agent-alpha"
+    then:
+      result:
+        succeeded: true
+      observable_ticket:
+        id: "NP-a1b2c"
+        labels:
+          - key: "Env"
+            value: "prod"
+      observable_bundle:
+        operations_added_count: 1
+        added_operations:
+          - op_id_format: "non_empty_printable_non_whitespace_ascii"
+            ticket_id: "NP-a1b2c"
+            causal_parent: "op-label-1"
+            hlc:
+              physical_ms: 1796126520000
+              logical_counter: 0
+            wall_time: "2026-12-01T12:02:00.000Z"
+            author: "agent-alpha"
+            op_type: "label_set"
+            payload:
+              key: "Env"
+              value: "prod"
+      observable_history:
+        NP-a1b2c:
+          entry_count: 3
+          last_entry:
+            op_type: "label_set"
+            author: "agent-alpha"
+            wall_time: "2026-12-01T12:02:00.000Z"
+            payload:
+              key: "Env"
+              value: "prod"
+    because: >-
+      CORE-TICKET-025 explicitly excludes key-casing-only changes from
+      idempotent no-ops: changing env:prod to Env:prod must emit a label_set
+      operation that updates the stored key casing.
+
+  - id: label-set-exact-duplicate-idempotent-noop
+    summary: SetLabel with the exact stored key casing and exact stored value succeeds as an idempotent no-op without emitting an operation, advancing HLC, or appending history.
+    illustrates:
+      - CORE-TICKET-021
+      - CORE-TICKET-025
+      - CORE-CRDT-003
+    given:
+      workspace:
+        prefix: "NP"
+        replica_id: "replica-01-000000000001"
+        hlc:
+          physical_ms: 1796126460000
+          logical_counter: 0
+        clock: "2026-12-01T12:05:00.000Z"
+      tickets:
+        - id: "NP-a1b2c"
+          title: "Normalize deployment metadata"
+          priority: "P2"
+          state: "open"
+          author: "agent-alpha"
+          created_at: "2026-12-01T12:00:00.000Z"
+          create_op_id: "op-create-a"
+          labels:
+            - op_id: "op-label-1"
+              causal_parent: "op-create-a"
+              key: "env"
+              value: "prod"
+              wall_time: "2026-12-01T12:01:00.000Z"
+    when:
+      operation: SetLabel
+      input:
+        ticket_id: "NP-a1b2c"
+        key: "env"
+        value: "prod"
+        author: "agent-beta"
+    then:
+      result:
+        succeeded: true
+      observable_workspace:
+        operations_added_count: 0
+        hlc:
+          physical_ms: 1796126460000
+          logical_counter: 0
+      observable_ticket:
+        id: "NP-a1b2c"
+        labels:
+          - key: "env"
+            value: "prod"
+      observable_history:
+        NP-a1b2c:
+          entry_count: 2
+    because: >-
+      Both key ("env") and value ("prod") match the ticket's stored label
+      exactly, so CORE-TICKET-025 requires an idempotent no-op with zero
+      emitted operations, unchanged HLC, and no additional history entry.
+
+  - id: label-remove-case-insensitive
+    summary: RemoveLabel matches an attached label key ASCII case-insensitively and emits a label_remove child on the surviving label_set node.
+    illustrates:
+      - CORE-TICKET-021
+      - CORE-TYPE-015
+      - CORE-CRDT-002
+      - CORE-CRDT-005
+    given:
+      workspace:
+        prefix: "NP"
+        replica_id: "replica-01-000000000001"
+        hlc:
+          physical_ms: 1796126460000
+          logical_counter: 0
+        clock: "2026-12-01T12:02:00.000Z"
+      tickets:
+        - id: "NP-a1b2c"
+          title: "Clean up staging flags"
+          priority: "P2"
+          state: "open"
+          author: "agent-alpha"
+          created_at: "2026-12-01T12:00:00.000Z"
+          create_op_id: "op-create-a"
+          labels:
+            - op_id: "op-label-1"
+              causal_parent: "op-create-a"
+              key: "env"
+              value: "prod"
+              wall_time: "2026-12-01T12:01:00.000Z"
+    when:
+      operation: RemoveLabel
+      input:
+        ticket_id: "NP-a1b2c"
+        key: "ENV"
+        author: "agent-alpha"
+    then:
+      result:
+        succeeded: true
+      observable_ticket:
+        id: "NP-a1b2c"
+        labels: []
+      observable_bundle:
+        operations_added_count: 1
+        added_operations:
+          - op_id_format: "non_empty_printable_non_whitespace_ascii"
+            ticket_id: "NP-a1b2c"
+            causal_parent: "op-label-1"
+            hlc:
+              physical_ms: 1796126520000
+              logical_counter: 0
+            wall_time: "2026-12-01T12:02:00.000Z"
+            author: "agent-alpha"
+            op_type: "label_remove"
+            payload:
+              key: "env"
+    because: >-
+      CORE-TICKET-021 and CORE-TYPE-015 match "ENV" against stored "env"
+      case-insensitively and emit a label_remove child attached to op-label-1
+      recording the retired label_set node's stored key ("env") per
+      CORE-CRDT-002, so no label_set node survives for that key under
+      CORE-CRDT-005.
+
+  - id: label-remove-absent-idempotent-noop
+    summary: RemoveLabel on a key not present on the ticket succeeds as an idempotent no-op without emitting an operation, advancing HLC, or appending history.
+    illustrates:
+      - CORE-TICKET-021
+      - CORE-TICKET-025
+      - CORE-CRDT-003
+    given:
+      workspace:
+        prefix: "NP"
+        replica_id: "replica-01-000000000001"
+        hlc:
+          physical_ms: 1796126400000
+          logical_counter: 0
+        clock: "2026-12-01T12:05:00.000Z"
+      tickets:
+        - id: "NP-a1b2c"
+          title: "Clean up staging flags"
+          priority: "P2"
+          state: "open"
+          author: "agent-alpha"
+          created_at: "2026-12-01T12:00:00.000Z"
+          create_op_id: "op-create-a"
+          labels: []
+    when:
+      operation: RemoveLabel
+      input:
+        ticket_id: "NP-a1b2c"
+        key: "env"
+        author: "agent-alpha"
+    then:
+      result:
+        succeeded: true
+      observable_workspace:
+        operations_added_count: 0
+        hlc:
+          physical_ms: 1796126400000
+          logical_counter: 0
+      observable_ticket:
+        id: "NP-a1b2c"
+        labels: []
+      observable_history:
+        NP-a1b2c:
+          entry_count: 1
+    because: >-
+      CORE-TICKET-021 and CORE-TICKET-025 require RemoveLabel on an absent key
+      to succeed without emitting any durable operation, advancing HLC, or
+      appending history.
+
+  - id: label-propagate-preserves-casing-and-skips-matching
+    summary: PropagateLabel copies the parent's exact stored key casing and value to non-matching non-deleted descendants, skips matching descendants, ignores subtrees below deleted children, and returns sorted ID lists.
+    illustrates:
+      - CORE-TICKET-022
+      - CORE-TICKET-005
+      - CORE-TYPE-015
+      - CORE-TYPE-016
+      - CORE-HIER-001
+      - CORE-CRDT-002
+      - CORE-CRDT-003
+    given:
+      workspace:
+        prefix: "NP"
+        replica_id: "replica-01-000000000001"
+        hlc:
+          physical_ms: 1796126760000
+          logical_counter: 0
+        clock: "2026-12-01T12:07:00.000Z"
+      tickets:
+        - id: "NP-a1b2c"
+          title: "Platform roadmap"
+          priority: "P1"
+          state: "open"
+          parent: null
+          author: "agent-alpha"
+          created_at: "2026-12-01T12:00:00.000Z"
+          create_op_id: "op-create-a"
+          labels:
+            - op_id: "op-label-a"
+              causal_parent: "op-create-a"
+              key: "Team"
+              value: "core"
+              wall_time: "2026-12-01T12:01:00.000Z"
+        - id: "NP-d3e4f"
+          title: "Claimed child missing label"
+          priority: "P2"
+          state: "open"
+          parent: "NP-a1b2c"
+          author: "agent-alpha"
+          created_at: "2026-12-01T12:02:00.000Z"
+          create_op_id: "op-create-b"
+          labels: []
+          local_claim:
+            author: "agent-worker"
+            claimed_at: "2026-12-01T12:06:30.000Z"
+        - id: "NP-g5h6j"
+          title: "Child already matching label"
+          priority: "P2"
+          state: "open"
+          parent: "NP-a1b2c"
+          author: "agent-alpha"
+          created_at: "2026-12-01T12:03:00.000Z"
+          create_op_id: "op-create-c"
+          labels:
+            - op_id: "op-label-c"
+              causal_parent: "op-create-c"
+              key: "Team"
+              value: "core"
+              wall_time: "2026-12-01T12:03:00.000Z"
+        - id: "NP-k7m8n"
+          title: "Deferred grandchild with different value"
+          priority: "P3"
+          state: "deferred"
+          parent: "NP-d3e4f"
+          author: "agent-alpha"
+          created_at: "2026-12-01T12:04:00.000Z"
+          create_op_id: "op-create-d"
+          labels:
+            - op_id: "op-label-d"
+              causal_parent: "op-create-d"
+              key: "team"
+              value: "legacy"
+              wall_time: "2026-12-01T12:04:00.000Z"
+        - id: "NP-p9q0r"
+          title: "Deleted child"
+          priority: "P2"
+          state: "open"
+          parent: "NP-a1b2c"
+          author: "agent-alpha"
+          created_at: "2026-12-01T12:05:00.000Z"
+          create_op_id: "op-create-e"
+          deleted: true
+          delete_op_id: "op-delete-e"
+          deleted_at: "2026-12-01T12:06:00.000Z"
+        - id: "NP-s1t2v"
+          title: "Dangling ticket under deleted child"
+          priority: "P2"
+          state: "open"
+          parent: "NP-p9q0r"
+          author: "agent-alpha"
+          created_at: "2026-12-01T12:05:30.000Z"
+          create_op_id: "op-create-f"
+          labels: []
+    when:
+      operation: PropagateLabel
+      input:
+        parent_id: "NP-a1b2c"
+        key: "team"
+        author: "agent-alpha"
+    then:
+      result:
+        updated_ids:
+          - "NP-d3e4f"
+          - "NP-k7m8n"
+        skipped_ids:
+          - "NP-g5h6j"
+      observable_tickets:
+        NP-a1b2c:
+          labels:
+            - key: "Team"
+              value: "core"
+        NP-d3e4f:
+          labels:
+            - key: "Team"
+              value: "core"
+          claimed: true
+          claim_author: "agent-worker"
+        NP-g5h6j:
+          labels:
+            - key: "Team"
+              value: "core"
+        NP-k7m8n:
+          labels:
+            - key: "Team"
+              value: "core"
+        NP-s1t2v:
+          labels: []
+      observable_bundle:
+        operations_added_count: 2
+        added_operations:
+          - op_id_format: "non_empty_printable_non_whitespace_ascii"
+            ticket_id: "NP-d3e4f"
+            causal_parent: "op-create-b"
+            hlc:
+              physical_ms: 1796126820000
+              logical_counter: 0
+            wall_time: "2026-12-01T12:07:00.000Z"
+            author: "agent-alpha"
+            op_type: "label_set"
+            payload:
+              key: "Team"
+              value: "core"
+          - op_id_format: "non_empty_printable_non_whitespace_ascii"
+            ticket_id: "NP-k7m8n"
+            causal_parent: "op-label-d"
+            hlc:
+              physical_ms: 1796126820000
+              logical_counter: 1
+            wall_time: "2026-12-01T12:07:00.000Z"
+            author: "agent-alpha"
+            op_type: "label_set"
+            payload:
+              key: "Team"
+              value: "core"
+    because: >-
+      CORE-TICKET-022 matches the requested key "team" ASCII case-insensitively
+      against the parent's stored label "Team:core" and writes the parent's
+      exact stored key casing ("Team") and value ("core") to each non-matching
+      non-deleted descendant in canonical ticket_id ascending order. Claimed
+      descendants update without a claim token (CORE-TICKET-005), already
+      matching descendants are skipped with zero emitted ops, and traversal
+      never crosses the deleted child NP-p9q0r (CORE-HIER-001).
+
+  - id: label-propagate-absent-parent-label-rejected
+    summary: PropagateLabel fails with validation_error without mutating descendants when the existing parent ticket does not carry the requested label key.
+    illustrates:
+      - CORE-TICKET-022
+      - CORE-ERR-001
+      - CORE-ERR-002
+      - CORE-ERR-003
+      - CORE-ERR-004
+    given:
+      workspace:
+        prefix: "NP"
+        replica_id: "replica-01-000000000001"
+        hlc:
+          physical_ms: 1796126460000
+          logical_counter: 0
+        clock: "2026-12-01T12:02:00.000Z"
+      tickets:
+        - id: "NP-a1b2c"
+          title: "Release umbrella"
+          priority: "P2"
+          state: "open"
+          parent: null
+          author: "agent-alpha"
+          created_at: "2026-12-01T12:00:00.000Z"
+          create_op_id: "op-create-a"
+          labels:
+            - op_id: "op-label-a"
+              causal_parent: "op-create-a"
+              key: "env"
+              value: "prod"
+              wall_time: "2026-12-01T12:00:30.000Z"
+        - id: "NP-d3e4f"
+          title: "Release checklist"
+          priority: "P2"
+          state: "open"
+          parent: "NP-a1b2c"
+          author: "agent-alpha"
+          created_at: "2026-12-01T12:01:00.000Z"
+          create_op_id: "op-create-b"
+          labels: []
+    when:
+      operation: PropagateLabel
+      input:
+        parent_id: "NP-a1b2c"
+        key: "team"
+        author: "agent-alpha"
+    then:
+      error:
+        category: "validation_error"
+        message_non_empty: true
+      observable_workspace:
+        unchanged: true
+        operations_added_count: 0
+        hlc:
+          physical_ms: 1796126460000
+          logical_counter: 0
+      observable_tickets:
+        NP-a1b2c:
+          labels:
+            - key: "env"
+              value: "prod"
+        NP-d3e4f:
+          labels: []
+    because: >-
+      CORE-TICKET-022 requires parent_id to carry a label matching key ASCII
+      case-insensitively and rejects missing parent labels with
+      validation_error prior to modifying any state.
+
+  - id: label-propagate-deleted-parent-not-found
+    summary: PropagateLabel fails with not_found when parent_id identifies a deleted ticket.
+    illustrates:
+      - CORE-TICKET-022
+      - CORE-TICKET-017
+      - CORE-ERR-001
+      - CORE-ERR-002
+      - CORE-ERR-003
+      - CORE-ERR-004
+    given:
+      workspace:
+        prefix: "NP"
+        replica_id: "replica-01-000000000001"
+        hlc:
+          physical_ms: 1796126520000
+          logical_counter: 0
+        clock: "2026-12-01T12:03:00.000Z"
+      tickets:
+        - id: "NP-a1b2c"
+          title: "Deleted parent"
+          priority: "P2"
+          state: "open"
+          parent: null
+          author: "agent-alpha"
+          created_at: "2026-12-01T12:00:00.000Z"
+          create_op_id: "op-create-a"
+          labels:
+            - op_id: "op-label-a"
+              causal_parent: "op-create-a"
+              key: "team"
+              value: "core"
+              wall_time: "2026-12-01T12:01:00.000Z"
+          deleted: true
+          delete_op_id: "op-delete-a"
+          deleted_at: "2026-12-01T12:02:00.000Z"
+    when:
+      operation: PropagateLabel
+      input:
+        parent_id: "NP-a1b2c"
+        key: "team"
+        author: "agent-alpha"
+    then:
+      error:
+        category: "not_found"
+        message_non_empty: true
+      observable_workspace:
+        unchanged: true
+        operations_added_count: 0
+        hlc:
+          physical_ms: 1796126520000
+          logical_counter: 0
+    because: >-
+      Under CORE-TICKET-017 and CORE-ERR-004 Step 4, deleted tickets are
+      treated as non-existent by user-visible operations, so PropagateLabel
+      fails with not_found before evaluating label preconditions.
+
+  - id: comment-add-closed-claimed-ticket
+    summary: AddComment appends an immutable comment to a closed and actively claimed ticket without requiring a claim_token.
+    illustrates:
+      - CORE-TICKET-023
+      - CORE-TICKET-005
+      - CORE-TYPE-013
+      - CORE-TYPE-014
+      - CORE-CRDT-002
+      - CORE-CLAIM-001
+      - CORE-CLAIM-007
+    given:
+      workspace:
+        prefix: "NP"
+        replica_id: "replica-01-000000000001"
+        hlc:
+          physical_ms: 1796126520000
+          logical_counter: 1
+        clock: "2026-12-01T12:03:00.000Z"
+      tickets:
+        - id: "NP-a1b2c"
+          title: "Ship v1.0 release"
+          priority: "P1"
+          state: "closed"
+          author: "agent-alpha"
+          created_at: "2026-12-01T12:00:00.000Z"
+          create_op_id: "op-create-a"
+          closed_at: "2026-12-01T12:02:00.000Z"
+          comments:
+            - comment_id: "cmt-close-1"
+              author: "agent-alpha"
+              body: "Shipped in v1.0"
+              created_at: "2026-12-01T12:02:00.000Z"
+          local_claim:
+            author: "agent-worker"
+            claimed_at: "2026-12-01T12:02:30.000Z"
+    when:
+      operation: AddComment
+      input:
+        ticket_id: "NP-a1b2c"
+        body: "Follow-up tracked in release notes."
+        author: "agent-reviewer"
+    then:
+      result:
+        comment_id_format: "non_empty_printable_non_whitespace_ascii"
+        comment_id_distinct_from:
+          - "cmt-close-1"
+        author: "agent-reviewer"
+        body: "Follow-up tracked in release notes."
+        created_at: "2026-12-01T12:03:00.000Z"
+      observable_ticket:
+        id: "NP-a1b2c"
+        state: "closed"
+        claimed: true
+        claim_author: "agent-worker"
+        claim_token_omitted: true
+        comments:
+          - comment_id: "cmt-close-1"
+            author: "agent-alpha"
+            body: "Shipped in v1.0"
+            created_at: "2026-12-01T12:02:00.000Z"
+          - comment_id_equals_result: true
+            author: "agent-reviewer"
+            body: "Follow-up tracked in release notes."
+            created_at: "2026-12-01T12:03:00.000Z"
+      observable_bundle:
+        operations_added_count: 1
+        added_operations:
+          - op_id_format: "non_empty_printable_non_whitespace_ascii"
+            ticket_id: "NP-a1b2c"
+            causal_parent: "op-create-a"
+            hlc:
+              physical_ms: 1796126580000
+              logical_counter: 0
+            wall_time: "2026-12-01T12:03:00.000Z"
+            author: "agent-reviewer"
+            op_type: "comment_add"
+            payload:
+              comment_id_equals_result: true
+              body: "Follow-up tracked in release notes."
+    because: >-
+      CORE-TICKET-023 allows commenting on any non-deleted ticket including
+      closed tickets, and CORE-TICKET-005 guarantees comment addition succeeds
+      without a claim_token even while a local claim is active.
+
+  - id: comment-add-whitespace-only-rejected
+    summary: AddComment rejects a whitespace-only body with validation_error without mutating workspace state.
+    illustrates:
+      - CORE-TICKET-023
+      - CORE-TYPE-013
+      - CORE-ERR-001
+      - CORE-ERR-002
+      - CORE-ERR-003
+    given:
+      workspace:
+        prefix: "NP"
+        replica_id: "replica-01-000000000001"
+        hlc:
+          physical_ms: 1796126400000
+          logical_counter: 0
+        clock: "2026-12-01T12:01:00.000Z"
+      tickets:
+        - id: "NP-a1b2c"
+          title: "Investigate timeout spike"
+          priority: "P2"
+          state: "open"
+          author: "agent-alpha"
+          created_at: "2026-12-01T12:00:00.000Z"
+          create_op_id: "op-create-a"
+          comments: []
+    when:
+      operation: AddComment
+      input:
+        ticket_id: "NP-a1b2c"
+        body: " \t\n\r "
+        author: "agent-alpha"
+    then:
+      error:
+        category: "validation_error"
+        message_non_empty: true
+      observable_workspace:
+        unchanged: true
+        operations_added_count: 0
+        hlc:
+          physical_ms: 1796126400000
+          logical_counter: 0
+      observable_ticket:
+        id: "NP-a1b2c"
+        comments: []
+    because: >-
+      CORE-TYPE-013 requires every CommentBody to contain at least one
+      non-White_Space code point, so whitespace-only bodies fail with
+      validation_error prior to mutating state.
+
+  - id: history-ordered-multifield-projected-rels-excludes-claims
+    summary: GetHistory returns operation-stamp-ordered durable mutations including canonical per-field entries from multi-field UpdateTicket, projected inverse blocks and symmetric related_to entries, and zero local claim events.
+    illustrates:
+      - CORE-TICKET-024
+      - CORE-CRDT-002
+      - CORE-CRDT-004
+      - CORE-CRDT-005
+      - CORE-CLAIM-002
+      - CORE-CLAIM-007
+    given:
+      workspace:
+        prefix: "NP"
+        replica_id: "replica-01-000000000001"
+        hlc:
+          physical_ms: 1796126760000
+          logical_counter: 0
+      operations:
+        - op_id: "op-create-a"
+          causal_parent: null
+          replica_id: "replica-01-000000000001"
+          hlc:
+            physical_ms: 1796126400000
+            logical_counter: 0
+          wall_time: "2026-12-01T12:00:00.000Z"
+          author: "agent-alpha"
+          ticket_id: "NP-a1b2c"
+          op_type: "ticket_create"
+          payload:
+            title: "Initial title"
+            description: ""
+            acceptance_criteria: ""
+            priority: "P2"
+            state: "open"
+            parent: null
+        - op_id: "op-create-b"
+          causal_parent: null
+          replica_id: "replica-01-000000000001"
+          hlc:
+            physical_ms: 1796126460000
+            logical_counter: 0
+          wall_time: "2026-12-01T12:01:00.000Z"
+          author: "agent-alpha"
+          ticket_id: "NP-d3e4f"
+          op_type: "ticket_create"
+          payload:
+            title: "Downstream task"
+            description: ""
+            acceptance_criteria: ""
+            priority: "P2"
+            state: "open"
+            parent: null
+        - op_id: "op-create-c"
+          causal_parent: null
+          replica_id: "replica-01-000000000001"
+          hlc:
+            physical_ms: 1796126490000
+            logical_counter: 0
+          wall_time: "2026-12-01T12:01:30.000Z"
+          author: "agent-alpha"
+          ticket_id: "NP-g5h6j"
+          op_type: "ticket_create"
+          payload:
+            title: "Parent initiative"
+            description: ""
+            acceptance_criteria: ""
+            priority: "P1"
+            state: "open"
+            parent: null
+        - op_id: "op-upd-1"
+          causal_parent: "op-create-a"
+          replica_id: "replica-01-000000000001"
+          hlc:
+            physical_ms: 1796126520000
+            logical_counter: 0
+          wall_time: "2026-12-01T12:02:00.000Z"
+          author: "agent-beta"
+          ticket_id: "NP-a1b2c"
+          op_type: "field_update"
+          payload:
+            field: "title"
+            value: "Refined title"
+        - op_id: "op-upd-2"
+          causal_parent: "op-create-a"
+          replica_id: "replica-01-000000000001"
+          hlc:
+            physical_ms: 1796126520000
+            logical_counter: 1
+          wall_time: "2026-12-01T12:02:00.000Z"
+          author: "agent-beta"
+          ticket_id: "NP-a1b2c"
+          op_type: "field_update"
+          payload:
+            field: "description"
+            value: "Updated scope"
+        - op_id: "op-upd-3"
+          causal_parent: "op-create-a"
+          replica_id: "replica-01-000000000001"
+          hlc:
+            physical_ms: 1796126520000
+            logical_counter: 2
+          wall_time: "2026-12-01T12:02:00.000Z"
+          author: "agent-beta"
+          ticket_id: "NP-a1b2c"
+          op_type: "field_update"
+          payload:
+            field: "acceptance_criteria"
+            value: "Tests pass"
+        - op_id: "op-upd-4"
+          causal_parent: "op-create-a"
+          replica_id: "replica-01-000000000001"
+          hlc:
+            physical_ms: 1796126520000
+            logical_counter: 3
+          wall_time: "2026-12-01T12:02:00.000Z"
+          author: "agent-beta"
+          ticket_id: "NP-a1b2c"
+          op_type: "field_update"
+          payload:
+            field: "priority"
+            value: "P0"
+        - op_id: "op-upd-5"
+          causal_parent: "op-create-a"
+          replica_id: "replica-01-000000000001"
+          hlc:
+            physical_ms: 1796126520000
+            logical_counter: 4
+          wall_time: "2026-12-01T12:02:00.000Z"
+          author: "agent-beta"
+          ticket_id: "NP-a1b2c"
+          op_type: "field_update"
+          payload:
+            field: "parent"
+            value: "NP-g5h6j"
+        - op_id: "op-rel-1"
+          causal_parent: "op-create-b"
+          replica_id: "replica-01-000000000001"
+          hlc:
+            physical_ms: 1796126580000
+            logical_counter: 0
+          wall_time: "2026-12-01T12:03:00.000Z"
+          author: "agent-beta"
+          ticket_id: "NP-d3e4f"
+          op_type: "rel_add"
+          payload:
+            rel_type: "blocked_by"
+            target_id: "NP-a1b2c"
+        - op_id: "op-rel-2"
+          causal_parent: "op-create-b"
+          replica_id: "replica-01-000000000001"
+          hlc:
+            physical_ms: 1796126640000
+            logical_counter: 0
+          wall_time: "2026-12-01T12:04:00.000Z"
+          author: "agent-gamma"
+          ticket_id: "NP-d3e4f"
+          op_type: "rel_add"
+          payload:
+            rel_type: "related_to"
+            target_id: "NP-a1b2c"
+        - op_id: "op-rel-3"
+          causal_parent: "op-rel-2"
+          replica_id: "replica-01-000000000001"
+          hlc:
+            physical_ms: 1796126700000
+            logical_counter: 0
+          wall_time: "2026-12-01T12:05:00.000Z"
+          author: "agent-gamma"
+          ticket_id: "NP-d3e4f"
+          op_type: "rel_remove"
+          payload:
+            rel_type: "related_to"
+            target_id: "NP-a1b2c"
+        - op_id: "op-cmt-1"
+          causal_parent: "op-create-a"
+          replica_id: "replica-01-000000000001"
+          hlc:
+            physical_ms: 1796126760000
+            logical_counter: 0
+          wall_time: "2026-12-01T12:06:00.000Z"
+          author: "agent-alpha"
+          ticket_id: "NP-a1b2c"
+          op_type: "comment_add"
+          payload:
+            comment_id: "cmt-1"
+            body: "Ready for review"
+      prior_local_claim_events:
+        - action: "ClaimByID"
+          ticket_id: "NP-a1b2c"
+          author: "agent-worker"
+          at: "2026-12-01T12:00:30.000Z"
+        - action: "ReleaseClaim"
+          ticket_id: "NP-a1b2c"
+          at: "2026-12-01T12:02:30.000Z"
+        - action: "ClaimByID"
+          ticket_id: "NP-a1b2c"
+          author: "agent-gamma"
+          at: "2026-12-01T12:02:40.000Z"
+        - action: "BreakClaim"
+          ticket_id: "NP-a1b2c"
+          at: "2026-12-01T12:02:50.000Z"
+    when:
+      operation: GetHistory
+      input:
+        ticket_id: "NP-a1b2c"
+    then:
+      result:
+        contains_claim_events: false
+        omits_claim_tokens: true
+        entries:
+          - op_id: "op-create-a"
+            op_type: "ticket_create"
+            author: "agent-alpha"
+            wall_time: "2026-12-01T12:00:00.000Z"
+            payload:
+              title: "Initial title"
+              description: ""
+              acceptance_criteria: ""
+              priority: "P2"
+              state: "open"
+              parent: null
+          - op_id: "op-upd-1"
+            op_type: "field_update"
+            author: "agent-beta"
+            wall_time: "2026-12-01T12:02:00.000Z"
+            payload:
+              field: "title"
+              value: "Refined title"
+          - op_id: "op-upd-2"
+            op_type: "field_update"
+            author: "agent-beta"
+            wall_time: "2026-12-01T12:02:00.000Z"
+            payload:
+              field: "description"
+              value: "Updated scope"
+          - op_id: "op-upd-3"
+            op_type: "field_update"
+            author: "agent-beta"
+            wall_time: "2026-12-01T12:02:00.000Z"
+            payload:
+              field: "acceptance_criteria"
+              value: "Tests pass"
+          - op_id: "op-upd-4"
+            op_type: "field_update"
+            author: "agent-beta"
+            wall_time: "2026-12-01T12:02:00.000Z"
+            payload:
+              field: "priority"
+              value: "P0"
+          - op_id: "op-upd-5"
+            op_type: "field_update"
+            author: "agent-beta"
+            wall_time: "2026-12-01T12:02:00.000Z"
+            payload:
+              field: "parent"
+              value: "NP-g5h6j"
+          - op_id: "op-rel-1"
+            op_type: "rel_add"
+            author: "agent-beta"
+            wall_time: "2026-12-01T12:03:00.000Z"
+            payload:
+              rel_type: "blocks"
+              target_id: "NP-d3e4f"
+          - op_id: "op-rel-2"
+            op_type: "rel_add"
+            author: "agent-gamma"
+            wall_time: "2026-12-01T12:04:00.000Z"
+            payload:
+              rel_type: "related_to"
+              target_id: "NP-d3e4f"
+          - op_id: "op-rel-3"
+            op_type: "rel_remove"
+            author: "agent-gamma"
+            wall_time: "2026-12-01T12:05:00.000Z"
+            payload:
+              rel_type: "related_to"
+              target_id: "NP-d3e4f"
+          - op_id: "op-cmt-1"
+            op_type: "comment_add"
+            author: "agent-alpha"
+            wall_time: "2026-12-01T12:06:00.000Z"
+            payload:
+              comment_id: "cmt-1"
+              body: "Ready for review"
+    because: >-
+      CORE-TICKET-024 and CORE-CRDT-005 (rule 8) derive GetHistory(NP-a1b2c)
+      from all durable operations on NP-a1b2c (including each per-field
+      field_update emitted in canonical order by a multi-field UpdateTicket)
+      plus neighbor-owned rel_add and rel_remove operations targeting NP-a1b2c
+      (projected as blocks and related_to), ordered by operation stamp
+      ascending (CORE-CRDT-004), while CORE-CLAIM-002 excludes all local claim
+      acquire, release, and break events.
+
+  - id: history-deleted-ticket-not-found
+    summary: GetHistory targeting a deleted ticket fails with not_found even though its durable operations and tombstone remain preserved behind the scenes.
+    illustrates:
+      - CORE-TICKET-017
+      - CORE-TICKET-024
+      - CORE-ERR-001
+      - CORE-ERR-002
+      - CORE-ERR-004
+    given:
+      workspace:
+        prefix: "NP"
+        replica_id: "replica-01-000000000001"
+        hlc:
+          physical_ms: 1796126460000
+          logical_counter: 0
+      operations:
+        - op_id: "op-create-a"
+          causal_parent: null
+          replica_id: "replica-01-000000000001"
+          hlc:
+            physical_ms: 1796126400000
+            logical_counter: 0
+          wall_time: "2026-12-01T12:00:00.000Z"
+          author: "agent-alpha"
+          ticket_id: "NP-a1b2c"
+          op_type: "ticket_create"
+          payload:
+            title: "Obsolete ticket"
+            description: ""
+            acceptance_criteria: ""
+            priority: "P2"
+            state: "open"
+            parent: null
+        - op_id: "op-delete-a"
+          causal_parent: "op-create-a"
+          replica_id: "replica-01-000000000001"
+          hlc:
+            physical_ms: 1796126460000
+            logical_counter: 0
+          wall_time: "2026-12-01T12:01:00.000Z"
+          author: "agent-alpha"
+          ticket_id: "NP-a1b2c"
+          op_type: "ticket_delete"
+          payload:
+            observed_leaf_ops:
+              - "op-create-a"
+    when:
+      operation: GetHistory
+      input:
+        ticket_id: "NP-a1b2c"
+    then:
+      error:
+        category: "not_found"
+        message_non_empty: true
+      observable_bundle:
+        preserves_op_ids:
+          - "op-create-a"
+          - "op-delete-a"
+    because: >-
+      CORE-TICKET-017 and CORE-TICKET-024 restrict GetHistory to non-deleted
+      tickets and require operations targeting a deleted ticket to fail with
+      not_found while preserving internal tombstones and audit operations in
+      bundles.

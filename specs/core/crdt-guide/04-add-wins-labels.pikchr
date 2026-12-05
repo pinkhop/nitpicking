@@ -1,0 +1,61 @@
+# Diagram 4: Causal Tree Add-Wins Labels (Remove vs. Replace, and Fork Cleanup)
+scale = 0.84
+fontscale = 0.90
+arrowht = 0.085
+arrowwid = 0.06
+
+# ===== LEFT PANEL: Concurrent Remove vs. Replace (Add-Wins) =====
+H1: text "A. Concurrent Remove vs. Update (Add-Wins)" bold at (0in, 0in)
+
+L1: box "L1: label_set" bold "env:dev" "(retired: has children)" small fit rad 7px \
+    fill 0xf3f4f6 color 0x6b7280 dashed \
+    at (H1.x, H1.y - 0.72in)
+
+R1: box "Replica A" small "R1: label_remove" bold "key: env" small fit rad 7px \
+    fill 0xfce8ec color 0xbe123c thick \
+    at (L1.x - 1.25in, L1.y - 1.35in)
+
+L2: box "Replica B" small "L2: label_set" bold "env:prod  ★ SURVIVES" "(leaf: no child)" small fit rad 7px \
+    fill 0xeaf4ff color 0x1d4ed8 thick \
+    at (L1.x + 1.25in, L1.y - 1.35in)
+
+arrow from R1.n up 0.28in then right until even with L1.sw then to L1.sw color 0xbe123c
+arrow from L2.n up 0.28in then left until even with L1.se then to L1.se color 0x1d4ed8
+
+Res1: box "Result after Merge: env:prod is PRESENT." bold \
+    "R1 only deletes L1 (the node A observed)." small \
+    "L2 has no child, so it survives cleanly." small \
+    fit rad 6px fill 0xe6f7ed color 0x15803d \
+    at (H1.x, L2.y - 1.35in)
+
+# Vertical divider line
+line from (2.75in, 0.2in) to (2.75in, Res1.s.y) color 0x9ca3af dotted
+
+# ===== RIGHT PANEL: Resolving a Two-Leaf Label Fork =====
+H2: text "B. Later SetLabel Cleans Up a Two-Leaf Fork" bold at (5.6in, 0in)
+
+L1B: box "L1: label_set" bold "env:dev" "(retired)" small fit rad 7px \
+    fill 0xf3f4f6 color 0x6b7280 dashed \
+    at (H2.x, H2.y - 0.72in)
+
+LA: box "Replica A" small "L2: label_set" bold "env:staging" "(losing leaf)" small fit rad 7px \
+    fill 0xf3f4f6 color 0x6b7280 dashed \
+    at (L1B.x - 1.25in, L1B.y - 1.35in)
+
+LB: box "Replica B" small "L3: label_set" bold "env:prod" "(winning leaf)" small fit rad 7px \
+    fill 0xf3f4f6 color 0x6b7280 dashed \
+    at (L1B.x + 1.25in, L1B.y - 1.35in)
+
+arrow from LA.n up 0.28in then right until even with L1B.sw then to L1B.sw color 0x6b7280
+arrow from LB.n up 0.28in then left until even with L1B.se then to L1B.se color 0x6b7280
+
+RClean: box "Atomic cleanup" small "R2: label_remove" bold "retires L2" small fit rad 7px \
+    fill 0xfce8ec color 0xbe123c thick \
+    at (LA.x, LA.y - 1.35in)
+
+LNew: box "New SetLabel" small "L4: label_set" bold "env:qa  ★ SURVIVES" "(sole leaf)" small fit rad 7px \
+    fill 0xe6f7ed color 0x15803d thick \
+    at (LB.x, LB.y - 1.35in)
+
+arrow from RClean.n to LA.s color 0xbe123c
+arrow from LNew.n to LB.s color 0x15803d

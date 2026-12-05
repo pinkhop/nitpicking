@@ -1,0 +1,535 @@
+metadata:
+  version: "0.1.0"
+  version_date: "2026-12-03"
+  status: "Draft"
+  specification:
+    title: "Nitpicking CLI (np) — Behavioral Specification"
+    location: "specs/np/SPEC.md"
+    version: "0.1.0"
+    version_date: "2026-12-03"
+
+examples:
+  - id: workspace-info-closed-three-field-response
+    summary: "np workspace info emits the exact closed three-field workspace identity object."
+    illustrates:
+      - NP-WS-001
+      - NP-IO-004
+    given:
+      cwd: "/work/repo/src"
+      workspaces:
+        - path: "/work/repo/.np"
+          prefix: "APP"
+          replica_id: "rep-01234567"
+      env: {}
+    when:
+      invocation:
+        argv: ["np", "workspace", "info"]
+    then:
+      exit_status: 0
+      stderr_empty: true
+      stdout_json:
+        exact_object:
+          workspace_path: "/work/repo/.np"
+          prefix: "APP"
+          replica_id: "rep-01234567"
+    because: "NP-WS-001 resolves the canonical absolute .np path via upward discovery and emits strictly workspace_path, prefix, and replica_id (version fields belong solely to np version)."
+
+  - id: workspace-doctor-findings-exit-zero-and-reference-time-offset
+    summary: "np workspace doctor parses RFC 3339 --reference-time with timezone offset and sub-millisecond flooring, emits core diagnostic categories and severities, marks allowlisted checks fixable, and exits 0 with findings."
+    illustrates:
+      - NP-WS-002
+      - NP-WS-003
+      - NP-IO-006
+      - NP-IO-010
+    given:
+      cwd: "/work/repo"
+      workspaces:
+        - path: "/work/repo/.np"
+          prefix: "APP"
+          tickets:
+            - id: "APP-a0001"
+              title: "Dangling child"
+              state: "open"
+              priority: "P2"
+              author: "alice"
+              parent: "APP-de101"
+              created_at: "2026-12-01T08:00:00.000Z"
+            - id: "APP-d0001"
+              title: "Deferred 1ms past 10-day cutoff"
+              state: "deferred"
+              priority: "P3"
+              author: "alice"
+              parent: null
+              created_at: "2026-12-01T07:59:59.999Z"
+              deferred_at: "2026-12-01T07:59:59.999Z"
+            - id: "APP-d0002"
+              title: "Deferred at exact floored 10-day cutoff"
+              state: "deferred"
+              priority: "P3"
+              author: "alice"
+              parent: null
+              created_at: "2026-12-01T08:00:00.000Z"
+              deferred_at: "2026-12-01T08:00:00.000Z"
+          deleted_tickets:
+            - id: "APP-de101"
+      env: {}
+    when:
+      invocation:
+        argv:
+          - "np"
+          - "workspace"
+          - "doctor"
+          - "--stale-deferred-days"
+          - "10"
+          - "--reference-time"
+          - "2026-12-11T02:00:00.0009-06:00"
+    then:
+      exit_status: 0
+      stderr_empty: true
+      stdout_json:
+        subset_object:
+          workspace_path: "/work/repo/.np"
+          healthy: false
+        findings_match_ordered_subset:
+          - check_id: "dangling_parent"
+            category: "integrity"
+            severity: "error"
+            ticket_ids: ["APP-a0001"]
+            fixable: true
+            message:
+              non_empty_string: true
+            why_it_matters:
+              non_empty_string: true
+            remediation:
+              non_empty_string: true
+          - check_id: "stale_deferred"
+            category: "lifecycle_hygiene"
+            severity: "info"
+            ticket_ids: ["APP-d0001"]
+            fixable: false
+            message:
+              non_empty_string: true
+            why_it_matters:
+              non_empty_string: true
+            remediation:
+              non_empty_string: true
+        all_findings_not_in_allowlist_have:
+          fixable: false
+    because: "NP-IO-010 converts 2026-12-11T02:00:00.0009-06:00 to UTC 2026-12-11T08:00:00.0009Z and floors it to 2026-12-11T08:00:00.000Z, producing a 10-day cutoff of 2026-12-01T08:00:00.000Z: APP-d0001 (07:59:59.999Z) is strictly older and reported under stale_deferred (lifecycle_hygiene/info), whereas APP-d0002 (08:00:00.000Z) equals the floored cutoff and is NOT stale (discriminating flooring from rounding up or sub-millisecond comparison). NP-WS-003 exits 0 with healthy: false, emits dangling_parent as integrity/error with fixable: true, and sets fixable: false on stale_deferred and any non-allowlisted check."
+
+  - id: workspace-doctor-corrupted-entry-diagnosed-not-exit-one
+    summary: "When upward traversal encounters a corrupted or non-directory .np entry, np workspace doctor diagnoses it and exits 0 with healthy: false instead of failing with exit 1."
+    illustrates:
+      - NP-WS-002
+      - NP-WS-003
+    given:
+      cwd: "/work/broken"
+      filesystem:
+        files:
+          - path: "/work/broken/.np"
+            content_utf8: "corrupted file instead of directory"
+      env: {}
+    when:
+      invocation:
+        argv: ["np", "workspace", "doctor"]
+    then:
+      exit_status: 0
+      stderr_empty: true
+      stdout_json:
+        subset_object:
+          workspace_path: "/work/broken/.np"
+          healthy: false
+        findings_includes:
+          - check_id: "workspace_integrity"
+            category: "integrity"
+            severity: "error"
+            fixable: false
+    because: "NP-WS-002 item 3 passes an encountered non-directory or corrupted .np entry directly to Diagnose rather than aborting with storage_error (exit 1)."
+
+  - id: workspace-doctor-explicit-missing-workspace-normalizes-target-path
+    summary: "When explicit --workspace targets a directory with no .np entry, np workspace doctor exits 0 with healthy: false, a workspace_integrity finding, and workspace_path normalized to <path>/.np."
+    illustrates:
+      - NP-WS-002
+      - NP-WS-003
+    given:
+      cwd: "/work/repo"
+      filesystem:
+        directories:
+          - "/work/repo"
+          - "/work/empty-dir"
+      env: {}
+    when:
+      invocation:
+        argv: ["np", "workspace", "doctor", "--workspace", "../empty-dir"]
+    then:
+      exit_status: 0
+      stderr_empty: true
+      stdout_json:
+        exact_keys: ["workspace_path", "healthy", "findings"]
+        subset_object:
+          workspace_path: "/work/empty-dir/.np"
+          healthy: false
+        findings_exact_length: 1
+        findings_match_ordered:
+          - check_id: "workspace_integrity"
+            category: "integrity"
+            severity: "error"
+            ticket_ids: []
+            fixable: false
+            message:
+              non_empty_string: true
+            why_it_matters:
+              non_empty_string: true
+            remediation:
+              non_empty_string: true
+    because: "Under NP-WS-003, when explicit --workspace resolves to a directory containing no .np entry, workspace_path is resolved against cwd and normalized to end in /.np (/work/empty-dir/.np)."
+
+  - id: workspace-doctor-no-matching-prefix-does-not-inspect-skipped-workspace
+    summary: "When upward traversal with --prefix reaches the filesystem root without a match, np workspace doctor emits a single workspace_integrity finding with workspace_path set to canonical cwd."
+    illustrates:
+      - NP-WS-002
+      - NP-WS-003
+    given:
+      cwd: "/work/foreign-repo"
+      workspaces:
+        - path: "/work/foreign-repo/.np"
+          prefix: "OTH"
+          tickets:
+            - id: "OTH-a0001"
+              title: "Foreign ticket with dangling parent"
+              state: "open"
+              priority: "P2"
+              author: "alice"
+              parent: "OTH-de101"
+              created_at: "2026-12-01T08:00:00.000Z"
+          deleted_tickets:
+            - id: "OTH-de101"
+      env: {}
+    when:
+      invocation:
+        argv: ["np", "workspace", "doctor", "--prefix", "APP"]
+    then:
+      exit_status: 0
+      stderr_empty: true
+      stdout_json:
+        exact_keys: ["workspace_path", "healthy", "findings"]
+        subset_object:
+          workspace_path: "/work/foreign-repo"
+          healthy: false
+        findings_exact_length: 1
+        findings_match_ordered:
+          - check_id: "workspace_integrity"
+            category: "integrity"
+            severity: "error"
+            ticket_ids: []
+            fixable: false
+            message:
+              non_empty_string: true
+            why_it_matters:
+              non_empty_string: true
+            remediation:
+              non_empty_string: true
+    because: "NP-WS-002 item 3 forbids falling back to Diagnose(cwd) when prefix-filtered traversal reaches the root (which would erroneously inspect skipped workspace OTH); instead it reports a single workspace_integrity finding against canonical cwd."
+
+  - id: workspace-doctor-explicit-workspace-prefix-mismatch-exits-five
+    summary: "Passing both --workspace and a conflicting --prefix to np workspace doctor fails with prefix_mismatch (exit 5)."
+    illustrates:
+      - NP-WS-002
+      - NP-WS-003
+      - NP-IO-006
+    given:
+      cwd: "/work/repo"
+      workspaces:
+        - path: "/work/repo/.np"
+          prefix: "APP"
+      env: {}
+    when:
+      invocation:
+        argv:
+          - "np"
+          - "workspace"
+          - "doctor"
+          - "--workspace"
+          - "/work/repo"
+          - "--prefix"
+          - "OTH"
+    then:
+      exit_status: 5
+      stdout_empty: true
+      stderr_json:
+        category: "prefix_mismatch"
+        title:
+          non_empty_string: true
+        detail:
+          non_empty_string: true
+        exit_code: 5
+        context:
+          subset_object:
+            expected_prefix: "OTH"
+            actual_prefix: "APP"
+    because: "NP-WS-002 item 2 and NP-WS-003 require explicit --workspace with a readable differing prefix to fail with prefix_mismatch (exit 5)."
+
+  - id: workspace-doctor-invalid-reference-time-rejected
+    summary: "Invalid --reference-time (such as a :60 leap second) fails with validation_error (exit 2) before inspecting the filesystem."
+    illustrates:
+      - NP-WS-002
+      - NP-IO-010
+    given:
+      cwd: "/work/empty-dir"
+      filesystem:
+        directories:
+          - "/work/empty-dir"
+      env: {}
+    when:
+      invocation:
+        argv:
+          - "np"
+          - "workspace"
+          - "doctor"
+          - "--reference-time"
+          - "2026-12-01T23:59:60Z"
+    then:
+      exit_status: 2
+      stdout_empty: true
+      stderr_json:
+        category: "validation_error"
+        title:
+          non_empty_string: true
+        detail:
+          non_empty_string: true
+        exit_code: 2
+    because: "NP-WS-002 item 1 validates options before filesystem inspection, and NP-IO-010 rejects :60 leap seconds with validation_error (exit 2)."
+
+  - id: workspace-fix-dry-run-previews-without-mutating
+    summary: "np workspace fix --check dangling_parent --dry-run requires --author, returns applied_count 0 with sorted planned modified_tickets, and leaves the workspace unchanged."
+    illustrates:
+      - NP-WS-004
+      - NP-WS-005
+      - NP-CLI-006
+    given:
+      cwd: "/work/repo"
+      workspaces:
+        - path: "/work/repo/.np"
+          prefix: "APP"
+          tickets:
+            - id: "APP-z0001"
+              title: "Second dangling"
+              state: "open"
+              priority: "P2"
+              author: "alice"
+              parent: "APP-de102"
+              created_at: "2026-12-01T08:00:00.000Z"
+            - id: "APP-a0001"
+              title: "First dangling"
+              state: "open"
+              priority: "P2"
+              author: "alice"
+              parent: "APP-de101"
+              created_at: "2026-12-01T08:05:00.000Z"
+          deleted_tickets:
+            - id: "APP-de101"
+            - id: "APP-de102"
+      env:
+        NP_AUTHOR: "agent-1"
+    when:
+      invocation:
+        argv:
+          - "np"
+          - "workspace"
+          - "fix"
+          - "--check"
+          - "dangling_parent"
+          - "--dry-run"
+    then:
+      exit_status: 0
+      stderr_empty: true
+      stdout_json:
+        exact_object:
+          applied_count: 0
+          modified_tickets:
+            - ticket_id: "APP-a0001"
+              cleared_parent_id: "APP-de101"
+            - ticket_id: "APP-z0001"
+              cleared_parent_id: "APP-de102"
+      observable_workspace:
+        tickets:
+          - id: "APP-a0001"
+            parent: "APP-de101"
+          - id: "APP-z0001"
+            parent: "APP-de102"
+    because: "NP-WS-004 requires --dry-run to report applied_count: 0 alongside sorted planned modified_tickets without modifying durable state."
+
+  - id: workspace-fix-applies-dangling-parent-preserving-claims
+    summary: "np workspace fix --check dangling_parent clears dangling parent pointers even on claimed tickets without breaking or exposing the claim."
+    illustrates:
+      - NP-WS-004
+      - NP-WS-005
+      - NP-IO-013
+    given:
+      cwd: "/work/repo"
+      workspaces:
+        - path: "/work/repo/.np"
+          prefix: "APP"
+          tickets:
+            - id: "APP-a0001"
+              title: "Claimed dangling child"
+              state: "open"
+              priority: "P2"
+              author: "alice"
+              parent: "APP-de101"
+              created_at: "2026-12-01T08:00:00.000Z"
+              claim:
+                author: "agent-2"
+                token: "tok-keep-intact"
+                claimed_at: "2026-12-01T08:05:00.000Z"
+          deleted_tickets:
+            - id: "APP-de101"
+      env:
+        NP_AUTHOR: "agent-1"
+    when:
+      invocation:
+        argv: ["np", "workspace", "fix", "--check", "dangling_parent"]
+    then:
+      exit_status: 0
+      stderr_empty: true
+      stdout_json:
+        exact_object:
+          applied_count: 1
+          modified_tickets:
+            - ticket_id: "APP-a0001"
+              cleared_parent_id: "APP-de101"
+        must_not_contain_substring: "tok-keep-intact"
+      observable_workspace:
+        tickets:
+          - id: "APP-a0001"
+            parent: null
+            claimed: true
+            claim_author: "agent-2"
+    because: "NP-WS-004 and NP-WS-005 apply allowlisted dangling_parent repairs (setting parent to null) without breaking, releasing, or exposing active local claims."
+
+  - id: workspace-fix-non-allowlisted-check-rejected-before-open
+    summary: "Invoking np workspace fix with any check outside dangling_parent, parent_cycle, and depth_exceeded fails with validation_error (exit 2) before opening a workspace."
+    illustrates:
+      - NP-WS-005
+      - NP-IO-007
+    given:
+      cwd: "/work/empty-dir"
+      filesystem:
+        directories:
+          - "/work/empty-dir"
+        note: "No .np workspace exists above cwd."
+      env:
+        NP_AUTHOR: "agent-1"
+    when:
+      invocation:
+        argv: ["np", "workspace", "fix", "--check", "stale_deferred"]
+    then:
+      exit_status: 2
+      stdout_empty: true
+      stderr_json:
+        category: "validation_error"
+        title:
+          non_empty_string: true
+        detail:
+          non_empty_string: true
+        exit_code: 2
+    because: "NP-WS-005 strictly allowlists dangling_parent, parent_cycle, and depth_exceeded, rejecting any other --check before workspace discovery (NP-IO-007 step 1)."
+
+  - id: util-author-seeded-deterministic-and-ignores-shared-flags
+    summary: "np author with --seed works without a workspace, ignores invalid shared flags and env vars, accepts dash-leading seeds, and returns the identical valid author across repeated calls."
+    illustrates:
+      - NP-UTIL-001
+      - NP-CLI-005
+      - NP-CLI-011
+    given:
+      cwd: "/work/empty-dir"
+      filesystem:
+        directories:
+          - "/work/empty-dir"
+      env:
+        NP_WORKSPACE: "/nonexistent/broken"
+        NP_PREFIX: "not-valid-123"
+        NP_AUTHOR: "   "
+    when:
+      repeat_invocations:
+        count: 2
+        argv:
+          - "np"
+          - "author"
+          - "--seed=-worker-42"
+          - "--workspace"
+          - "/also/nonexistent"
+          - "--prefix"
+          - "bad!"
+    then:
+      all_exit_status: 0
+      all_stderr_empty: true
+      each_stdout_json:
+        exact_keys: ["author"]
+        field_constraints:
+          author:
+            valid_core_author: true
+      all_responses_equal: true
+    because: "NP-CLI-005 item 3 requires np author to accept and ignore all shared flags/env vars without validating them or touching the filesystem; NP-CLI-011 item 4 supports --seed=-worker-42; NP-UTIL-001 item 1 requires repeated calls with the identical seed within one implementation to return the identical valid author."
+
+  - id: util-author-invalid-rfc9839-seed-rejected
+    summary: "Passing a seed containing a disallowed control character (BEL, U+0007) to np author fails with validation_error (exit 2)."
+    illustrates:
+      - NP-UTIL-001
+      - NP-IO-009
+    given:
+      cwd: "/work/empty-dir"
+      filesystem:
+        directories:
+          - "/work/empty-dir"
+      env: {}
+    when:
+      invocation:
+        argv: ["np", "author", "--seed", "bad\u0007seed"]
+        note: "U+0007 (BEL) is a C0 control character disallowed by RFC 9839 Unicode Assignables."
+    then:
+      exit_status: 2
+      stdout_empty: true
+      stderr_json:
+        category: "validation_error"
+        title:
+          non_empty_string: true
+        detail:
+          non_empty_string: true
+        exit_code: 2
+    because: "NP-UTIL-001 requires validating any supplied --seed against RFC 9839 Unicode Assignables (CORE-TYPE-002), rejecting C0 control characters such as U+0007 with validation_error (exit 2)."
+
+  - id: util-version-workspace-free-allows-additive-metadata
+    summary: "np version runs without a workspace, ignores invalid shared flags, and emits required version fields while allowing optional additive build metadata."
+    illustrates:
+      - NP-UTIL-002
+      - NP-CLI-005
+      - NP-IO-004
+    given:
+      cwd: "/work/empty-dir"
+      filesystem:
+        directories:
+          - "/work/empty-dir"
+      env:
+        NP_WORKSPACE: "/nonexistent/path"
+        NP_PREFIX: "invalid!"
+        NP_AUTHOR: ""
+    when:
+      invocation:
+        argv: ["np", "version", "--workspace", "/missing", "--author", "ignored"]
+    then:
+      exit_status: 0
+      stderr_empty: true
+      stdout_json:
+        required_fields_with_extra_allowed:
+          version:
+            semver_2_0_0: true
+          core_contract_version:
+            semver_2_0_0: true
+          bundle_version:
+            equals: 1
+          os:
+            non_empty_string: true
+          arch:
+            non_empty_string: true
+    because: "NP-CLI-005 item 3 requires np version to ignore shared flags and env vars without workspace access; NP-UTIL-002 requires the five base fields while explicitly permitting additional non-conflicting build metadata fields such as commit or build_time."

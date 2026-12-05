@@ -1,0 +1,612 @@
+metadata:
+  version: "0.1.0"
+  version_date: "2026-12-03"
+  status: "Draft"
+  specification:
+    title: "Nitpicking CLI (np) — Behavioral Specification"
+    location: "specs/np/SPEC.md"
+    version: "0.1.0"
+    version_date: "2026-12-03"
+
+examples:
+  - id: state-close-claimed-ticket-auto-releases-claim
+    summary: "Closing a claimed ticket with its matching --claim-token records closing_reason as a comment, releases the claim by default, and returns transitioned_ids."
+    illustrates:
+      - NP-STATE-001
+      - NP-STATE-002
+      - NP-CLI-008
+    given:
+      cwd: "/work/repo"
+      workspaces:
+        - path: "/work/repo/.np"
+          prefix: "APP"
+          tickets:
+            - id: "APP-a1b2c"
+              title: "Fix leak"
+              state: "open"
+              priority: "P1"
+              author: "alice"
+              created_at: "2026-12-01T09:00:00.000Z"
+              claim:
+                author: "agent-1"
+                token: "tok-valid-123"
+                claimed_at: "2026-12-01T09:05:00.000Z"
+              comments: []
+      env:
+        NP_AUTHOR: "agent-1"
+      stdin:
+        utf8: '{"closing_reason":"Closed handle leak and verified with unit tests."}'
+    when:
+      invocation:
+        argv:
+          - "np"
+          - "state"
+          - "close"
+          - "--ticket"
+          - "APP-a1b2c"
+          - "--claim-token"
+          - "tok-valid-123"
+    then:
+      exit_status: 0
+      stderr_empty: true
+      stdout_json:
+        exact_object:
+          transitioned_ids: ["APP-a1b2c"]
+          skipped_claimed_ids: []
+        must_not_contain_substring: "tok-valid-123"
+      observable_workspace:
+        tickets:
+          - id: "APP-a1b2c"
+            state: "closed"
+            claimed: false
+            comments_contains:
+              author: "agent-1"
+              body: "Closed handle leak and verified with unit tests."
+    because: "NP-STATE-001 item 4 releases the claim automatically when --retain-claim is not set, and NP-STATE-002 atomically records closing_reason as a comment on every closed ticket."
+
+  - id: state-close-claimed-ticket-with-retain-claim
+    summary: "Closing a claimed ticket with --retain-claim keeps the local claim active after transitioning to closed."
+    illustrates:
+      - NP-STATE-001
+      - NP-STATE-002
+    given:
+      cwd: "/work/repo"
+      workspaces:
+        - path: "/work/repo/.np"
+          prefix: "APP"
+          tickets:
+            - id: "APP-a1b2c"
+              title: "Retained close"
+              state: "open"
+              priority: "P2"
+              author: "alice"
+              created_at: "2026-12-01T09:00:00.000Z"
+              claim:
+                author: "agent-1"
+                token: "tok-valid-123"
+                claimed_at: "2026-12-01T09:05:00.000Z"
+      env:
+        NP_AUTHOR: "agent-1"
+      stdin:
+        utf8: '{"closing_reason":"Completed primary fix; keeping claim for follow-up audit."}'
+    when:
+      invocation:
+        argv:
+          - "np"
+          - "state"
+          - "close"
+          - "--ticket"
+          - "APP-a1b2c"
+          - "--claim-token"
+          - "tok-valid-123"
+          - "--retain-claim"
+    then:
+      exit_status: 0
+      stderr_empty: true
+      stdout_json:
+        exact_object:
+          transitioned_ids: ["APP-a1b2c"]
+          skipped_claimed_ids: []
+      observable_workspace:
+        tickets:
+          - id: "APP-a1b2c"
+            state: "closed"
+            claimed: true
+            claim_author: "agent-1"
+    because: "Any ticket state (including closed) may hold a claim; NP-STATE-001 item 4 retains the active claim when --retain-claim is set."
+
+  - id: state-unclaimed-retain-claim-and-claim-token-precedence
+    summary: "On an unclaimed ticket, passing both --retain-claim and --claim-token fails with validation_error (exit 2) before claim_conflict (exit 4)."
+    illustrates:
+      - NP-STATE-001
+      - NP-STATE-003
+      - NP-IO-007
+    given:
+      cwd: "/work/repo"
+      workspaces:
+        - path: "/work/repo/.np"
+          prefix: "APP"
+          tickets:
+            - id: "APP-a1b2c"
+              title: "Unclaimed open ticket"
+              state: "open"
+              priority: "P2"
+              author: "alice"
+              created_at: "2026-12-01T09:00:00.000Z"
+              claim: null
+      env:
+        NP_AUTHOR: "agent-1"
+    when:
+      invocation:
+        argv:
+          - "np"
+          - "state"
+          - "defer"
+          - "--ticket"
+          - "APP-a1b2c"
+          - "--retain-claim"
+          - "--claim-token"
+          - "tok-unexpected"
+    then:
+      exit_status: 2
+      stdout_empty: true
+      stderr_json:
+        category: "validation_error"
+        title:
+          non_empty_string: true
+        detail:
+          non_empty_string: true
+        exit_code: 2
+        must_not_contain_substring: "tok-unexpected"
+      observable_workspace:
+        tickets:
+          - id: "APP-a1b2c"
+            state: "open"
+    because: "NP-STATE-001 item 5 specifies that on an unclaimed target, --retain-claim fails with validation_error (exit 2) and --claim-token fails with claim_conflict (exit 4), with validation_error taking precedence when both are passed."
+
+  - id: state-unclaimed-no-retain-claim-succeeds
+    summary: "Passing --no-retain-claim on an unclaimed ticket sets retain-claim to false and succeeds."
+    illustrates:
+      - NP-STATE-001
+      - NP-STATE-003
+      - NP-CLI-011
+    given:
+      cwd: "/work/repo"
+      workspaces:
+        - path: "/work/repo/.np"
+          prefix: "APP"
+          tickets:
+            - id: "APP-a1b2c"
+              title: "Unclaimed open ticket"
+              state: "open"
+              priority: "P2"
+              author: "alice"
+              created_at: "2026-12-01T09:00:00.000Z"
+              claim: null
+      env:
+        NP_AUTHOR: "agent-1"
+    when:
+      invocation:
+        argv:
+          - "np"
+          - "state"
+          - "defer"
+          - "--ticket"
+          - "APP-a1b2c"
+          - "--no-retain-claim"
+    then:
+      exit_status: 0
+      stderr_empty: true
+      stdout_json:
+        exact_object:
+          transitioned_ids: ["APP-a1b2c"]
+          skipped_claimed_ids: []
+      observable_workspace:
+        tickets:
+          - id: "APP-a1b2c"
+            state: "deferred"
+    because: "NP-STATE-001 item 5 clarifies that --no-retain-claim explicitly sets retain-claim to false and succeeds on an unclaimed ticket."
+
+  - id: state-close-cascade-fail-on-claimed-atomic-with-context
+    summary: "Cascading close with default fail_on_claimed aborts atomically on a claimed same-state descendant, emitting sorted context.ticket_ids and exit 4."
+    illustrates:
+      - NP-STATE-001
+      - NP-STATE-002
+      - NP-IO-005
+      - NP-OPS-001
+    given:
+      cwd: "/work/repo"
+      workspaces:
+        - path: "/work/repo/.np"
+          prefix: "APP"
+          tickets:
+            - id: "APP-p0001"
+              title: "Open parent"
+              state: "open"
+              priority: "P2"
+              author: "alice"
+              parent: null
+              created_at: "2026-12-01T08:00:00.000Z"
+              claim: null
+            - id: "APP-c0002"
+              title: "Claimed open child Z"
+              state: "open"
+              priority: "P2"
+              author: "alice"
+              parent: "APP-p0001"
+              created_at: "2026-12-01T08:05:00.000Z"
+              claim:
+                author: "agent-2"
+                token: "tok-c2"
+                claimed_at: "2026-12-01T08:06:00.000Z"
+            - id: "APP-c0001"
+              title: "Claimed open child A"
+              state: "open"
+              priority: "P2"
+              author: "alice"
+              parent: "APP-p0001"
+              created_at: "2026-12-01T08:07:00.000Z"
+              claim:
+                author: "agent-3"
+                token: "tok-c1"
+                claimed_at: "2026-12-01T08:08:00.000Z"
+            - id: "APP-c0003"
+              title: "Unclaimed open child"
+              state: "open"
+              priority: "P2"
+              author: "alice"
+              parent: "APP-p0001"
+              created_at: "2026-12-01T08:09:00.000Z"
+              claim: null
+      env:
+        NP_AUTHOR: "agent-1"
+      stdin:
+        utf8: '{"closing_reason":"Cancelling parent scope."}'
+    when:
+      invocation:
+        argv:
+          - "np"
+          - "state"
+          - "close"
+          - "--ticket"
+          - "APP-p0001"
+          - "--cascade"
+    then:
+      exit_status: 4
+      stdout_empty: true
+      stderr_json:
+        category: "claim_conflict"
+        title:
+          non_empty_string: true
+        detail:
+          non_empty_string: true
+        exit_code: 4
+        context:
+          subset_object:
+            ticket_ids: ["APP-c0001", "APP-c0002"]
+        must_not_contain_substrings: ["tok-c1", "tok-c2"]
+      observable_workspace:
+        tickets:
+          - id: "APP-p0001"
+            state: "open"
+          - id: "APP-c0001"
+            state: "open"
+          - id: "APP-c0002"
+            state: "open"
+          - id: "APP-c0003"
+            state: "open"
+    because: "Under NP-STATE-002 item 2, --cascade defaults --claim-mode to fail_on_claimed, which rejects the cascade with claim_conflict (exit 4), populates sorted context.ticket_ids per NP-IO-005, and leaves all tickets unchanged per NP-OPS-001."
+
+  - id: state-close-cascade-skip-claimed-same-state-only
+    summary: "Cascading close with --claim-mode skip_claimed closes unclaimed same-state descendants, records closing_reason on each closed ticket, skips claimed same-state descendants, and leaves differently-stated descendants untouched."
+    illustrates:
+      - NP-STATE-001
+      - NP-STATE-002
+    given:
+      cwd: "/work/repo"
+      workspaces:
+        - path: "/work/repo/.np"
+          prefix: "APP"
+          tickets:
+            - id: "APP-p0001"
+              title: "Open parent"
+              state: "open"
+              priority: "P2"
+              author: "alice"
+              parent: null
+              created_at: "2026-12-01T08:00:00.000Z"
+              claim: null
+            - id: "APP-c0001"
+              title: "Unclaimed open child"
+              state: "open"
+              priority: "P2"
+              author: "alice"
+              parent: "APP-p0001"
+              created_at: "2026-12-01T08:05:00.000Z"
+              claim: null
+            - id: "APP-c0002"
+              title: "Claimed open child"
+              state: "open"
+              priority: "P2"
+              author: "alice"
+              parent: "APP-p0001"
+              created_at: "2026-12-01T08:06:00.000Z"
+              claim:
+                author: "agent-2"
+                token: "tok-c2"
+                claimed_at: "2026-12-01T08:07:00.000Z"
+            - id: "APP-c0003"
+              title: "Deferred child"
+              state: "deferred"
+              priority: "P2"
+              author: "alice"
+              parent: "APP-p0001"
+              created_at: "2026-12-01T08:08:00.000Z"
+              claim: null
+      env:
+        NP_AUTHOR: "agent-1"
+      stdin:
+        utf8: '{"closing_reason":"Superseding open work."}'
+    when:
+      invocation:
+        argv:
+          - "np"
+          - "state"
+          - "close"
+          - "--ticket"
+          - "APP-p0001"
+          - "--cascade"
+          - "--claim-mode"
+          - "skip_claimed"
+    then:
+      exit_status: 0
+      stderr_empty: true
+      stdout_json:
+        exact_object:
+          transitioned_ids: ["APP-c0001", "APP-p0001"]
+          skipped_claimed_ids: ["APP-c0002"]
+      observable_workspace:
+        tickets:
+          - id: "APP-p0001"
+            state: "closed"
+            comments_contains:
+              author: "agent-1"
+              body: "Superseding open work."
+          - id: "APP-c0001"
+            state: "closed"
+            comments_contains:
+              author: "agent-1"
+              body: "Superseding open work."
+          - id: "APP-c0002"
+            state: "open"
+            claimed: true
+          - id: "APP-c0003"
+            state: "deferred"
+    because: "Uniform same-state cascading closes only descendants matching the target's initial state (open), skips claimed open descendant APP-c0002 under skip_claimed, leaves deferred descendant APP-c0003 untouched, and returns both arrays sorted ascending (NP-STATE-001, NP-STATE-002)."
+
+  - id: state-claim-mode-without-cascade-rejected
+    summary: "Passing --claim-mode to state defer without --cascade fails with validation_error (exit 2)."
+    illustrates:
+      - NP-STATE-003
+      - NP-IO-006
+    given:
+      cwd: "/work/repo"
+      workspaces:
+        - path: "/work/repo/.np"
+          prefix: "APP"
+          tickets:
+            - id: "APP-a1b2c"
+              title: "Open ticket"
+              state: "open"
+              priority: "P2"
+              author: "alice"
+              created_at: "2026-12-01T08:00:00.000Z"
+      env:
+        NP_AUTHOR: "agent-1"
+    when:
+      invocation:
+        argv:
+          - "np"
+          - "state"
+          - "defer"
+          - "--ticket"
+          - "APP-a1b2c"
+          - "--claim-mode"
+          - "skip_claimed"
+    then:
+      exit_status: 2
+      stdout_empty: true
+      stderr_json:
+        category: "validation_error"
+        title:
+          non_empty_string: true
+        detail:
+          non_empty_string: true
+        exit_code: 2
+    because: "NP-STATE-003 (referencing NP-STATE-002 item 3) forbids passing --claim-mode on single-ticket transitions unless --cascade is set."
+
+  - id: state-undefer-ticket-and-label-mutually-exclusive
+    summary: "Supplying both --ticket and --label to state undefer fails with validation_error (exit 2)."
+    illustrates:
+      - NP-STATE-004
+      - NP-IO-006
+    given:
+      cwd: "/work/repo"
+      workspaces:
+        - path: "/work/repo/.np"
+          prefix: "APP"
+          tickets:
+            - id: "APP-a1b2c"
+              title: "Deferred item"
+              state: "deferred"
+              priority: "P2"
+              author: "alice"
+              labels:
+                phase: "2"
+              created_at: "2026-12-01T08:00:00.000Z"
+      env:
+        NP_AUTHOR: "agent-1"
+    when:
+      invocation:
+        argv:
+          - "np"
+          - "state"
+          - "undefer"
+          - "--ticket"
+          - "APP-a1b2c"
+          - "--label"
+          - "phase:2"
+    then:
+      exit_status: 2
+      stdout_empty: true
+      stderr_json:
+        category: "validation_error"
+        title:
+          non_empty_string: true
+        detail:
+          non_empty_string: true
+        exit_code: 2
+      observable_workspace:
+        tickets:
+          - id: "APP-a1b2c"
+            state: "deferred"
+    because: "NP-STATE-004 requires selecting exactly one of --ticket or --label."
+
+  - id: state-undefer-label-batch-claim-mode-without-cascade
+    summary: "Label batch mode on state undefer accepts --claim-mode without --cascade, skips claimed matches under skip_claimed, and maps undeferred_ids to transitioned_ids."
+    illustrates:
+      - NP-STATE-001
+      - NP-STATE-004
+    given:
+      cwd: "/work/repo"
+      workspaces:
+        - path: "/work/repo/.np"
+          prefix: "APP"
+          tickets:
+            - id: "APP-d0001"
+              title: "Unclaimed deferred match"
+              state: "deferred"
+              priority: "P2"
+              author: "alice"
+              labels:
+                release: "v2"
+              created_at: "2026-12-01T08:00:00.000Z"
+              claim: null
+            - id: "APP-d0002"
+              title: "Claimed deferred match"
+              state: "deferred"
+              priority: "P2"
+              author: "alice"
+              labels:
+                release: "v2"
+              created_at: "2026-12-01T08:01:00.000Z"
+              claim:
+                author: "agent-2"
+                token: "tok-d2"
+                claimed_at: "2026-12-01T08:02:00.000Z"
+            - id: "APP-n0001"
+              title: "Already open with same label"
+              state: "open"
+              priority: "P2"
+              author: "alice"
+              labels:
+                release: "v2"
+              created_at: "2026-12-01T08:03:00.000Z"
+              claim: null
+      env:
+        NP_AUTHOR: "agent-1"
+    when:
+      invocation:
+        argv:
+          - "np"
+          - "state"
+          - "undefer"
+          - "--label"
+          - "release:v2"
+          - "--claim-mode"
+          - "skip_claimed"
+    then:
+      exit_status: 0
+      stderr_empty: true
+      stdout_json:
+        exact_object:
+          transitioned_ids: ["APP-d0001"]
+          skipped_claimed_ids: ["APP-d0002"]
+      observable_workspace:
+        tickets:
+          - id: "APP-d0001"
+            state: "open"
+          - id: "APP-d0002"
+            state: "deferred"
+            claimed: true
+          - id: "APP-n0001"
+            state: "open"
+    because: "Under NP-STATE-004 item 2, label batch mode delegates to BatchUndefer where --claim-mode is valid even without --cascade, skips claimed matches under skip_claimed, and emits transitioned_ids and skipped_claimed_ids."
+
+  - id: state-undefer-label-batch-zero-matches-succeeds
+    summary: "Label batch mode on state undefer exits 0 with empty arrays when no deferred tickets match the label filters."
+    illustrates:
+      - NP-STATE-001
+      - NP-STATE-004
+      - NP-IO-006
+    given:
+      cwd: "/work/repo"
+      workspaces:
+        - path: "/work/repo/.np"
+          prefix: "APP"
+          tickets:
+            - id: "APP-n0001"
+              title: "Open ticket"
+              state: "open"
+              priority: "P2"
+              author: "alice"
+              labels:
+                release: "v2"
+              created_at: "2026-12-01T08:00:00.000Z"
+      env:
+        NP_AUTHOR: "agent-1"
+    when:
+      invocation:
+        argv: ["np", "state", "undefer", "--label", "release:v2"]
+    then:
+      exit_status: 0
+      stderr_empty: true
+      stdout_json:
+        exact_object:
+          transitioned_ids: []
+          skipped_claimed_ids: []
+    because: "NP-STATE-004 item 2 requires zero matching deferred tickets in label batch mode to exit 0 with empty transitioned_ids and skipped_claimed_ids arrays."
+
+  - id: state-undefer-label-batch-rejects-no-retain-claim
+    summary: "Passing --no-retain-claim in label batch mode on state undefer fails with validation_error (exit 2)."
+    illustrates:
+      - NP-STATE-004
+      - NP-IO-006
+    given:
+      cwd: "/work/repo"
+      workspaces:
+        - path: "/work/repo/.np"
+          prefix: "APP"
+          tickets: []
+      env:
+        NP_AUTHOR: "agent-1"
+    when:
+      invocation:
+        argv:
+          - "np"
+          - "state"
+          - "undefer"
+          - "--label"
+          - "release:v2"
+          - "--no-retain-claim"
+    then:
+      exit_status: 2
+      stdout_empty: true
+      stderr_json:
+        category: "validation_error"
+        title:
+          non_empty_string: true
+        detail:
+          non_empty_string: true
+        exit_code: 2
+    because: "NP-STATE-004 item 2 explicitly forbids --claim-token, --retain-claim, and --no-retain-claim in label batch mode because no single ticket claim is targeted."

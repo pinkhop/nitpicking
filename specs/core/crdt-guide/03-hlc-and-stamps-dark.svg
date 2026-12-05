@@ -1,0 +1,37 @@
+<svg xmlns='http://www.w3.org/2000/svg' style="font-size:initial;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif;" class="pikchr" width="823" height="415" viewBox="0 0 969.748 489.053" data-pikchr-date="20260102012653">
+<path d="M417.7,47.52L610.644,47.52A10.5 10.5 0 0 0 621.144 37.02L621.144,12.66A10.5 10.5 0 0 0 610.644 2.16L417.7,2.16A10.5 10.5 0 0 0 407.2 12.66L407.2,37.02A10.5 10.5 0 0 0 417.7 47.52Z"  style="fill:rgb(9,10,12);stroke-width:3.24;stroke:rgb(156,166,180);" />
+<text x="514.172" y="15.768" text-anchor="middle" font-weight="bold" fill="rgb(156,166,180)" font-size="90%" dominant-baseline="central">A@1000,0  ticket_create</text>
+<text x="514.172" y="32.0976" text-anchor="middle" fill="rgb(156,166,180)" font-size="72%" dominant-baseline="central">title: "Fix login"</text>
+<path d="M192.958,256.435L331.387,256.435A10.5 10.5 0 0 0 341.887 245.935L341.887,192.545A10.5 10.5 0 0 0 331.387 182.045L192.958,182.045A10.5 10.5 0 0 0 182.458 192.545L182.458,245.935A10.5 10.5 0 0 0 192.958 256.435Z"  style="fill:rgb(8,25,15);stroke-width:3.24;stroke:rgb(127,255,174);" />
+<text x="262.172" y="193.838" text-anchor="middle" fill="rgb(127,255,174)" font-size="72%" dominant-baseline="central">Replica A (offline)</text>
+<text x="262.172" y="210.168" text-anchor="middle" font-weight="bold" fill="rgb(127,255,174)" font-size="90%" dominant-baseline="central">field_update(title)</text>
+<text x="262.172" y="228.312" text-anchor="middle" fill="rgb(127,255,174)" font-size="90%" dominant-baseline="central">"Fix OAuth"</text>
+<text x="262.172" y="244.642" text-anchor="middle" fill="rgb(127,255,174)" font-size="72%" dominant-baseline="central">hlc: (2000, 0), rep: A</text>
+<path d="M685.952,256.435L846.392,256.435A10.5 10.5 0 0 0 856.892 245.935L856.892,192.545A10.5 10.5 0 0 0 846.392 182.045L685.952,182.045A10.5 10.5 0 0 0 675.452 192.545L675.452,245.935A10.5 10.5 0 0 0 685.952 256.435Z"  style="fill:rgb(0,10,21);stroke-width:3.24;stroke:rgb(127,160,255);" />
+<text x="766.172" y="193.838" text-anchor="middle" fill="rgb(127,160,255)" font-size="72%" dominant-baseline="central">Replica B (offline)</text>
+<text x="766.172" y="210.168" text-anchor="middle" font-weight="bold" fill="rgb(127,160,255)" font-size="90%" dominant-baseline="central">field_update(title)</text>
+<text x="766.172" y="228.312" text-anchor="middle" fill="rgb(127,160,255)" font-size="90%" dominant-baseline="central">"Fix SSO"   ★ WINNER</text>
+<text x="766.172" y="244.642" text-anchor="middle" fill="rgb(127,160,255)" font-size="72%" dominant-baseline="central">hlc: (2000, 0), rep: B</text>
+<polygon points="410.276,44.4446 414.596,56.6846 405.956,56.6846" style="fill:rgb(127,255,174)"/>
+<path d="M262.172,182.045L262.172,138.845L410.276,138.845L410.276,50.5646"  style="fill:none;stroke-width:2.16;stroke-linejoin:round;stroke:rgb(127,255,174);" />
+<polygon points="618.069,44.4446 622.389,56.6846 613.749,56.6846" style="fill:rgb(127,160,255)"/>
+<path d="M766.172,182.045L766.172,138.845L618.069,138.845L618.069,50.5646"  style="fill:none;stroke-width:2.16;stroke-linejoin:round;stroke:rgb(127,160,255);" />
+<path d="M678.923,479.635L853.422,479.635A10.5 10.5 0 0 0 863.922 469.135L863.922,415.745A10.5 10.5 0 0 0 853.422 405.245L678.923,405.245A10.5 10.5 0 0 0 668.423 415.745L668.423,469.135A10.5 10.5 0 0 0 678.923 479.635Z"  style="fill:rgb(8,25,15);stroke-width:3.24;stroke:rgb(127,255,174);" />
+<text x="766.172" y="417.038" text-anchor="middle" fill="rgb(127,255,174)" font-size="72%" dominant-baseline="central">Replica A (after MergeBundle)</text>
+<text x="766.172" y="433.368" text-anchor="middle" font-weight="bold" fill="rgb(127,255,174)" font-size="90%" dominant-baseline="central">field_update(title)</text>
+<text x="766.172" y="451.512" text-anchor="middle" fill="rgb(127,255,174)" font-size="90%" dominant-baseline="central">"Fix OAuth + SSO"</text>
+<text x="766.172" y="467.842" text-anchor="middle" fill="rgb(127,255,174)" font-size="72%" dominant-baseline="central">hlc: (2000, 1), rep: A</text>
+<polygon points="766.172,256.435 770.492,268.675 761.852,268.675" style="fill:rgb(127,255,174)"/>
+<path d="M766.172,405.245L766.172,262.555"  style="fill:none;stroke-width:2.16;stroke:rgb(127,255,174);" />
+<text x="875.52" y="330.84" text-anchor="middle" font-style="italic" fill="rgb(127,255,174)" font-size="72%" dominant-baseline="central">causal_parent = winner (FB)</text>
+<path d="M11.16,486.893L469.984,486.893A9 9 0 0 0 478.984 477.893L478.984,406.987A9 9 0 0 0 469.984 397.987L11.16,397.987A9 9 0 0 0 2.16 406.987L2.16,477.893A9 9 0 0 0 11.16 486.893Z"  style="fill:rgb(23,21,1);stroke-width:2.16;stroke:rgb(255,202,127);stroke-dasharray:7.2,7.2;" />
+<text x="240.572" y="411.595" text-anchor="middle" font-weight="bold" fill="rgb(255,202,127)" font-size="90%" dominant-baseline="central">4-Tuple Stamp: (physical_ms, counter, replica_id, op_id)</text>
+<text x="240.572" y="427.925" text-anchor="middle" fill="rgb(255,202,127)" font-size="72%" dominant-baseline="central">FA: (2000, 0, "A", op1)</text>
+<text x="240.572" y="442.44" text-anchor="middle" fill="rgb(255,202,127)" font-size="72%" dominant-baseline="central">FB: (2000, 0, "B", op2)  &gt;  FA   ("B" &gt; "A")</text>
+<text x="240.572" y="456.955" text-anchor="middle" fill="rgb(255,202,127)" font-size="72%" dominant-baseline="central">Merge advances A's HLC -&gt; (2000, 1)</text>
+<text x="240.572" y="471.47" text-anchor="middle" fill="rgb(255,202,127)" font-size="72%" dominant-baseline="central">FC: (2000, 1, "A", op3)  &gt;  FB   (counter 1 &gt; 0)</text>
+<text x="514.172" y="204.84" text-anchor="middle" font-weight="bold" fill="rgb(255,127,158)" font-size="72%" dominant-baseline="central">MergeReport:</text>
+<text x="514.172" y="233.64" text-anchor="middle" font-style="italic" fill="rgb(255,127,158)" font-size="72%" dominant-baseline="central">concurrent_field_write</text>
+<text x="514.172" y="259.56" text-anchor="middle" fill="rgb(255,127,158)" font-size="72%" dominant-baseline="central">(title)</text>
+</svg>
+

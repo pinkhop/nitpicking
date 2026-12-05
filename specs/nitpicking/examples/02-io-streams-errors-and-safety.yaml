@@ -1,0 +1,569 @@
+metadata:
+  version: "0.1.0"
+  version_date: "2026-12-04"
+  status: "Draft"
+  specification:
+    title: "Nitpicking Human-Oriented CLI (nitpicking) — Behavioral Specification"
+    location: "specs/nitpicking/SPEC.md"
+    version: "0.1.0"
+    version_date: "2026-12-04"
+
+examples:
+  - id: io-open-stdin-pipe-ignored
+    summary: "Invoking ready with an open stdin pipe completes without blocking for stdin EOF and emits valid UTF-8 on stdout."
+    illustrates:
+      - NTPK-IO-001
+      - NTPK-IO-002
+      - NTPK-IO-004
+      - NTPK-READY-001
+    given:
+      cwd: "/work/repo"
+      workspaces:
+        - path: "/work/repo/.np"
+          prefix: "APP"
+          tickets:
+            - id: "APP-a0001"
+              title: "Verify release checklist"
+              priority: "P1"
+              state: "open"
+              author: "alice"
+              created_at: "2026-12-01T09:00:00.000Z"
+              parent: null
+              claim: null
+      env: {}
+      stdin:
+        pipe_open_without_eof: true
+        note: "Write end of stdin pipe remains open and sends no bytes."
+    when:
+      invocation:
+        argv:
+          - "nitpicking"
+          - "ready"
+    then:
+      exit_status: 0
+      stderr_empty: true
+      stdout_text:
+        non_empty: true
+        valid_utf8: true
+        must_contain_substrings:
+          - "APP-a0001"
+          - "P1"
+          - "Verify release checklist"
+    because: "NTPK-IO-001 requires every nitpicking command to ignore stdin and never block waiting for EOF on an open pipe, while NTPK-IO-002 requires valid UTF-8 human-readable output on stdout and empty stderr on success."
+    observation_note: "Verify in a boundary or blackbox test by attaching a pipe to stdin whose write end stays open until after the process exits."
+
+  - id: io-tty-stdin-ignored-without-prompting
+    summary: "Running claim break with stdin attached to a TTY completes immediately without prompting or blocking and omits the secret claim token."
+    illustrates:
+      - NTPK-IO-001
+      - NTPK-IO-002
+      - NTPK-IO-004
+      - NTPK-IO-007
+      - NTPK-IO-008
+      - NTPK-CLAIM-002
+    given:
+      cwd: "/work/repo"
+      workspaces:
+        - path: "/work/repo/.np"
+          prefix: "APP"
+          tickets:
+            - id: "APP-a0001"
+              title: "Stuck worker task"
+              priority: "P2"
+              state: "open"
+              author: "alice"
+              created_at: "2026-12-01T09:00:00.000Z"
+              parent: null
+              claim:
+                author: "agent-stuck"
+                token: "tok-stuck-secret-777"
+                claimed_at: "2026-12-01T10:15:00.000Z"
+      env: {}
+      stdin:
+        tty: true
+    when:
+      invocation:
+        argv:
+          - "nitpicking"
+          - "claim"
+          - "break"
+          - "--ticket"
+          - "APP-a0001"
+    then:
+      exit_status: 0
+      stderr_empty: true
+      stdout_text:
+        non_empty: true
+        valid_utf8: true
+        must_contain_substrings:
+          - "APP-a0001"
+          - "agent-stuck"
+        must_not_contain_substrings:
+          - "tok-stuck-secret-777"
+        must_cover_topics:
+          - "reports that the active claim on APP-a0001 was broken"
+          - "displays the prior claimed_at reflecting 2026-12-01T10:15:00.000Z in an implementation-defined human-readable format"
+      observable_workspace:
+        path: "/work/repo/.np"
+        tickets:
+          - id: "APP-a0001"
+            claimed: false
+    because: "NTPK-IO-001 prohibits interactive prompts and stdin blocking even on a TTY for destructive commands such as claim break, NTPK-IO-002 requires valid UTF-8 stdout with empty stderr on success, NTPK-IO-007 requires displayed timestamps to reflect the stored whole-millisecond UTC instant in an implementation-defined format, and NTPK-IO-008 forbids emitting the secret claim_token."
+    observation_note: "Requires allocating a pseudo-terminal (PTY) so stdin reports as an interactive TTY; best verified in a boundary or blackbox test."
+
+  - id: io-prefix-mismatch-stderr-context
+    summary: "Supplying a mismatched --prefix against an explicit --workspace fails with exit 5, empty stdout, and stderr naming both expected and actual prefixes."
+    illustrates:
+      - NTPK-IO-003
+      - NTPK-IO-004
+      - NTPK-CLI-007
+    given:
+      cwd: "/work/repo"
+      workspaces:
+        - path: "/work/repo/.np"
+          prefix: "APP"
+          tickets: []
+      env: {}
+    when:
+      invocation:
+        argv:
+          - "nitpicking"
+          - "query"
+          - "tally"
+          - "--workspace"
+          - "/work/repo/.np"
+          - "--prefix"
+          - "OPS"
+    then:
+      exit_status: 5
+      stdout_empty: true
+      stderr_text:
+        non_empty: true
+        valid_utf8: true
+        must_contain_substrings:
+          - "APP"
+          - "OPS"
+        must_cover_topics:
+          - "reports a prefix mismatch identifying both expected prefix OPS and actual workspace prefix APP"
+    because: "NTPK-CLI-007 item 1 fails explicit --workspace resolution with prefix_mismatch (exit 5) when the workspace prefix (APP) differs from --prefix (OPS), while NTPK-IO-003 requires empty stdout and both expected and actual prefixes on stderr."
+
+  - id: io-precedence-validation-before-corrupted-workspace
+    summary: "Workspace-independent flag value validation (invalid --children) fails with validation_error (exit 2) before workspace discovery encounters a corrupted .np entry."
+    illustrates:
+      - NTPK-IO-003
+      - NTPK-IO-004
+      - NTPK-IO-005
+      - NTPK-TICKET-002
+    given:
+      cwd: "/work/corrupt-repo"
+      filesystem:
+        files:
+          - path: "/work/corrupt-repo/.np"
+            content_utf8: "not a directory"
+            note: "A regular file named .np causes storage_error (exit 1) during workspace discovery."
+      env:
+        NP_AUTHOR: "alice"
+    when:
+      invocation:
+        argv:
+          - "nitpicking"
+          - "ticket"
+          - "delete"
+          - "--ticket"
+          - "APP-a0001"
+          - "--children"
+          - "cascade"
+    then:
+      exit_status: 2
+      stdout_empty: true
+      stderr_text:
+        non_empty: true
+        valid_utf8: true
+        must_cover_topics:
+          - "reports invalid --children value"
+      observable_files:
+        - path: "/work/corrupt-repo/.np"
+          exact_content_utf8: "not a directory"
+    because: "Under NTPK-IO-005 step 1 and NTPK-TICKET-002, invalid --children syntax ('cascade' is not one of delete, detach, or dangling) fails with validation_error (exit 2) before DiscoverWorkspace inspects the corrupted .np file (which would otherwise fail with storage_error, exit 1), emitting a valid UTF-8 error message on stderr and nothing on stdout per NTPK-IO-003."
+
+  - id: io-precedence-ticket-delete-missing-children-before-claim-conflict
+    summary: "Deleting a claimed parent ticket while omitting both --children and --claim-token fails with validation_error (exit 2) ahead of claim_conflict (exit 4) without mutating state or leaking the claim token."
+    illustrates:
+      - NTPK-IO-003
+      - NTPK-IO-004
+      - NTPK-IO-005
+      - NTPK-IO-008
+      - NTPK-TICKET-003
+      - NTPK-OPS-001
+    given:
+      cwd: "/work/repo"
+      workspaces:
+        - path: "/work/repo/.np"
+          prefix: "APP"
+          tickets:
+            - id: "APP-a0001"
+              title: "Parent work item"
+              priority: "P1"
+              state: "open"
+              author: "alice"
+              created_at: "2026-12-01T08:00:00.000Z"
+              parent: null
+              claim:
+                author: "agent-1"
+                token: "tok-parent-secret-999"
+                claimed_at: "2026-12-01T09:00:00.000Z"
+            - id: "APP-b0002"
+              title: "Child work item"
+              priority: "P2"
+              state: "open"
+              author: "alice"
+              created_at: "2026-12-01T08:05:00.000Z"
+              parent: "APP-a0001"
+              claim: null
+      env:
+        NP_AUTHOR: "alice"
+    when:
+      invocation:
+        argv:
+          - "nitpicking"
+          - "ticket"
+          - "delete"
+          - "--ticket"
+          - "APP-a0001"
+    then:
+      exit_status: 2
+      stdout_empty: true
+      stderr_text:
+        non_empty: true
+        valid_utf8: true
+        must_contain_substrings:
+          - "--children"
+        must_not_contain_substrings:
+          - "tok-parent-secret-999"
+        must_cover_topics:
+          - "states that --children (delete, detach, or dangling) is required when deleting a parent ticket"
+      observable_workspace:
+        path: "/work/repo/.np"
+        tickets:
+          - id: "APP-a0001"
+            exists: true
+            claimed: true
+            claim_author: "agent-1"
+          - id: "APP-b0002"
+            exists: true
+            parent: "APP-a0001"
+    because: "Under NTPK-IO-005 step 2.5 (delegating to CORE-ERR-004), omitting --children on a parent ticket is a domain precondition failure (step 5, validation_error, exit 2) evaluated ahead of missing --claim-token authorization on the claimed parent (step 6, claim_conflict, exit 4). Per NTPK-OPS-001 and NTPK-IO-008, neither ticket nor claim changes and tok-parent-secret-999 is never emitted."
+
+  - id: io-invalid-utf8-env-rejected-before-discovery
+    summary: "An invalid UTF-8 byte sequence in consumed environment variable NP_AUTHOR fails with validation_error (exit 2) before workspace discovery."
+    illustrates:
+      - NTPK-IO-003
+      - NTPK-IO-004
+      - NTPK-IO-005
+      - NTPK-IO-006
+      - NTPK-CLI-006
+    given:
+      cwd: "/work/empty-dir"
+      filesystem:
+        directories:
+          - "/work/empty-dir"
+        note: "No .np workspace exists above /work/empty-dir."
+      env:
+        NP_AUTHOR:
+          bytes_hex: "616c696365fffe"
+          note: "Raw bytes 'alice' followed by 0xFF 0xFE, which is invalid UTF-8."
+    when:
+      invocation:
+        argv:
+          - "nitpicking"
+          - "state"
+          - "close-completed"
+          - "--reason"
+          - "All child tickets closed"
+    then:
+      exit_status: 2
+      stdout_empty: true
+      stderr_text:
+        non_empty: true
+        valid_utf8: true
+        must_cover_topics:
+          - "reports invalid UTF-8 or invalid author value"
+    because: "state close-completed consumes NP_AUTHOR per NTPK-CLI-006, and NTPK-IO-005 step 1 together with NTPK-IO-006 requires rejecting invalid UTF-8 byte sequences in consumed environment variables with validation_error (exit 2) before DiscoverWorkspace runs (which would otherwise fail with not_found, exit 3). stderr itself must remain valid UTF-8 per NTPK-IO-003."
+    observation_note: "Passing raw non-UTF-8 bytes in NP_AUTHOR requires a byte-level POSIX process API (bypassing shells and UTF-8-only env wrappers) in a boundary or blackbox test, or a stubbed raw-byte environment reader in a unit test."
+
+  - id: io-unicode-emitted-verbatim-without-normalization
+    summary: "Stored NFD and NFC Unicode strings in ticket fields, labels, and comments are emitted verbatim by ticket show without silent Unicode normalization or case folding."
+    illustrates:
+      - NTPK-IO-002
+      - NTPK-IO-004
+      - NTPK-IO-006
+      - NTPK-TICKET-001
+    given:
+      cwd: "/work/repo"
+      workspaces:
+        - path: "/work/repo/.np"
+          prefix: "APP"
+          tickets:
+            - id: "APP-a0001"
+              title: "Cafe\u0301 \u2014 NFD"
+              description: "Decomposed e\u0301 stays NFD"
+              acceptance_criteria: "Precomposed Caf\u00e9 stays NFC"
+              priority: "P2"
+              state: "open"
+              author: "alice"
+              created_at: "2026-12-01T09:00:00.000Z"
+              parent: null
+              labels:
+                area: "Re\u0301seau"
+              comments:
+                - author: "bob"
+                  created_at: "2026-12-01T09:10:00.000Z"
+                  body: "Comment keeps na\u00efve NFC and nai\u0308ve NFD"
+              claim: null
+      env: {}
+    when:
+      invocation:
+        argv:
+          - "nitpicking"
+          - "ticket"
+          - "show"
+          - "--ticket"
+          - "APP-a0001"
+    then:
+      exit_status: 0
+      stderr_empty: true
+      stdout_text:
+        non_empty: true
+        valid_utf8: true
+        must_contain_substrings:
+          - "APP-a0001"
+          - "Cafe\u0301 \u2014 NFD"
+          - "Decomposed e\u0301 stays NFD"
+          - "Precomposed Caf\u00e9 stays NFC"
+          - "area:Re\u0301seau"
+          - "Comment keeps na\u00efve NFC and nai\u0308ve NFD"
+        must_not_contain_substrings:
+          - "Caf\u00e9 \u2014 NFD"
+          - "area:R\u00e9seau"
+    because: "NTPK-IO-006 requires stored user-supplied strings to be emitted verbatim as exact Unicode scalar sequences without NFC/NFD normalization or case folding; decomposed e+U+0301 must not collapse to precomposed U+00E9, and precomposed U+00E9 and U+00EF must remain precomposed."
+
+  - id: io-reference-time-leap-second-rejected
+    summary: "Supplying an RFC 3339 leap-second timestamp (:60) to workspace doctor --reference-time fails with validation_error (exit 2) before filesystem inspection."
+    illustrates:
+      - NTPK-IO-003
+      - NTPK-IO-004
+      - NTPK-IO-005
+      - NTPK-IO-007
+      - NTPK-WS-002
+    given:
+      cwd: "/work/empty-dir"
+      filesystem:
+        directories:
+          - "/work/empty-dir"
+        note: "No .np workspace exists above /work/empty-dir."
+      env: {}
+    when:
+      invocation:
+        argv:
+          - "nitpicking"
+          - "workspace"
+          - "doctor"
+          - "--reference-time"
+          - "2026-12-31T23:59:60Z"
+    then:
+      exit_status: 2
+      stdout_empty: true
+      stderr_text:
+        non_empty: true
+        valid_utf8: true
+        must_cover_topics:
+          - "reports invalid --reference-time timestamp"
+    because: "NTPK-IO-007 and NTPK-WS-002 reject :60 leap-second timestamps with validation_error (exit 2) before workspace discovery or diagnostic reporting (which would otherwise emit a root-fallback workspace_integrity report and exit 0)."
+
+  - id: io-reference-time-pre-1970-rejected
+    summary: "Supplying a pre-1970 UTC instant to workspace doctor --reference-time fails with validation_error (exit 2) before workspace diagnosis."
+    illustrates:
+      - NTPK-IO-003
+      - NTPK-IO-004
+      - NTPK-IO-005
+      - NTPK-IO-007
+      - NTPK-WS-002
+    given:
+      cwd: "/work/repo"
+      workspaces:
+        - path: "/work/repo/.np"
+          prefix: "APP"
+          tickets: []
+      env: {}
+    when:
+      invocation:
+        argv:
+          - "nitpicking"
+          - "workspace"
+          - "doctor"
+          - "--reference-time"
+          - "1970-01-01T00:30:00+01:00"
+    then:
+      exit_status: 2
+      stdout_empty: true
+      stderr_text:
+        non_empty: true
+        valid_utf8: true
+        must_cover_topics:
+          - "reports invalid or pre-1970 --reference-time timestamp"
+    because: "1970-01-01T00:30:00+01:00 denotes the UTC instant 1969-12-31T23:30:00Z, which precedes the Unix epoch (1970-01-01T00:00:00Z). NTPK-IO-007 and NTPK-WS-002 require rejecting pre-1970 instants with validation_error (exit 2) before running diagnosis."
+
+  - id: ops-post-commit-stdout-write-failure-exits-one
+    summary: "When writing the stdout summary fails after claim break commits, the broken claim remains committed in the workspace and nitpicking exits 1."
+    illustrates:
+      - NTPK-OPS-001
+      - NTPK-IO-003
+      - NTPK-IO-004
+      - NTPK-IO-008
+      - NTPK-CLAIM-002
+    given:
+      cwd: "/work/repo"
+      workspaces:
+        - path: "/work/repo/.np"
+          prefix: "APP"
+          tickets:
+            - id: "APP-a0001"
+              title: "Claimed ticket"
+              priority: "P2"
+              state: "open"
+              author: "alice"
+              created_at: "2026-12-01T09:00:00.000Z"
+              parent: null
+              claim:
+                author: "agent-stuck"
+                token: "tok-broken-pipe-555"
+                claimed_at: "2026-12-01T09:20:00.000Z"
+      env: {}
+      stdout_condition:
+        write_fails: true
+        note: "stdout is directed to an unwritable file descriptor (such as /dev/full or a read-only descriptor), or a closed pipe when SIGPIPE is ignored, so writing the post-commit summary returns an I/O error rather than terminating the process via SIGPIPE."
+      stderr_condition:
+        writable: true
+    when:
+      invocation:
+        argv:
+          - "nitpicking"
+          - "claim"
+          - "break"
+          - "--ticket"
+          - "APP-a0001"
+    then:
+      exit_status: 1
+      stderr_text:
+        non_empty: true
+        valid_utf8: true
+        must_not_contain_substrings:
+          - "tok-broken-pipe-555"
+        must_cover_topics:
+          - "reports stdout write or output I/O failure"
+      observable_workspace:
+        path: "/work/repo/.np"
+        tickets:
+          - id: "APP-a0001"
+            exists: true
+            claimed: false
+    because: "NTPK-OPS-001 distinguishes pre-commit validation failures (which leave state unchanged) from post-commit stdout write failures: because core.BreakClaim has already committed, the claim stays removed and nitpicking exits 1 while writing a human-readable valid UTF-8 error to writable stderr (without leaking tok-broken-pipe-555 per NTPK-IO-008)."
+    observation_note: "Redirect stdout to an unwritable file descriptor (such as /dev/full or a read-only fd) in a boundary or blackbox test — or inject a failing stdout writer in a collaboration test — keeping stderr writable to observe the error message. (Note: a closed stdout pipe only exercises this I/O-error path when SIGPIPE is ignored; under default POSIX SIGPIPE handling it terminates via signal per NTPK-IO-004.)"
+
+  - id: ops-concurrent-mutations-serialize-cleanly
+    summary: "Two concurrent ticket delete processes targeting distinct leaf tickets in the same workspace serialize cleanly via core locking, both exiting 0 without lost updates or workspace corruption."
+    illustrates:
+      - NTPK-OPS-002
+      - NTPK-IO-002
+      - NTPK-IO-004
+      - NTPK-IO-008
+      - NTPK-TICKET-002
+    given:
+      cwd: "/work/repo"
+      workspaces:
+        - path: "/work/repo/.np"
+          prefix: "APP"
+          tickets:
+            - id: "APP-a0001"
+              title: "First leaf to delete"
+              priority: "P2"
+              state: "open"
+              author: "alice"
+              created_at: "2026-12-01T09:00:00.000Z"
+              parent: null
+              claim: null
+            - id: "APP-b0002"
+              title: "Second leaf to delete"
+              priority: "P2"
+              state: "open"
+              author: "alice"
+              created_at: "2026-12-01T09:01:00.000Z"
+              parent: null
+              claim: null
+            - id: "APP-c0003"
+              title: "Unaffected claimed ticket"
+              priority: "P1"
+              state: "open"
+              author: "alice"
+              created_at: "2026-12-01T09:02:00.000Z"
+              parent: null
+              claim:
+                author: "agent-keep"
+                token: "tok-keep-secret-333"
+                claimed_at: "2026-12-01T09:05:00.000Z"
+      env: {}
+    when:
+      concurrent_invocations:
+        - name: "delete_a"
+          argv:
+            - "nitpicking"
+            - "ticket"
+            - "delete"
+            - "--ticket"
+            - "APP-a0001"
+            - "--author"
+            - "alice"
+        - name: "delete_b"
+          argv:
+            - "nitpicking"
+            - "ticket"
+            - "delete"
+            - "--ticket"
+            - "APP-b0002"
+            - "--author"
+            - "bob"
+    then:
+      all_exit_status: 0
+      delete_a:
+        stderr_empty: true
+        stdout_text:
+          non_empty: true
+          valid_utf8: true
+          must_contain_substrings:
+            - "APP-a0001"
+          must_not_contain_substrings:
+            - "tok-keep-secret-333"
+      delete_b:
+        stderr_empty: true
+        stdout_text:
+          non_empty: true
+          valid_utf8: true
+          must_contain_substrings:
+            - "APP-b0002"
+          must_not_contain_substrings:
+            - "tok-keep-secret-333"
+      observable_workspace:
+        path: "/work/repo/.np"
+        ticket_count: 1
+        tickets:
+          - id: "APP-a0001"
+            exists: false
+          - id: "APP-b0002"
+            exists: false
+          - id: "APP-c0003"
+            exists: true
+            claimed: true
+            claim_author: "agent-keep"
+        diagnose_findings_count: 0
+    because: "NTPK-OPS-002 delegates cross-process mutation serialization to core workspace locking (CORE-CONC-001 through CORE-CONC-004). Both concurrent deletions serialize cleanly without lost updates, leaving APP-a0001 and APP-b0002 permanently invisible, APP-c0003 and its local claim intact, and workspace integrity clean (zero Diagnose findings)."
+    observation_note: "Requires spawning two concurrent OS processes targeting the same real .np/ workspace; best verified in an opt-in boundary or blackbox concurrency test."

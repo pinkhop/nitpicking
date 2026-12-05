@@ -1,0 +1,1910 @@
+metadata:
+  version: "0.1.0"
+  version_date: "2026-12-02"
+  status: "Draft"
+  specification:
+    title: "Nitpicking Core Library (core) — Behavioral Specification"
+    location: "specs/core/SPEC.md"
+    version: "0.1.0"
+    version_date: "2026-12-02"
+
+examples:
+  - id: diag-healthy-workspace-zero-findings
+    summary: Diagnose on a healthy workspace returns zero findings and leaves all tickets, operations, and local claims unmodified.
+    illustrates:
+      - CORE-DIAG-001
+      - CORE-DIAG-002
+    given:
+      workspace:
+        path: "/workspace/project"
+        dot_np_path: "/workspace/project/.np"
+        prefix: "NP"
+        initialized: true
+      tickets:
+        - id: "NP-00001"
+          title: "Parent feature"
+          priority: "P1"
+          state: "open"
+          parent: null
+          max_ticket_op_wall_time: "2026-11-25T10:00:00.000Z"
+        - id: "NP-00002"
+          title: "Active child task"
+          priority: "P2"
+          state: "open"
+          parent: "NP-00001"
+          max_ticket_op_wall_time: "2026-11-26T10:00:00.000Z"
+          local_claim:
+            author: "agent-alpha"
+            claimed_at: "2026-11-26T10:05:00.000Z"
+        - id: "NP-00003"
+          title: "Recently deferred item"
+          priority: "P2"
+          state: "deferred"
+          parent: null
+          max_ticket_op_wall_time: "2026-11-20T12:00:00.000Z"
+        - id: "NP-00004"
+          title: "Completed standalone ticket"
+          priority: "P2"
+          state: "closed"
+          parent: null
+          max_ticket_op_wall_time: "2026-11-10T08:00:00.000Z"
+    when:
+      operation: "Diagnose"
+      input:
+        workspace_path: "/workspace/project"
+        options:
+          reference_time: "2026-12-01T12:00:00.000Z"
+    then:
+      result:
+        findings: []
+      observable_workspace:
+        unmodified: true
+        emitted_operation_count: 0
+        hlc_unchanged: true
+        local_claims_unchanged: true
+    because: "Diagnose accepts a parent project directory directly without a prior Open, evaluates all checks read-only, finds no integrity, dependency-graph, or lifecycle-hygiene issues, and preserves existing local claims untouched."
+
+  - id: diag-missing-workspace-reports-workspace-integrity
+    summary: Diagnose on a missing workspace path returns a single workspace_integrity error finding instead of failing with a storage or not-found error.
+    illustrates:
+      - CORE-DIAG-001
+      - CORE-DIAG-002
+    given:
+      filesystem:
+        existing_paths:
+          - "/workspace/empty-dir"
+        absent_paths:
+          - "/workspace/empty-dir/.np"
+    when:
+      operation: "Diagnose"
+      input:
+        workspace_path: "/workspace/empty-dir/.np"
+        options:
+          reference_time: "2026-12-01T12:00:00.000Z"
+    then:
+      result:
+        findings:
+          - check_id: "workspace_integrity"
+            category: "integrity"
+            severity: "error"
+            ticket_ids: []
+            fixable: false
+            message:
+              non_empty_string: true
+            why_it_matters:
+              non_empty_string: true
+            remediation:
+              non_empty_string: true
+      observable_workspace:
+        created_any_files: false
+    because: "Diagnose operates directly on a path without requiring Open and reports missing workspace storage cleanly as a single error-severity workspace_integrity finding with empty ticket_ids and fixable: false per CORE-DIAG-001 and CORE-DIAG-002."
+
+  - id: diag-corrupted-workspace-reports-workspace-integrity
+    summary: Diagnose on a corrupted .np directory returns a single workspace_integrity error finding without aborting or modifying damaged files.
+    illustrates:
+      - CORE-DIAG-001
+      - CORE-DIAG-002
+    given:
+      workspace:
+        path: "/workspace/broken"
+        dot_np_path: "/workspace/broken/.np"
+        storage_state: "corrupted_unreadable_data"
+    when:
+      operation: "Diagnose"
+      input:
+        workspace_path: "/workspace/broken/.np"
+        options:
+          reference_time: "2026-12-01T12:00:00.000Z"
+    then:
+      result:
+        findings:
+          - check_id: "workspace_integrity"
+            category: "integrity"
+            severity: "error"
+            ticket_ids: []
+            fixable: false
+            message:
+              non_empty_string: true
+            why_it_matters:
+              non_empty_string: true
+            remediation:
+              non_empty_string: true
+      observable_workspace:
+        unmodified: true
+    because: "When workspace_integrity fails such that ticket data cannot be read, Diagnose returns a single workspace_integrity finding cleanly with fixable: false per CORE-DIAG-001 and CORE-DIAG-002 rather than propagating an unhandled storage error."
+
+  - id: diag-rejects-non-positive-stale-deferred-days
+    summary: Diagnose fails with validation_error when stale_deferred_days is non-positive (0).
+    illustrates:
+      - CORE-DIAG-001
+      - CORE-ERR-001
+      - CORE-ERR-002
+      - CORE-ERR-003
+    given:
+      workspace:
+        path: "/workspace/project"
+        dot_np_path: "/workspace/project/.np"
+        prefix: "NP"
+        initialized: true
+      tickets: []
+    when:
+      operation: "Diagnose"
+      input:
+        workspace_path: "/workspace/project/.np"
+        options:
+          stale_deferred_days: 0
+          reference_time: "2026-12-01T12:00:00.000Z"
+    then:
+      error:
+        category: "validation_error"
+        message:
+          non_empty_string: true
+      observable_workspace:
+        unmodified: true
+    because: "stale_deferred_days must be a positive integer; zero and negative thresholds are rejected with validation_error."
+
+  - id: diag-rejects-pre-1970-reference-time
+    summary: Diagnose fails with validation_error when the supplied reference timestamp is before the Unix epoch.
+    illustrates:
+      - CORE-DIAG-001
+      - CORE-DET-001
+      - CORE-ERR-001
+      - CORE-ERR-002
+      - CORE-ERR-003
+    given:
+      workspace:
+        path: "/workspace/project"
+        dot_np_path: "/workspace/project/.np"
+        prefix: "NP"
+        initialized: true
+      tickets: []
+    when:
+      operation: "Diagnose"
+      input:
+        workspace_path: "/workspace/project/.np"
+        options:
+          reference_time: "1969-12-31T23:59:59.999Z"
+    then:
+      error:
+        category: "validation_error"
+        message:
+          non_empty_string: true
+      observable_workspace:
+        unmodified: true
+    because: "Every caller-supplied reference timestamp on Diagnose must be at or after 1970-01-01T00:00:00Z."
+
+  - id: diag-dangling-parent-and-parent-cycle-exclude-hanging-descendants
+    summary: Diagnose reports dangling_parent only on tickets directly referencing missing parents and emits one parent_cycle finding per disjoint cycle excluding non-cyclic hanging descendants.
+    illustrates:
+      - CORE-DIAG-001
+      - CORE-DIAG-002
+      - CORE-HIER-001
+      - CORE-HIER-002
+    given:
+      workspace:
+        path: "/workspace/project"
+        dot_np_path: "/workspace/project/.np"
+        prefix: "NP"
+        initialized: true
+        origin: "post_merge_structural_anomalies"
+      deleted_ticket_ids:
+        - "NP-00001"
+      tickets:
+        - id: "NP-00002"
+          title: "Directly dangling child"
+          priority: "P2"
+          state: "open"
+          parent: "NP-00001"
+          max_ticket_op_wall_time: "2026-11-30T10:00:00.000Z"
+        - id: "NP-00003"
+          title: "Child of dangling ticket"
+          priority: "P2"
+          state: "open"
+          parent: "NP-00002"
+          max_ticket_op_wall_time: "2026-11-30T10:01:00.000Z"
+        - id: "NP-00004"
+          title: "Cycle A node 1"
+          priority: "P2"
+          state: "open"
+          parent: "NP-00005"
+          max_ticket_op_wall_time: "2026-11-30T10:02:00.000Z"
+        - id: "NP-00005"
+          title: "Cycle A node 2"
+          priority: "P2"
+          state: "open"
+          parent: "NP-00004"
+          max_ticket_op_wall_time: "2026-11-30T10:03:00.000Z"
+        - id: "NP-00009"
+          title: "Non-cyclic hanging descendant off Cycle A"
+          priority: "P2"
+          state: "open"
+          parent: "NP-00004"
+          max_ticket_op_wall_time: "2026-11-30T10:04:00.000Z"
+        - id: "NP-00006"
+          title: "Cycle B node 1"
+          priority: "P2"
+          state: "open"
+          parent: "NP-00008"
+          max_ticket_op_wall_time: "2026-11-30T10:05:00.000Z"
+        - id: "NP-00007"
+          title: "Cycle B node 2"
+          priority: "P2"
+          state: "open"
+          parent: "NP-00006"
+          max_ticket_op_wall_time: "2026-11-30T10:06:00.000Z"
+        - id: "NP-00008"
+          title: "Cycle B node 3"
+          priority: "P2"
+          state: "open"
+          parent: "NP-00007"
+          max_ticket_op_wall_time: "2026-11-30T10:07:00.000Z"
+    when:
+      operation: "Diagnose"
+      input:
+        workspace_path: "/workspace/project/.np"
+        options:
+          reference_time: "2026-12-01T12:00:00.000Z"
+    then:
+      result:
+        findings:
+          - check_id: "dangling_parent"
+            category: "integrity"
+            severity: "error"
+            ticket_ids:
+              - "NP-00002"
+            fixable: true
+            message:
+              non_empty_string: true
+            why_it_matters:
+              non_empty_string: true
+            remediation:
+              non_empty_string: true
+          - check_id: "parent_cycle"
+            category: "integrity"
+            severity: "error"
+            ticket_ids:
+              - "NP-00004"
+              - "NP-00005"
+            fixable: true
+            message:
+              non_empty_string: true
+            why_it_matters:
+              non_empty_string: true
+            remediation:
+              non_empty_string: true
+          - check_id: "parent_cycle"
+            category: "integrity"
+            severity: "error"
+            ticket_ids:
+              - "NP-00006"
+              - "NP-00007"
+              - "NP-00008"
+            fixable: true
+            message:
+              non_empty_string: true
+            why_it_matters:
+              non_empty_string: true
+            remediation:
+              non_empty_string: true
+      observable_workspace:
+        unmodified: true
+    because: "NP-00003 points to non-deleted NP-00002 so only NP-00002 has a dangling_parent. NP-00009 hangs off Cycle A without belonging to the cycle itself, so it is excluded from parent_cycle. The two disjoint cycles emit separate findings ordered by first ticket_id ascending."
+
+  - id: diag-depth-exceeded-excludes-undefined-depth-subtrees
+    summary: Diagnose reports depth_exceeded solely for root-anchored tickets with defined depth greater than 5 and excludes chains under dangling parents or parent cycles.
+    illustrates:
+      - CORE-DIAG-001
+      - CORE-DIAG-002
+      - CORE-HIER-001
+      - CORE-HIER-002
+      - CORE-HIER-003
+    given:
+      workspace:
+        path: "/workspace/project"
+        dot_np_path: "/workspace/project/.np"
+        prefix: "NP"
+        initialized: true
+        origin: "post_merge_structural_anomalies"
+      deleted_ticket_ids:
+        - "NP-00000"
+      tickets:
+        - id: "NP-00001"
+          title: "Anchored depth 1"
+          priority: "P2"
+          state: "open"
+          parent: null
+          max_ticket_op_wall_time: "2026-11-30T10:00:00.000Z"
+        - id: "NP-00002"
+          title: "Anchored depth 2"
+          priority: "P2"
+          state: "open"
+          parent: "NP-00001"
+          max_ticket_op_wall_time: "2026-11-30T10:01:00.000Z"
+        - id: "NP-00003"
+          title: "Anchored depth 3"
+          priority: "P2"
+          state: "open"
+          parent: "NP-00002"
+          max_ticket_op_wall_time: "2026-11-30T10:02:00.000Z"
+        - id: "NP-00004"
+          title: "Anchored depth 4"
+          priority: "P2"
+          state: "open"
+          parent: "NP-00003"
+          max_ticket_op_wall_time: "2026-11-30T10:03:00.000Z"
+        - id: "NP-00005"
+          title: "Anchored depth 5"
+          priority: "P2"
+          state: "open"
+          parent: "NP-00004"
+          max_ticket_op_wall_time: "2026-11-30T10:04:00.000Z"
+        - id: "NP-00006"
+          title: "Anchored depth 6"
+          priority: "P2"
+          state: "open"
+          parent: "NP-00005"
+          max_ticket_op_wall_time: "2026-11-30T10:05:00.000Z"
+        - id: "NP-00007"
+          title: "Anchored depth 7"
+          priority: "P2"
+          state: "open"
+          parent: "NP-00006"
+          max_ticket_op_wall_time: "2026-11-30T10:06:00.000Z"
+        - id: "NP-0000a"
+          title: "Dangling chain 1"
+          priority: "P2"
+          state: "open"
+          parent: "NP-00000"
+          max_ticket_op_wall_time: "2026-11-30T10:07:00.000Z"
+        - id: "NP-0000b"
+          title: "Dangling chain 2"
+          priority: "P2"
+          state: "open"
+          parent: "NP-0000a"
+          max_ticket_op_wall_time: "2026-11-30T10:08:00.000Z"
+        - id: "NP-0000c"
+          title: "Dangling chain 3"
+          priority: "P2"
+          state: "open"
+          parent: "NP-0000b"
+          max_ticket_op_wall_time: "2026-11-30T10:09:00.000Z"
+        - id: "NP-0000d"
+          title: "Dangling chain 4"
+          priority: "P2"
+          state: "open"
+          parent: "NP-0000c"
+          max_ticket_op_wall_time: "2026-11-30T10:10:00.000Z"
+        - id: "NP-0000e"
+          title: "Dangling chain 5"
+          priority: "P2"
+          state: "open"
+          parent: "NP-0000d"
+          max_ticket_op_wall_time: "2026-11-30T10:11:00.000Z"
+        - id: "NP-0000f"
+          title: "Dangling chain 6"
+          priority: "P2"
+          state: "open"
+          parent: "NP-0000e"
+          max_ticket_op_wall_time: "2026-11-30T10:12:00.000Z"
+        - id: "NP-0000g"
+          title: "Cycle node 1"
+          priority: "P2"
+          state: "open"
+          parent: "NP-0000h"
+          max_ticket_op_wall_time: "2026-11-30T10:13:00.000Z"
+        - id: "NP-0000h"
+          title: "Cycle node 2"
+          priority: "P2"
+          state: "open"
+          parent: "NP-0000g"
+          max_ticket_op_wall_time: "2026-11-30T10:14:00.000Z"
+        - id: "NP-0000j"
+          title: "Cyclic hanging 1"
+          priority: "P2"
+          state: "open"
+          parent: "NP-0000g"
+          max_ticket_op_wall_time: "2026-11-30T10:15:00.000Z"
+        - id: "NP-0000k"
+          title: "Cyclic hanging 2"
+          priority: "P2"
+          state: "open"
+          parent: "NP-0000j"
+          max_ticket_op_wall_time: "2026-11-30T10:16:00.000Z"
+        - id: "NP-0000m"
+          title: "Cyclic hanging 3"
+          priority: "P2"
+          state: "open"
+          parent: "NP-0000k"
+          max_ticket_op_wall_time: "2026-11-30T10:17:00.000Z"
+        - id: "NP-0000n"
+          title: "Cyclic hanging 4"
+          priority: "P2"
+          state: "open"
+          parent: "NP-0000m"
+          max_ticket_op_wall_time: "2026-11-30T10:18:00.000Z"
+        - id: "NP-0000p"
+          title: "Cyclic hanging 5"
+          priority: "P2"
+          state: "open"
+          parent: "NP-0000n"
+          max_ticket_op_wall_time: "2026-11-30T10:19:00.000Z"
+        - id: "NP-0000q"
+          title: "Cyclic hanging 6"
+          priority: "P2"
+          state: "open"
+          parent: "NP-0000p"
+          max_ticket_op_wall_time: "2026-11-30T10:20:00.000Z"
+    when:
+      operation: "Diagnose"
+      input:
+        workspace_path: "/workspace/project/.np"
+        options:
+          reference_time: "2026-12-01T12:00:00.000Z"
+    then:
+      result:
+        findings:
+          - check_id: "dangling_parent"
+            category: "integrity"
+            severity: "error"
+            ticket_ids:
+              - "NP-0000a"
+            fixable: true
+            message:
+              non_empty_string: true
+            why_it_matters:
+              non_empty_string: true
+            remediation:
+              non_empty_string: true
+          - check_id: "depth_exceeded"
+            category: "integrity"
+            severity: "error"
+            ticket_ids:
+              - "NP-00006"
+              - "NP-00007"
+            fixable: true
+            message:
+              non_empty_string: true
+            why_it_matters:
+              non_empty_string: true
+            remediation:
+              non_empty_string: true
+          - check_id: "parent_cycle"
+            category: "integrity"
+            severity: "error"
+            ticket_ids:
+              - "NP-0000g"
+              - "NP-0000h"
+            fixable: true
+            message:
+              non_empty_string: true
+            why_it_matters:
+              non_empty_string: true
+            remediation:
+              non_empty_string: true
+      observable_workspace:
+        unmodified: true
+    because: "Under CORE-HIER-003, only tickets anchored to a root have defined depth. NP-0000a..NP-0000f (under deleted NP-00000) and NP-0000g..NP-0000q (in or hanging off a parent cycle) have undefined depth and are excluded from depth_exceeded."
+
+  - id: diag-non-open-parent-with-open-descendant
+    summary: Diagnose flags closed or deferred ancestors that have any non-deleted open descendant while stopping traversal at deleted tickets.
+    illustrates:
+      - CORE-DIAG-001
+      - CORE-DIAG-002
+      - CORE-HIER-001
+      - CORE-HIER-002
+    given:
+      workspace:
+        path: "/workspace/project"
+        dot_np_path: "/workspace/project/.np"
+        prefix: "NP"
+        initialized: true
+      deleted_tickets:
+        - id: "NP-0000b"
+          former_parent: "NP-0000a"
+      tickets:
+        - id: "NP-00001"
+          title: "Closed grandparent"
+          priority: "P2"
+          state: "closed"
+          parent: null
+          max_ticket_op_wall_time: "2026-11-28T10:00:00.000Z"
+        - id: "NP-00002"
+          title: "Deferred intermediate parent"
+          priority: "P2"
+          state: "deferred"
+          parent: "NP-00001"
+          max_ticket_op_wall_time: "2026-11-28T10:05:00.000Z"
+        - id: "NP-00003"
+          title: "Open grandchild"
+          priority: "P2"
+          state: "open"
+          parent: "NP-00002"
+          max_ticket_op_wall_time: "2026-11-28T10:10:00.000Z"
+        - id: "NP-00004"
+          title: "Closed parent with open child"
+          priority: "P2"
+          state: "closed"
+          parent: null
+          max_ticket_op_wall_time: "2026-11-28T11:00:00.000Z"
+        - id: "NP-00005"
+          title: "Open child"
+          priority: "P2"
+          state: "open"
+          parent: "NP-00004"
+          max_ticket_op_wall_time: "2026-11-28T11:05:00.000Z"
+        - id: "NP-00007"
+          title: "Closed parent with only non-open descendants"
+          priority: "P2"
+          state: "closed"
+          parent: null
+          max_ticket_op_wall_time: "2026-11-28T12:00:00.000Z"
+        - id: "NP-00008"
+          title: "Deferred child under closed parent"
+          priority: "P2"
+          state: "deferred"
+          parent: "NP-00007"
+          max_ticket_op_wall_time: "2026-11-28T12:05:00.000Z"
+        - id: "NP-0000a"
+          title: "Closed parent above deleted middle ticket"
+          priority: "P2"
+          state: "closed"
+          parent: null
+          max_ticket_op_wall_time: "2026-11-28T13:00:00.000Z"
+        - id: "NP-0000c"
+          title: "Open ticket pointing to deleted NP-0000b"
+          priority: "P2"
+          state: "open"
+          parent: "NP-0000b"
+          max_ticket_op_wall_time: "2026-11-28T13:10:00.000Z"
+    when:
+      operation: "Diagnose"
+      input:
+        workspace_path: "/workspace/project/.np"
+        options:
+          reference_time: "2026-12-01T12:00:00.000Z"
+    then:
+      result:
+        findings:
+          - check_id: "dangling_parent"
+            category: "integrity"
+            severity: "error"
+            ticket_ids:
+              - "NP-0000c"
+            fixable: true
+            message:
+              non_empty_string: true
+            why_it_matters:
+              non_empty_string: true
+            remediation:
+              non_empty_string: true
+          - check_id: "non_open_parent_with_open_descendant"
+            category: "integrity"
+            severity: "warning"
+            ticket_ids:
+              - "NP-00001"
+              - "NP-00002"
+              - "NP-00004"
+            fixable_type: "boolean"
+            message:
+              non_empty_string: true
+            why_it_matters:
+              non_empty_string: true
+            remediation:
+              non_empty_string: true
+      observable_workspace:
+        unmodified: true
+    because: "Both closed NP-00001 and deferred NP-00002 have open grandchild NP-00003, and closed NP-00004 has open child NP-00005. NP-00007 has only a deferred child, and NP-0000a does not reach NP-0000c because hierarchy traversal never crosses deleted NP-0000b."
+
+  - id: diag-blocker-cycle-reports-one-finding-per-scc
+    summary: Diagnose emits exactly one blocker_cycle error finding per non-trivial strongly connected component of non-closed tickets, excluding non-cyclic feeders.
+    illustrates:
+      - CORE-DIAG-001
+      - CORE-DIAG-002
+    given:
+      workspace:
+        path: "/workspace/project"
+        dot_np_path: "/workspace/project/.np"
+        prefix: "NP"
+        initialized: true
+      tickets:
+        - id: "NP-00001"
+          title: "SCC1 node A"
+          priority: "P2"
+          state: "open"
+          parent: null
+          blocked_by:
+            - "NP-00002"
+          max_ticket_op_wall_time: "2026-11-30T10:00:00.000Z"
+        - id: "NP-00002"
+          title: "SCC1 shared bridge node B"
+          priority: "P2"
+          state: "open"
+          parent: null
+          blocked_by:
+            - "NP-00001"
+            - "NP-00003"
+          max_ticket_op_wall_time: "2026-11-30T10:01:00.000Z"
+        - id: "NP-00003"
+          title: "SCC1 node C"
+          priority: "P2"
+          state: "open"
+          parent: null
+          blocked_by:
+            - "NP-00002"
+          max_ticket_op_wall_time: "2026-11-30T10:02:00.000Z"
+        - id: "NP-00004"
+          title: "SCC2 node A"
+          priority: "P2"
+          state: "open"
+          parent: null
+          blocked_by:
+            - "NP-00005"
+          max_ticket_op_wall_time: "2026-11-30T10:03:00.000Z"
+        - id: "NP-00005"
+          title: "SCC2 node B"
+          priority: "P2"
+          state: "open"
+          parent: null
+          blocked_by:
+            - "NP-00004"
+          max_ticket_op_wall_time: "2026-11-30T10:04:00.000Z"
+        - id: "NP-00006"
+          title: "External ticket blocked by SCC1"
+          priority: "P2"
+          state: "open"
+          parent: null
+          blocked_by:
+            - "NP-00001"
+          max_ticket_op_wall_time: "2026-11-30T10:05:00.000Z"
+    when:
+      operation: "Diagnose"
+      input:
+        workspace_path: "/workspace/project/.np"
+        options:
+          reference_time: "2026-12-01T12:00:00.000Z"
+    then:
+      result:
+        findings:
+          - check_id: "blocker_cycle"
+            category: "graph_health"
+            severity: "error"
+            ticket_ids:
+              - "NP-00001"
+              - "NP-00002"
+              - "NP-00003"
+            fixable_type: "boolean"
+            message:
+              non_empty_string: true
+            why_it_matters:
+              non_empty_string: true
+            remediation:
+              non_empty_string: true
+          - check_id: "blocker_cycle"
+            category: "graph_health"
+            severity: "error"
+            ticket_ids:
+              - "NP-00004"
+              - "NP-00005"
+            fixable_type: "boolean"
+            message:
+              non_empty_string: true
+            why_it_matters:
+              non_empty_string: true
+            remediation:
+              non_empty_string: true
+      observable_workspace:
+        unmodified: true
+    because: "Overlapping loops NP-00001 <-> NP-00002 and NP-00002 <-> NP-00003 form one strongly connected component of size 3, while NP-00004 <-> NP-00005 forms a second disjoint SCC. NP-00006 depends on NP-00001 without closing a cycle, so it is excluded."
+
+  - id: diag-blocker-cycle-excludes-closed-tickets
+    summary: A blocking cycle passing through a closed ticket is not reported as a blocker_cycle finding.
+    illustrates:
+      - CORE-DIAG-001
+      - CORE-DIAG-002
+    given:
+      workspace:
+        path: "/workspace/project"
+        dot_np_path: "/workspace/project/.np"
+        prefix: "NP"
+        initialized: true
+      tickets:
+        - id: "NP-00001"
+          title: "Open ticket A"
+          priority: "P2"
+          state: "open"
+          parent: null
+          blocked_by:
+            - "NP-00002"
+          max_ticket_op_wall_time: "2026-11-30T10:00:00.000Z"
+        - id: "NP-00002"
+          title: "Open ticket B"
+          priority: "P2"
+          state: "open"
+          parent: null
+          blocked_by:
+            - "NP-00003"
+          max_ticket_op_wall_time: "2026-11-30T10:01:00.000Z"
+        - id: "NP-00003"
+          title: "Closed ticket C"
+          priority: "P2"
+          state: "closed"
+          parent: null
+          blocked_by:
+            - "NP-00001"
+          max_ticket_op_wall_time: "2026-11-30T10:02:00.000Z"
+    when:
+      operation: "Diagnose"
+      input:
+        workspace_path: "/workspace/project/.np"
+        options:
+          reference_time: "2026-12-01T12:00:00.000Z"
+    then:
+      result:
+        findings: []
+      observable_workspace:
+        unmodified: true
+    because: "blocker_cycle considers only non-deleted, non-closed tickets. Removing closed NP-00003 leaves only the acyclic edge NP-00001 -> NP-00002, so no non-trivial SCC exists."
+
+  - id: diag-dependency-warnings-ancestor-deferred-and-closable-blocker
+    summary: Diagnose detects ancestor_block, closable_blocker, and deferred_blocker warnings alongside closable_parent info in deterministic order.
+    illustrates:
+      - CORE-DIAG-001
+      - CORE-DIAG-002
+      - CORE-READY-003
+    given:
+      workspace:
+        path: "/workspace/project"
+        dot_np_path: "/workspace/project/.np"
+        prefix: "NP"
+        initialized: true
+      tickets:
+        - id: "NP-00001"
+          title: "Blocked open parent"
+          priority: "P2"
+          state: "open"
+          parent: null
+          blocked_by:
+            - "NP-00002"
+          max_ticket_op_wall_time: "2026-11-30T10:00:00.000Z"
+        - id: "NP-00002"
+          title: "Active open blocker"
+          priority: "P2"
+          state: "open"
+          parent: null
+          max_ticket_op_wall_time: "2026-11-30T10:01:00.000Z"
+        - id: "NP-00003"
+          title: "Child inheriting ancestor block"
+          priority: "P2"
+          state: "open"
+          parent: "NP-00001"
+          max_ticket_op_wall_time: "2026-11-30T10:02:00.000Z"
+        - id: "NP-00004"
+          title: "Open ticket blocked by deferred ticket"
+          priority: "P2"
+          state: "open"
+          parent: null
+          blocked_by:
+            - "NP-00005"
+          max_ticket_op_wall_time: "2026-11-30T10:03:00.000Z"
+        - id: "NP-00005"
+          title: "Recently deferred blocker"
+          priority: "P2"
+          state: "deferred"
+          parent: null
+          max_ticket_op_wall_time: "2026-11-30T10:04:00.000Z"
+        - id: "NP-00006"
+          title: "Open parent whose descendants are all closed"
+          priority: "P2"
+          state: "open"
+          parent: null
+          max_ticket_op_wall_time: "2026-11-30T10:05:00.000Z"
+        - id: "NP-00007"
+          title: "Closed child of NP-00006"
+          priority: "P2"
+          state: "closed"
+          parent: "NP-00006"
+          max_ticket_op_wall_time: "2026-11-30T10:06:00.000Z"
+        - id: "NP-00008"
+          title: "Open ticket directly blocked by closable parent"
+          priority: "P2"
+          state: "open"
+          parent: null
+          blocked_by:
+            - "NP-00006"
+          max_ticket_op_wall_time: "2026-11-30T10:07:00.000Z"
+    when:
+      operation: "Diagnose"
+      input:
+        workspace_path: "/workspace/project/.np"
+        options:
+          reference_time: "2026-12-01T12:00:00.000Z"
+    then:
+      result:
+        findings:
+          - check_id: "ancestor_block"
+            category: "graph_health"
+            severity: "warning"
+            ticket_ids:
+              - "NP-00003"
+            fixable_type: "boolean"
+            message:
+              non_empty_string: true
+            why_it_matters:
+              non_empty_string: true
+            remediation:
+              non_empty_string: true
+          - check_id: "closable_blocker"
+            category: "graph_health"
+            severity: "warning"
+            ticket_ids:
+              - "NP-00008"
+            fixable_type: "boolean"
+            message:
+              non_empty_string: true
+            why_it_matters:
+              non_empty_string: true
+            remediation:
+              non_empty_string: true
+          - check_id: "deferred_blocker"
+            category: "graph_health"
+            severity: "warning"
+            ticket_ids:
+              - "NP-00004"
+            fixable_type: "boolean"
+            message:
+              non_empty_string: true
+            why_it_matters:
+              non_empty_string: true
+            remediation:
+              non_empty_string: true
+          - check_id: "closable_parent"
+            category: "lifecycle_hygiene"
+            severity: "info"
+            ticket_ids:
+              - "NP-00006"
+            fixable_type: "boolean"
+            message:
+              non_empty_string: true
+            why_it_matters:
+              non_empty_string: true
+            remediation:
+              non_empty_string: true
+      observable_workspace:
+        unmodified: true
+    because: "NP-00003 has ancestor_blocked in reasons_not_ready, NP-00008 directly depends on open NP-00006 whose reasons_not_ready contains descendants_closed, NP-00004 directly depends on deferred NP-00005, and NP-00006 itself triggers closable_parent."
+
+  - id: diag-priority-inversion-ignores-closed-tickets
+    summary: Diagnose flags priority_inversion for higher-urgency non-closed children under non-closed parents and ignores pairs where either ticket is closed.
+    illustrates:
+      - CORE-DIAG-001
+      - CORE-DIAG-002
+    given:
+      workspace:
+        path: "/workspace/project"
+        dot_np_path: "/workspace/project/.np"
+        prefix: "NP"
+        initialized: true
+      tickets:
+        - id: "NP-00001"
+          title: "Open P2 parent"
+          priority: "P2"
+          state: "open"
+          parent: null
+          max_ticket_op_wall_time: "2026-11-30T10:00:00.000Z"
+        - id: "NP-00002"
+          title: "Open P0 child (inversion)"
+          priority: "P0"
+          state: "open"
+          parent: "NP-00001"
+          max_ticket_op_wall_time: "2026-11-30T10:01:00.000Z"
+        - id: "NP-00003"
+          title: "Closed P0 child (excluded)"
+          priority: "P0"
+          state: "closed"
+          parent: "NP-00001"
+          max_ticket_op_wall_time: "2026-11-30T10:02:00.000Z"
+        - id: "NP-00004"
+          title: "Open P2 child (equal priority)"
+          priority: "P2"
+          state: "open"
+          parent: "NP-00001"
+          max_ticket_op_wall_time: "2026-11-30T10:03:00.000Z"
+        - id: "NP-00005"
+          title: "Open P4 child (lower urgency)"
+          priority: "P4"
+          state: "open"
+          parent: "NP-00001"
+          max_ticket_op_wall_time: "2026-11-30T10:04:00.000Z"
+        - id: "NP-00006"
+          title: "Deferred P3 parent"
+          priority: "P3"
+          state: "deferred"
+          parent: null
+          max_ticket_op_wall_time: "2026-11-30T10:05:00.000Z"
+        - id: "NP-00007"
+          title: "Deferred P1 child (inversion)"
+          priority: "P1"
+          state: "deferred"
+          parent: "NP-00006"
+          max_ticket_op_wall_time: "2026-11-30T10:06:00.000Z"
+        - id: "NP-00008"
+          title: "Closed P4 parent"
+          priority: "P4"
+          state: "closed"
+          parent: null
+          max_ticket_op_wall_time: "2026-11-30T10:07:00.000Z"
+        - id: "NP-00009"
+          title: "Deferred P0 child under closed parent (excluded)"
+          priority: "P0"
+          state: "deferred"
+          parent: "NP-00008"
+          max_ticket_op_wall_time: "2026-11-30T10:08:00.000Z"
+    when:
+      operation: "Diagnose"
+      input:
+        workspace_path: "/workspace/project/.np"
+        options:
+          reference_time: "2026-12-01T12:00:00.000Z"
+    then:
+      result:
+        findings:
+          - check_id: "priority_inversion"
+            category: "graph_health"
+            severity: "warning"
+            ticket_ids:
+              - "NP-00002"
+              - "NP-00007"
+            fixable_type: "boolean"
+            message:
+              non_empty_string: true
+            why_it_matters:
+              non_empty_string: true
+            remediation:
+              non_empty_string: true
+      observable_workspace:
+        unmodified: true
+    because: "NP-00002 (open P0 under open P2) and NP-00007 (deferred P1 under deferred P3) are both non-closed children with higher urgency than their non-closed parents. Closed child NP-00003 and child NP-00009 under closed parent NP-00008 are excluded."
+
+  - id: diag-closable-parent-and-stale-deferred-exact-threshold
+    summary: Diagnose enforces the strict stale_deferred age cutoff (reference_time minus stale_deferred_days * 86400s), ignores idempotent no-ops for age calculation, and reports closable_parent.
+    illustrates:
+      - CORE-DIAG-001
+      - CORE-DIAG-002
+      - CORE-DET-001
+      - CORE-TICKET-025
+    given:
+      workspace:
+        path: "/workspace/project"
+        dot_np_path: "/workspace/project/.np"
+        prefix: "NP"
+        initialized: true
+      tickets:
+        - id: "NP-00001"
+          title: "Open parent with all descendants closed"
+          priority: "P2"
+          state: "open"
+          parent: null
+          max_ticket_op_wall_time: "2026-11-25T09:00:00.000Z"
+        - id: "NP-00002"
+          title: "Closed child"
+          priority: "P2"
+          state: "closed"
+          parent: "NP-00001"
+          max_ticket_op_wall_time: "2026-11-25T10:00:00.000Z"
+        - id: "NP-00003"
+          title: "Deferred exactly on 30-day boundary"
+          priority: "P2"
+          state: "deferred"
+          parent: null
+          max_ticket_op_wall_time: "2026-11-01T12:00:00.000Z"
+        - id: "NP-00004"
+          title: "Deferred 1 millisecond older than 30-day boundary"
+          priority: "P2"
+          state: "deferred"
+          parent: null
+          max_ticket_op_wall_time: "2026-11-01T11:59:59.999Z"
+        - id: "NP-00005"
+          title: "Deferred with recent idempotent no-op update"
+          priority: "P2"
+          state: "deferred"
+          parent: null
+          max_ticket_op_wall_time: "2026-10-15T00:00:00.000Z"
+          prior_idempotent_noop:
+            operation: "UpdateTicket"
+            patch:
+              title: "Deferred with recent idempotent no-op update"
+            invoked_at: "2026-11-30T12:00:00.000Z"
+            emitted_operations: 0
+    when:
+      operation: "Diagnose"
+      input:
+        workspace_path: "/workspace/project/.np"
+        options:
+          stale_deferred_days: 30
+          reference_time: "2026-12-01T12:00:00.000Z"
+    then:
+      result:
+        findings:
+          - check_id: "closable_parent"
+            category: "lifecycle_hygiene"
+            severity: "info"
+            ticket_ids:
+              - "NP-00001"
+            fixable_type: "boolean"
+            message:
+              non_empty_string: true
+            why_it_matters:
+              non_empty_string: true
+            remediation:
+              non_empty_string: true
+          - check_id: "stale_deferred"
+            category: "lifecycle_hygiene"
+            severity: "info"
+            ticket_ids:
+              - "NP-00004"
+              - "NP-00005"
+            fixable_type: "boolean"
+            message:
+              non_empty_string: true
+            why_it_matters:
+              non_empty_string: true
+            remediation:
+              non_empty_string: true
+      observable_workspace:
+        unmodified: true
+    because: "30 * 86,400 seconds before 2026-12-01T12:00:00.000Z is exactly 2026-11-01T12:00:00.000Z. NP-00003 equals that instant and is not strictly older; NP-00004 is 1 millisecond older and is stale. NP-00005 had only an idempotent no-op after 2026-10-15T00:00:00.000Z, which emitted zero durable operations per CORE-TICKET-025 and did not reset its inactivity age."
+
+  - id: diag-stale-deferred-custom-threshold-7-days
+    summary: Diagnose honors a non-default stale_deferred_days threshold (7 days) with an exact millisecond boundary comparison.
+    illustrates:
+      - CORE-DIAG-001
+      - CORE-DIAG-002
+      - CORE-DET-001
+    given:
+      workspace:
+        path: "/workspace/project"
+        dot_np_path: "/workspace/project/.np"
+        prefix: "NP"
+        initialized: true
+      tickets:
+        - id: "NP-00001"
+          title: "Deferred exactly on 7-day boundary"
+          priority: "P2"
+          state: "deferred"
+          parent: null
+          max_ticket_op_wall_time: "2026-11-24T12:00:00.000Z"
+        - id: "NP-00002"
+          title: "Deferred 1 millisecond older than 7-day boundary"
+          priority: "P2"
+          state: "deferred"
+          parent: null
+          max_ticket_op_wall_time: "2026-11-24T11:59:59.999Z"
+        - id: "NP-00003"
+          title: "Open ticket older than 7 days"
+          priority: "P2"
+          state: "open"
+          parent: null
+          max_ticket_op_wall_time: "2026-11-10T00:00:00.000Z"
+    when:
+      operation: "Diagnose"
+      input:
+        workspace_path: "/workspace/project/.np"
+        options:
+          stale_deferred_days: 7
+          reference_time: "2026-12-01T12:00:00.000Z"
+    then:
+      result:
+        findings:
+          - check_id: "stale_deferred"
+            category: "lifecycle_hygiene"
+            severity: "info"
+            ticket_ids:
+              - "NP-00002"
+            fixable_type: "boolean"
+            message:
+              non_empty_string: true
+            why_it_matters:
+              non_empty_string: true
+            remediation:
+              non_empty_string: true
+      observable_workspace:
+        unmodified: true
+    because: "With stale_deferred_days set to 7 and reference_time 2026-12-01T12:00:00.000Z, the exact cutoff (7 * 86,400 seconds earlier) is 2026-11-24T12:00:00.000Z. NP-00001 equals that cutoff and is not strictly older; NP-00002 is 1 millisecond older and triggers stale_deferred; open ticket NP-00003 is not deferred and is excluded."
+
+  - id: diag-finding-aggregation-and-deterministic-ordering
+    summary: Diagnose aggregates multiple tickets per non-cycle check into one sorted ticket_ids list and orders findings by severity rank, check_id ascending, and first ticket_id ascending.
+    illustrates:
+      - CORE-DIAG-001
+      - CORE-DIAG-002
+    given:
+      workspace:
+        path: "/workspace/project"
+        dot_np_path: "/workspace/project/.np"
+        prefix: "NP"
+        initialized: true
+        origin: "post_merge_structural_anomalies"
+      deleted_ticket_ids:
+        - "NP-00003"
+      tickets:
+        - id: "NP-00001"
+          title: "Blocker cycle A"
+          priority: "P2"
+          state: "open"
+          parent: null
+          blocked_by:
+            - "NP-00002"
+          max_ticket_op_wall_time: "2026-11-30T10:00:00.000Z"
+        - id: "NP-00002"
+          title: "Blocker cycle B"
+          priority: "P2"
+          state: "open"
+          parent: null
+          blocked_by:
+            - "NP-00001"
+          max_ticket_op_wall_time: "2026-11-30T10:01:00.000Z"
+        - id: "NP-00006"
+          title: "Dangling child 2"
+          priority: "P2"
+          state: "open"
+          parent: "NP-00003"
+          max_ticket_op_wall_time: "2026-11-30T10:02:00.000Z"
+        - id: "NP-00004"
+          title: "Dangling child 1"
+          priority: "P2"
+          state: "open"
+          parent: "NP-00003"
+          max_ticket_op_wall_time: "2026-11-30T10:03:00.000Z"
+        - id: "NP-00009"
+          title: "Parent cycle 2 node A"
+          priority: "P2"
+          state: "open"
+          parent: "NP-0000a"
+          max_ticket_op_wall_time: "2026-11-30T10:04:00.000Z"
+        - id: "NP-0000a"
+          title: "Parent cycle 2 node B"
+          priority: "P2"
+          state: "open"
+          parent: "NP-00009"
+          max_ticket_op_wall_time: "2026-11-30T10:05:00.000Z"
+        - id: "NP-00007"
+          title: "Parent cycle 1 node A"
+          priority: "P2"
+          state: "open"
+          parent: "NP-00008"
+          max_ticket_op_wall_time: "2026-11-30T10:06:00.000Z"
+        - id: "NP-00008"
+          title: "Parent cycle 1 node B"
+          priority: "P2"
+          state: "open"
+          parent: "NP-00007"
+          max_ticket_op_wall_time: "2026-11-30T10:07:00.000Z"
+        - id: "NP-0000b"
+          title: "Stale deferred blocker"
+          priority: "P2"
+          state: "deferred"
+          parent: null
+          max_ticket_op_wall_time: "2026-10-01T00:00:00.000Z"
+        - id: "NP-0000d"
+          title: "Second open ticket blocked by deferred"
+          priority: "P2"
+          state: "open"
+          parent: null
+          blocked_by:
+            - "NP-0000b"
+          max_ticket_op_wall_time: "2026-11-30T10:08:00.000Z"
+        - id: "NP-0000c"
+          title: "First open ticket blocked by deferred"
+          priority: "P2"
+          state: "open"
+          parent: null
+          blocked_by:
+            - "NP-0000b"
+          max_ticket_op_wall_time: "2026-11-30T10:09:00.000Z"
+        - id: "NP-0000e"
+          title: "P2 parent"
+          priority: "P2"
+          state: "open"
+          parent: null
+          max_ticket_op_wall_time: "2026-11-30T10:10:00.000Z"
+        - id: "NP-0000f"
+          title: "P0 child"
+          priority: "P0"
+          state: "open"
+          parent: "NP-0000e"
+          max_ticket_op_wall_time: "2026-11-30T10:11:00.000Z"
+        - id: "NP-0000g"
+          title: "Closable open parent"
+          priority: "P2"
+          state: "open"
+          parent: null
+          max_ticket_op_wall_time: "2026-11-30T10:12:00.000Z"
+        - id: "NP-0000h"
+          title: "Closed child"
+          priority: "P2"
+          state: "closed"
+          parent: "NP-0000g"
+          max_ticket_op_wall_time: "2026-11-30T10:13:00.000Z"
+    when:
+      operation: "Diagnose"
+      input:
+        workspace_path: "/workspace/project/.np"
+        options:
+          stale_deferred_days: 30
+          reference_time: "2026-12-01T12:00:00.000Z"
+    then:
+      result:
+        findings:
+          - check_id: "blocker_cycle"
+            category: "graph_health"
+            severity: "error"
+            ticket_ids:
+              - "NP-00001"
+              - "NP-00002"
+            fixable_type: "boolean"
+            message:
+              non_empty_string: true
+            why_it_matters:
+              non_empty_string: true
+            remediation:
+              non_empty_string: true
+          - check_id: "dangling_parent"
+            category: "integrity"
+            severity: "error"
+            ticket_ids:
+              - "NP-00004"
+              - "NP-00006"
+            fixable: true
+            message:
+              non_empty_string: true
+            why_it_matters:
+              non_empty_string: true
+            remediation:
+              non_empty_string: true
+          - check_id: "parent_cycle"
+            category: "integrity"
+            severity: "error"
+            ticket_ids:
+              - "NP-00007"
+              - "NP-00008"
+            fixable: true
+            message:
+              non_empty_string: true
+            why_it_matters:
+              non_empty_string: true
+            remediation:
+              non_empty_string: true
+          - check_id: "parent_cycle"
+            category: "integrity"
+            severity: "error"
+            ticket_ids:
+              - "NP-00009"
+              - "NP-0000a"
+            fixable: true
+            message:
+              non_empty_string: true
+            why_it_matters:
+              non_empty_string: true
+            remediation:
+              non_empty_string: true
+          - check_id: "deferred_blocker"
+            category: "graph_health"
+            severity: "warning"
+            ticket_ids:
+              - "NP-0000c"
+              - "NP-0000d"
+            fixable_type: "boolean"
+            message:
+              non_empty_string: true
+            why_it_matters:
+              non_empty_string: true
+            remediation:
+              non_empty_string: true
+          - check_id: "priority_inversion"
+            category: "graph_health"
+            severity: "warning"
+            ticket_ids:
+              - "NP-0000f"
+            fixable_type: "boolean"
+            message:
+              non_empty_string: true
+            why_it_matters:
+              non_empty_string: true
+            remediation:
+              non_empty_string: true
+          - check_id: "closable_parent"
+            category: "lifecycle_hygiene"
+            severity: "info"
+            ticket_ids:
+              - "NP-0000g"
+            fixable_type: "boolean"
+            message:
+              non_empty_string: true
+            why_it_matters:
+              non_empty_string: true
+            remediation:
+              non_empty_string: true
+          - check_id: "stale_deferred"
+            category: "lifecycle_hygiene"
+            severity: "info"
+            ticket_ids:
+              - "NP-0000b"
+            fixable_type: "boolean"
+            message:
+              non_empty_string: true
+            why_it_matters:
+              non_empty_string: true
+            remediation:
+              non_empty_string: true
+      observable_workspace:
+        unmodified: true
+    because: "All error findings precede warnings, which precede info findings; within each severity, findings sort by check_id ascending; multiple parent_cycle findings sort by their smallest ticket_id ascending; non-cycle checks aggregate all affected tickets into a single finding with sorted ticket_ids."
+
+  - id: fix-dangling-parent-dry-run-previews-without-mutating
+    summary: ApplyFix for dangling_parent with dry_run true returns applied_count 0 and the sorted planned modifications without mutating workspace state.
+    illustrates:
+      - CORE-DIAG-003
+    given:
+      workspace:
+        path: "/workspace/project/.np"
+        prefix: "NP"
+        open_handle: true
+        clock: "2026-12-01T14:00:00.000Z"
+      deleted_ticket_ids:
+        - "NP-00000"
+        - "NP-00001"
+      tickets:
+        - id: "NP-00005"
+          title: "Dangling ticket B"
+          priority: "P2"
+          state: "open"
+          parent: "NP-00001"
+          comments: []
+        - id: "NP-00002"
+          title: "Dangling ticket A"
+          priority: "P2"
+          state: "open"
+          parent: "NP-00000"
+          comments: []
+        - id: "NP-00006"
+          title: "Non-dangling child of NP-00005"
+          priority: "P2"
+          state: "open"
+          parent: "NP-00005"
+          comments: []
+    when:
+      operation: "ApplyFix"
+      input:
+        check_id: "dangling_parent"
+        author: "repair-bot"
+        dry_run: true
+    then:
+      result:
+        applied_count: 0
+        modified_tickets:
+          - ticket_id: "NP-00002"
+            cleared_parent_id: "NP-00000"
+          - ticket_id: "NP-00005"
+            cleared_parent_id: "NP-00001"
+      observable_workspace:
+        unmodified: true
+        emitted_operation_count: 0
+        hlc_unchanged: true
+      observable_tickets:
+        - id: "NP-00002"
+          parent: "NP-00000"
+          comment_count: 0
+        - id: "NP-00005"
+          parent: "NP-00001"
+          comment_count: 0
+        - id: "NP-00006"
+          parent: "NP-00005"
+          comment_count: 0
+    because: "dry_run true previews exact planned modifications sorted by canonical ticket_id with applied_count 0 while leaving parents, comments, and HLC untouched."
+
+  - id: fix-dangling-parent-applies-atomically-with-audit-comments
+    summary: ApplyFix for dangling_parent with dry_run false atomically clears each dangling parent link and appends an audit comment recording the cleared parent ID.
+    illustrates:
+      - CORE-DIAG-003
+      - CORE-CONC-003
+      - CORE-DET-001
+    given:
+      workspace:
+        path: "/workspace/project/.np"
+        prefix: "NP"
+        open_handle: true
+        clock: "2026-12-01T14:05:00.000Z"
+      deleted_ticket_ids:
+        - "NP-00000"
+        - "NP-00001"
+      tickets:
+        - id: "NP-00005"
+          title: "Dangling ticket B"
+          priority: "P2"
+          state: "open"
+          parent: "NP-00001"
+          comments: []
+        - id: "NP-00002"
+          title: "Dangling ticket A"
+          priority: "P2"
+          state: "open"
+          parent: "NP-00000"
+          comments: []
+        - id: "NP-00006"
+          title: "Child of NP-00005"
+          priority: "P2"
+          state: "open"
+          parent: "NP-00005"
+          comments: []
+    when:
+      operation: "ApplyFix"
+      input:
+        check_id: "dangling_parent"
+        author: "repair-bot"
+        dry_run: false
+    then:
+      result:
+        applied_count: 2
+        modified_tickets:
+          - ticket_id: "NP-00002"
+            cleared_parent_id: "NP-00000"
+          - ticket_id: "NP-00005"
+            cleared_parent_id: "NP-00001"
+      observable_workspace:
+        atomic_commit: true
+        remaining_dangling_parent_tickets: []
+      observable_tickets:
+        - id: "NP-00002"
+          parent: null
+          comment_count: 1
+          last_comment:
+            author: "repair-bot"
+            created_at: "2026-12-01T14:05:00.000Z"
+            body_contains: "NP-00000"
+        - id: "NP-00005"
+          parent: null
+          comment_count: 1
+          last_comment:
+            author: "repair-bot"
+            created_at: "2026-12-01T14:05:00.000Z"
+            body_contains: "NP-00001"
+        - id: "NP-00006"
+          parent: "NP-00005"
+          comment_count: 0
+    because: "ApplyFix atomically clears parent on every directly dangling ticket, leaves non-dangling child NP-00006 linked to NP-00005, and records each cleared_parent_id in an appended audit comment authored by repair-bot."
+
+  - id: fix-parent-cycle-breaks-greatest-cycle-member-even-when-claimed
+    summary: ApplyFix for parent_cycle clears parent on the greatest canonical ticket_id strictly on each disjoint cycle, ignores higher-ID hanging descendants, and succeeds even when the broken ticket is claimed.
+    illustrates:
+      - CORE-DIAG-003
+      - CORE-TICKET-005
+      - CORE-CONC-003
+      - CORE-HIER-002
+    given:
+      workspace:
+        path: "/workspace/project/.np"
+        prefix: "NP"
+        open_handle: true
+        clock: "2026-12-01T14:10:00.000Z"
+        origin: "post_merge_structural_anomalies"
+      tickets:
+        - id: "NP-00001"
+          title: "Cycle 1 smaller node"
+          priority: "P2"
+          state: "open"
+          parent: "NP-00002"
+          comments: []
+        - id: "NP-00002"
+          title: "Cycle 1 greatest node (claimed)"
+          priority: "P2"
+          state: "open"
+          parent: "NP-00001"
+          comments: []
+          local_claim:
+            author: "agent-alpha"
+            claimed_at: "2026-12-01T13:00:00.000Z"
+        - id: "NP-0000z"
+          title: "Higher-ID non-cyclic hanging descendant"
+          priority: "P2"
+          state: "open"
+          parent: "NP-00001"
+          comments: []
+        - id: "NP-00004"
+          title: "Cycle 2 node A"
+          priority: "P2"
+          state: "open"
+          parent: "NP-00006"
+          comments: []
+        - id: "NP-00005"
+          title: "Cycle 2 node B"
+          priority: "P2"
+          state: "open"
+          parent: "NP-00004"
+          comments: []
+        - id: "NP-00006"
+          title: "Cycle 2 greatest node"
+          priority: "P2"
+          state: "open"
+          parent: "NP-00005"
+          comments: []
+    when:
+      operation: "ApplyFix"
+      input:
+        check_id: "parent_cycle"
+        author: "repair-bot"
+        dry_run: false
+    then:
+      result:
+        applied_count: 2
+        modified_tickets:
+          - ticket_id: "NP-00002"
+            cleared_parent_id: "NP-00001"
+          - ticket_id: "NP-00006"
+            cleared_parent_id: "NP-00005"
+      observable_workspace:
+        atomic_commit: true
+        remaining_parent_cycles: []
+      observable_tickets:
+        - id: "NP-00001"
+          parent: "NP-00002"
+          comment_count: 0
+        - id: "NP-00002"
+          parent: null
+          claimed: true
+          claim_author: "agent-alpha"
+          comment_count: 1
+          last_comment:
+            author: "repair-bot"
+            created_at: "2026-12-01T14:10:00.000Z"
+            body_contains: "NP-00001"
+        - id: "NP-0000z"
+          parent: "NP-00001"
+          comment_count: 0
+        - id: "NP-00004"
+          parent: "NP-00006"
+          comment_count: 0
+        - id: "NP-00005"
+          parent: "NP-00004"
+          comment_count: 0
+        - id: "NP-00006"
+          parent: null
+          comment_count: 1
+          last_comment:
+            author: "repair-bot"
+            created_at: "2026-12-01T14:10:00.000Z"
+            body_contains: "NP-00005"
+    because: "Strictly on Cycle 1 ({NP-00001, NP-00002}), NP-00002 has the greatest canonical ID even though hanging descendant NP-0000z sorts higher. Updating parent and adding an audit comment succeed without a claim_token per CORE-TICKET-005 while preserving the active claim on NP-00002."
+
+  - id: fix-depth-exceeded-iteratively-detaches-depth-six-and-skips-undefined-depth
+    summary: ApplyFix for depth_exceeded on a depth-11 chain iteratively detaches both depth-6 and the resulting depth-6 (originally depth-11) ticket while leaving undefined-depth tickets untouched.
+    illustrates:
+      - CORE-DIAG-003
+      - CORE-HIER-003
+      - CORE-CONC-003
+    given:
+      workspace:
+        path: "/workspace/project/.np"
+        prefix: "NP"
+        open_handle: true
+        clock: "2026-12-01T14:15:00.000Z"
+        origin: "post_merge_structural_anomalies"
+      deleted_ticket_ids:
+        - "NP-00000"
+      tickets:
+        - id: "NP-00001"
+          title: "Chain depth 1"
+          priority: "P2"
+          state: "open"
+          parent: null
+          comments: []
+        - id: "NP-00002"
+          title: "Chain depth 2"
+          priority: "P2"
+          state: "open"
+          parent: "NP-00001"
+          comments: []
+        - id: "NP-00003"
+          title: "Chain depth 3"
+          priority: "P2"
+          state: "open"
+          parent: "NP-00002"
+          comments: []
+        - id: "NP-00004"
+          title: "Chain depth 4"
+          priority: "P2"
+          state: "open"
+          parent: "NP-00003"
+          comments: []
+        - id: "NP-00005"
+          title: "Chain depth 5"
+          priority: "P2"
+          state: "open"
+          parent: "NP-00004"
+          comments: []
+        - id: "NP-00006"
+          title: "Chain depth 6"
+          priority: "P2"
+          state: "open"
+          parent: "NP-00005"
+          comments: []
+        - id: "NP-00007"
+          title: "Chain depth 7"
+          priority: "P2"
+          state: "open"
+          parent: "NP-00006"
+          comments: []
+        - id: "NP-00008"
+          title: "Chain depth 8"
+          priority: "P2"
+          state: "open"
+          parent: "NP-00007"
+          comments: []
+        - id: "NP-00009"
+          title: "Chain depth 9"
+          priority: "P2"
+          state: "open"
+          parent: "NP-00008"
+          comments: []
+        - id: "NP-0000a"
+          title: "Chain depth 10"
+          priority: "P2"
+          state: "open"
+          parent: "NP-00009"
+          comments: []
+        - id: "NP-0000b"
+          title: "Chain depth 11"
+          priority: "P2"
+          state: "open"
+          parent: "NP-0000a"
+          comments: []
+        - id: "NP-0000c"
+          title: "Undefined-depth dangling 1"
+          priority: "P2"
+          state: "open"
+          parent: "NP-00000"
+          comments: []
+        - id: "NP-0000d"
+          title: "Undefined-depth dangling 2"
+          priority: "P2"
+          state: "open"
+          parent: "NP-0000c"
+          comments: []
+        - id: "NP-0000e"
+          title: "Undefined-depth dangling 3"
+          priority: "P2"
+          state: "open"
+          parent: "NP-0000d"
+          comments: []
+        - id: "NP-0000f"
+          title: "Undefined-depth dangling 4"
+          priority: "P2"
+          state: "open"
+          parent: "NP-0000e"
+          comments: []
+        - id: "NP-0000g"
+          title: "Undefined-depth dangling 5"
+          priority: "P2"
+          state: "open"
+          parent: "NP-0000f"
+          comments: []
+        - id: "NP-0000h"
+          title: "Undefined-depth dangling 6"
+          priority: "P2"
+          state: "open"
+          parent: "NP-0000g"
+          comments: []
+    when:
+      operation: "ApplyFix"
+      input:
+        check_id: "depth_exceeded"
+        author: "repair-bot"
+        dry_run: false
+    then:
+      result:
+        applied_count: 2
+        modified_tickets:
+          - ticket_id: "NP-00006"
+            cleared_parent_id: "NP-00005"
+          - ticket_id: "NP-0000b"
+            cleared_parent_id: "NP-0000a"
+      observable_workspace:
+        atomic_commit: true
+        remaining_depth_exceeded_tickets: []
+      observable_tickets:
+        - id: "NP-00006"
+          parent: null
+          comment_count: 1
+          last_comment:
+            author: "repair-bot"
+            created_at: "2026-12-01T14:15:00.000Z"
+            body_contains: "NP-00005"
+        - id: "NP-0000a"
+          parent: "NP-00009"
+          comment_count: 0
+        - id: "NP-0000b"
+          parent: null
+          comment_count: 1
+          last_comment:
+            author: "repair-bot"
+            created_at: "2026-12-01T14:15:00.000Z"
+            body_contains: "NP-0000a"
+        - id: "NP-0000c"
+          parent: "NP-00000"
+          comment_count: 0
+        - id: "NP-0000h"
+          parent: "NP-0000g"
+          comment_count: 0
+    because: "Detaching depth-6 NP-00006 promotes NP-00006..NP-0000a to depths 1..5 and NP-0000b to depth 6; repeating the rule then detaches NP-0000b so every root-anchored ticket has depth <= 5. NP-0000c..NP-0000h have undefined depth per CORE-HIER-003 and remain untouched."
+
+  - id: fix-idempotent-noop-when-zero-findings-exist
+    summary: ApplyFix with dry_run false returns applied_count 0 and emits zero operations when no matching anomalies exist.
+    illustrates:
+      - CORE-DIAG-003
+    given:
+      workspace:
+        path: "/workspace/project/.np"
+        prefix: "NP"
+        open_handle: true
+        clock: "2026-12-01T14:20:00.000Z"
+      tickets:
+        - id: "NP-00001"
+          title: "Detached ticket after prior fix"
+          priority: "P2"
+          state: "open"
+          parent: null
+          comments:
+            - author: "repair-bot"
+              created_at: "2026-12-01T14:05:00.000Z"
+              body: "Cleared dangling parent NP-00000"
+    when:
+      operation: "ApplyFix"
+      input:
+        check_id: "dangling_parent"
+        author: "repair-bot"
+        dry_run: false
+    then:
+      result:
+        applied_count: 0
+        modified_tickets: []
+      observable_workspace:
+        unmodified: true
+        emitted_operation_count: 0
+        hlc_unchanged: true
+      observable_tickets:
+        - id: "NP-00001"
+          parent: null
+          comment_count: 1
+    because: "Every named fix is idempotent: invoking ApplyFix when zero matching findings remain performs zero mutations and emits zero durable operations."
+
+  - id: fix-rejects-invalid-author-even-on-dry-run-with-zero-findings
+    summary: ApplyFix rejects an invalid author with validation_error even when dry_run is true and zero findings exist.
+    illustrates:
+      - CORE-DIAG-003
+      - CORE-TYPE-010
+      - CORE-ERR-001
+      - CORE-ERR-002
+      - CORE-ERR-003
+    given:
+      workspace:
+        path: "/workspace/project/.np"
+        prefix: "NP"
+        open_handle: true
+        clock: "2026-12-01T14:25:00.000Z"
+      tickets: []
+    when:
+      operation: "ApplyFix"
+      input:
+        check_id: "dangling_parent"
+        author: "invalid author"
+        dry_run: true
+    then:
+      error:
+        category: "validation_error"
+        message:
+          non_empty_string: true
+      observable_workspace:
+        unmodified: true
+        emitted_operation_count: 0
+    because: "CORE-DIAG-003 requires validating author against CORE-TYPE-010 (which disallows whitespace) unconditionally, even on dry_run true and when the workspace has zero findings."
+
+  - id: fix-rejects-unknown-check-id
+    summary: ApplyFix fails with validation_error when given an unknown check_id.
+    illustrates:
+      - CORE-DIAG-003
+      - CORE-ERR-001
+      - CORE-ERR-002
+      - CORE-ERR-003
+    given:
+      workspace:
+        path: "/workspace/project/.np"
+        prefix: "NP"
+        open_handle: true
+        clock: "2026-12-01T14:30:00.000Z"
+      tickets:
+        - id: "NP-00001"
+          title: "Healthy ticket"
+          priority: "P2"
+          state: "open"
+          parent: null
+    when:
+      operation: "ApplyFix"
+      input:
+        check_id: "unknown_check"
+        author: "repair-bot"
+        dry_run: false
+    then:
+      error:
+        category: "validation_error"
+        message:
+          non_empty_string: true
+      observable_workspace:
+        unmodified: true
+        emitted_operation_count: 0
+    because: "ApplyFix accepts only known fixable check identifiers and rejects unknown check_id values with validation_error."
+
+  - id: fix-rejects-non-fixable-check-id
+    summary: ApplyFix fails with validation_error when invoked with a known check_id that is not fixable.
+    illustrates:
+      - CORE-DIAG-003
+      - CORE-DIAG-002
+      - CORE-ERR-001
+      - CORE-ERR-002
+      - CORE-ERR-003
+    given:
+      workspace:
+        path: "/workspace/project/.np"
+        prefix: "NP"
+        open_handle: true
+        clock: "2026-12-01T14:35:00.000Z"
+      diagnose_precondition:
+        check_id: "blocker_cycle"
+        fixable: false
+      tickets:
+        - id: "NP-00001"
+          title: "Cycle A"
+          priority: "P2"
+          state: "open"
+          parent: null
+          blocked_by:
+            - "NP-00002"
+        - id: "NP-00002"
+          title: "Cycle B"
+          priority: "P2"
+          state: "open"
+          parent: null
+          blocked_by:
+            - "NP-00001"
+    when:
+      operation: "ApplyFix"
+      input:
+        check_id: "blocker_cycle"
+        author: "repair-bot"
+        dry_run: false
+    then:
+      error:
+        category: "validation_error"
+        message:
+          non_empty_string: true
+      observable_workspace:
+        unmodified: true
+        emitted_operation_count: 0
+    because: "CORE-DIAG-003 requires ApplyFix to reject any check_id that is non-fixable (fixable: false in Diagnose) with validation_error without mutating workspace state."

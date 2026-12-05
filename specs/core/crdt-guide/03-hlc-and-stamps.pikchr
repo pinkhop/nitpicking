@@ -1,0 +1,53 @@
+# Diagram 3: Offline Fork, 4-Tuple Stamp Tie-Breaking, and Post-Merge HLC Advancement
+scale = 0.85
+fontscale = 0.90
+arrowht = 0.085
+arrowwid = 0.06
+
+# Shared base
+C: box "A@1000,0  ticket_create" bold "title: \"Fix login\"" small fit rad 7px \
+    fill 0xf3f4f6 color 0x4b5563 thick at (0in, 0in)
+
+# Concurrent offline edits
+FA: box "Replica A (offline)" small \
+    "field_update(title)" bold \
+    "\"Fix OAuth\"" \
+    "hlc: (2000, 0), rep: A" small fit rad 7px \
+    fill 0xe6f7ed color 0x15803d thick \
+    at (C.x - 1.75in, C.y - 1.35in)
+
+FB: box "Replica B (offline)" small \
+    "field_update(title)" bold \
+    "\"Fix SSO\"   ★ WINNER" \
+    "hlc: (2000, 0), rep: B" small fit rad 7px \
+    fill 0xeaf4ff color 0x1d4ed8 thick \
+    at (C.x + 1.75in, C.y - 1.35in)
+
+arrow from FA.n up 0.30in then right until even with C.sw then to C.sw color 0x15803d
+arrow from FB.n up 0.30in then left until even with C.se then to C.se color 0x1d4ed8
+
+# Post-merge subsequent edit
+FC: box "Replica A (after MergeBundle)" small \
+    "field_update(title)" bold \
+    "\"Fix OAuth + SSO\"" \
+    "hlc: (2000, 1), rep: A" small fit rad 7px \
+    fill 0xe6f7ed color 0x15803d thick \
+    at (FB.x, FB.y - 1.55in)
+
+arrow from FC.n to FB.s color 0x15803d
+text "causal_parent = winner (FB)" italic small color 0x15803d \
+    with .w at (FC.n.x + 0.12in, 0.5*(FC.n.y + FB.s.y))
+
+# Stamp comparison explanation box on the left below FA
+StampBox: box "4-Tuple Stamp: (physical_ms, counter, replica_id, op_id)" bold \
+    "FA: (2000, 0, \"A\", op1)" small \
+    "FB: (2000, 0, \"B\", op2)  >  FA   (\"B\" > \"A\")" small \
+    "Merge advances A's HLC -> (2000, 1)" small \
+    "FC: (2000, 1, \"A\", op3)  >  FB   (counter 1 > 0)" small \
+    fit rad 6px fill 0xfefce8 color 0xa16207 dashed \
+    at (FA.x - 0.15in, FC.y)
+
+# Conflict callout between FA and FB
+text "MergeReport:" bold small color 0xbe123c at (C.x, FA.y + 0.10in)
+text "concurrent_field_write" italic small color 0xbe123c at (C.x, FA.y - 0.10in)
+text "(title)" small color 0xbe123c at (C.x, FA.y - 0.28in)

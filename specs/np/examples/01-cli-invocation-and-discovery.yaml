@@ -1,0 +1,688 @@
+metadata:
+  version: "0.1.0"
+  version_date: "2026-12-03"
+  status: "Draft"
+  specification:
+    title: "Nitpicking CLI (np) — Behavioral Specification"
+    location: "specs/np/SPEC.md"
+    version: "0.1.0"
+    version_date: "2026-12-03"
+
+examples:
+  - id: cli-bare-invocation-orientation
+    summary: "Invoking bare np with no arguments or flags prints plain-Markdown agent orientation without requiring a workspace."
+    illustrates:
+      - NP-CLI-001
+      - NP-IO-006
+    given:
+      cwd: "/work/empty-dir"
+      filesystem:
+        directories:
+          - "/work/empty-dir"
+        note: "No .np directory exists in /work/empty-dir or any ancestor directory."
+      env: {}
+    when:
+      invocation:
+        argv: ["np"]
+    then:
+      exit_status: 0
+      stderr_empty: true
+      stdout_text:
+        format: "plain_markdown"
+        no_ansi_escapes: true
+        must_cover_topics:
+          - "local-first ticket model, open/deferred/closed states, leaf-only readiness, and non-expiring local claims"
+          - "closing with an explanation is used instead of deletion because np does not delete tickets"
+          - "lost claim_token values cannot be recovered or broken via np"
+          - "np claim next exits with code 6 (no_ready_ticket) when the ready queue is empty, distinct from exit 3 (not_found) for a missing workspace"
+          - "flag-only invocation (no positional arguments) and JSON-only stdin/stdout convention"
+          - "all 11 top-level command entries: ready, ticket, state, claim, query, rel, label, comment, workspace, author, version"
+          - "instructions to inspect np --help and np <group> <subcommand> --help"
+        must_contain_substrings:
+          - "<<'EOF'"
+          - "< "
+          - "--workspace"
+          - "NP_WORKSPACE"
+          - "--prefix"
+          - "NP_PREFIX"
+          - "--author"
+          - "NP_AUTHOR"
+    because: "NP-CLI-001 requires bare np to orient agents in plain Markdown without requiring a workspace, covering key safety boundaries, both literal heredoc (<<'EOF') and file-redirection (< ) stdin examples, shared flags/env vars, and all 11 top-level entries."
+
+  - id: cli-leaf-help-without-workspace
+    summary: "Passing --help on a leaf command with missing required flags and no workspace prints plain-text help and exits 0."
+    illustrates:
+      - NP-CLI-002
+      - NP-CLI-004
+      - NP-IO-006
+    given:
+      cwd: "/work/empty-dir"
+      filesystem:
+        directories:
+          - "/work/empty-dir"
+      env:
+        NP_WORKSPACE: "/nonexistent/broken"
+        NP_PREFIX: "bad!"
+        NP_AUTHOR: "   "
+      stdin:
+        tty: true
+    when:
+      invocation:
+        argv: ["np", "state", "close", "--help"]
+    then:
+      exit_status: 0
+      stderr_empty: true
+      stdout_text:
+        format: "plain_text"
+        no_ansi_escapes: true
+        must_mention_flags:
+          - "--ticket"
+          - "--claim-token"
+          - "--retain-claim"
+          - "--no-retain-claim"
+          - "--cascade"
+          - "--no-cascade"
+          - "--claim-mode"
+          - "--workspace"
+          - "--prefix"
+          - "--author"
+    because: "NP-CLI-002 and NP-CLI-005 item 3 require --help on any valid command path to succeed with exit 0 without requiring a workspace, missing required flags (--ticket), or stdin payloads, and while ignoring invalid NP_WORKSPACE, NP_PREFIX, and NP_AUTHOR env vars; NP-CLI-004 requires leaf help to list shared flags and --no-<flag> forms."
+
+  - id: cli-group-bare-invocation-shows-help
+    summary: "Invoking a command group with zero subcommands and zero flags prints that group's plain-text help and exits 0."
+    illustrates:
+      - NP-CLI-002
+      - NP-CLI-004
+    given:
+      cwd: "/work/empty-dir"
+      filesystem:
+        directories:
+          - "/work/empty-dir"
+      env: {}
+    when:
+      invocation:
+        argv: ["np", "rel"]
+    then:
+      exit_status: 0
+      stderr_empty: true
+      stdout_text:
+        format: "plain_text"
+        no_ansi_escapes: true
+        must_mention_subcommands:
+          - "add"
+          - "remove"
+          - "summary"
+          - "graph"
+          - "tree"
+    because: "NP-CLI-002 requires bare group invocation (zero subcommands and zero flags) to emit plain-text help to stdout with exit 0, and NP-CLI-004 requires every subcommand to be listed."
+
+  - id: cli-shared-flag-without-subcommand-rejected
+    summary: "Passing a shared flag at root level with no subcommand does not run bare orientation and exits 2."
+    illustrates:
+      - NP-CLI-003
+      - NP-IO-005
+      - NP-IO-006
+    given:
+      cwd: "/work/repo"
+      workspaces:
+        - path: "/work/repo/.np"
+          prefix: "APP"
+      env: {}
+    when:
+      invocation:
+        argv: ["np", "--workspace", "/work/repo"]
+    then:
+      exit_status: 2
+      stdout_empty: true
+      stderr_json:
+        category: "validation_error"
+        title:
+          non_empty_string: true
+        detail:
+          non_empty_string: true
+        exit_code: 2
+    because: "NP-CLI-003 specifies that shared flags without a subcommand must not fall through to bare np orientation and must instead fail with validation_error (exit 2) on stderr."
+
+  - id: cli-positional-argument-rejected
+    summary: "Supplying a positional ticket ID to a leaf command fails with validation_error (exit 2)."
+    illustrates:
+      - NP-CLI-003
+      - NP-IO-005
+      - NP-IO-006
+    given:
+      cwd: "/work/repo"
+      workspaces:
+        - path: "/work/repo/.np"
+          prefix: "APP"
+          tickets:
+            - id: "APP-a1b2c"
+              title: "Existing ticket"
+              state: "open"
+              priority: "P2"
+              author: "alice"
+              created_at: "2026-12-01T10:00:00.000Z"
+      env: {}
+    when:
+      invocation:
+        argv: ["np", "ticket", "show", "APP-a1b2c"]
+    then:
+      exit_status: 2
+      stdout_empty: true
+      stderr_json:
+        category: "validation_error"
+        title:
+          non_empty_string: true
+        detail:
+          non_empty_string: true
+        exit_code: 2
+    because: "All 33 leaf commands are strictly flag-driven; NP-CLI-003 requires rejecting any positional argument with validation_error (exit 2) before executing the command."
+
+  - id: cli-shared-flags-override-env-and-empty-env-unset
+    summary: "Explicit CLI shared flags override NP_* environment variables, relative --workspace resolves against cwd, and empty env vars count as unset."
+    illustrates:
+      - NP-CLI-005
+      - NP-CLI-007
+      - NP-WS-001
+    given:
+      cwd: "/work/nested/cwd"
+      workspaces:
+        - path: "/work/other/.np"
+          prefix: "OTH"
+          replica_id: "rep-other-01"
+        - path: "/work/nested/target/.np"
+          prefix: "TGT"
+          replica_id: "rep-target-01"
+      env:
+        NP_WORKSPACE: "/work/other"
+        NP_PREFIX: ""
+        NP_AUTHOR: ""
+    when:
+      invocation:
+        argv: ["np", "workspace", "info", "--workspace=../target"]
+    then:
+      exit_status: 0
+      stderr_empty: true
+      stdout_json:
+        exact_object:
+          workspace_path: "/work/nested/target/.np"
+          prefix: "TGT"
+          replica_id: "rep-target-01"
+    because: "Under NP-CLI-005, --workspace=../target overrides NP_WORKSPACE, resolves relative to cwd (/work/nested/cwd -> /work/nested/target/.np), and treats empty-string NP_PREFIX and NP_AUTHOR as unset rather than invalid."
+
+  - id: cli-workspace-empty-cli-flag-rejected
+    summary: "Passing an explicitly empty --workspace \"\" CLI flag fails with validation_error (exit 2) rather than resolving to cwd or acting as unset."
+    illustrates:
+      - NP-CLI-005
+      - NP-IO-005
+      - NP-IO-007
+    given:
+      cwd: "/work/repo"
+      workspaces:
+        - path: "/work/repo/.np"
+          prefix: "APP"
+          replica_id: "rep-app-01"
+      env:
+        NP_WORKSPACE: "/work/repo"
+    when:
+      invocation:
+        argv: ["np", "workspace", "info", "--workspace", ""]
+    then:
+      exit_status: 2
+      stdout_empty: true
+      stderr_json:
+        category: "validation_error"
+        title:
+          non_empty_string: true
+        detail:
+          non_empty_string: true
+        exit_code: 2
+    because: "NP-CLI-005 item 2 treats an empty-string NP_WORKSPACE env var as unset, but an explicitly empty --workspace \"\" CLI flag MUST fail with validation_error (exit 2) before workspace discovery."
+
+  - id: cli-author-ignored-on-read-without-validation
+    summary: "Read-only commands accept and ignore an invalid NP_AUTHOR value without validation."
+    illustrates:
+      - NP-CLI-006
+      - NP-READY-001
+    given:
+      cwd: "/work/repo"
+      workspaces:
+        - path: "/work/repo/.np"
+          prefix: "APP"
+          tickets:
+            - id: "APP-a1b2c"
+              title: "Ready item"
+              state: "open"
+              priority: "P2"
+              author: "alice"
+              created_at: "2026-12-01T10:00:00.000Z"
+      env:
+        NP_AUTHOR: "   "
+    when:
+      invocation:
+        argv: ["np", "ready", "--author", "   "]
+    then:
+      exit_status: 0
+      stderr_empty: true
+      stdout_json:
+        exact_array:
+          - ticket_id: "APP-a1b2c"
+            title: "Ready item"
+            priority: "P2"
+            state: "open"
+            ready: true
+            claimed: false
+    because: "NP-CLI-006 item 2 specifies that read-only commands must accept and ignore --author and NP_AUTHOR without validating them and must not apply them as filters."
+
+  - id: cli-author-missing-on-mutation-fails-before-discovery
+    summary: "A mutating command without --author or NP_AUTHOR fails with validation_error (exit 2) before workspace discovery."
+    illustrates:
+      - NP-CLI-006
+      - NP-IO-007
+    given:
+      cwd: "/work/empty-dir"
+      filesystem:
+        directories:
+          - "/work/empty-dir"
+        note: "No .np workspace exists anywhere above cwd."
+      env: {}
+      stdin:
+        utf8: '{"title":"Unauthored ticket"}'
+    when:
+      invocation:
+        argv: ["np", "ticket", "create"]
+    then:
+      exit_status: 2
+      stdout_empty: true
+      stderr_json:
+        category: "validation_error"
+        title:
+          non_empty_string: true
+        detail:
+          non_empty_string: true
+        exit_code: 2
+    because: "Under NP-CLI-006 and NP-IO-007 step 1, missing required caller identity is a workspace-independent validation error (exit 2) evaluated before workspace discovery would otherwise return not_found (exit 3)."
+
+  - id: cli-discovery-inferred-prefix-skips-foreign-workspace
+    summary: "When neither --workspace nor --prefix is set, upward discovery infers the prefix from --ticket and skips a closer workspace with a different prefix."
+    illustrates:
+      - NP-CLI-007
+      - NP-TICKET-003
+    given:
+      cwd: "/work/outer/inner/pkg"
+      workspaces:
+        - path: "/work/outer/.np"
+          prefix: "OUT"
+          tickets:
+            - id: "OUT-a1b2c"
+              title: "Outer ticket"
+              description: ""
+              acceptance_criteria: ""
+              priority: "P2"
+              state: "open"
+              author: "alice"
+              parent: null
+              labels: {}
+              created_at: "2026-12-01T10:00:00.000Z"
+              claimed: false
+              blocked_by: []
+              blocks: []
+              related_to: []
+              comments: []
+        - path: "/work/outer/inner/.np"
+          prefix: "INN"
+          tickets: []
+      env: {}
+    when:
+      invocation:
+        argv: ["np", "ticket", "show", "--ticket", "OUT-a1b2c"]
+    then:
+      exit_status: 0
+      stderr_empty: true
+      stdout_json:
+        subset_object:
+          ticket_id: "OUT-a1b2c"
+          title: "Outer ticket"
+    because: "Under NP-CLI-007 step 3, np extracts prefix OUT from --ticket OUT-a1b2c and passes it to DiscoverWorkspace, which skips readable /work/outer/inner/.np (prefix INN) and opens /work/outer/.np (prefix OUT)."
+
+  - id: cli-discovery-cross-id-prefix-mismatch
+    summary: "Supplying ticket IDs with differing prefixes without --workspace fails with prefix_mismatch (exit 5) before opening a workspace."
+    illustrates:
+      - NP-CLI-007
+      - NP-IO-005
+      - NP-IO-007
+    given:
+      cwd: "/work/empty-dir"
+      filesystem:
+        directories:
+          - "/work/empty-dir"
+      env:
+        NP_AUTHOR: "alice"
+    when:
+      invocation:
+        argv:
+          - "np"
+          - "rel"
+          - "add"
+          - "--source"
+          - "AAA-a1b2c"
+          - "--type"
+          - "blocked_by"
+          - "--target"
+          - "BBB-d3e4f"
+    then:
+      exit_status: 5
+      stdout_empty: true
+      stderr_json:
+        category: "prefix_mismatch"
+        title:
+          non_empty_string: true
+        detail:
+          non_empty_string: true
+        exit_code: 5
+    because: "NP-CLI-007 step 3 and NP-IO-007 step 2 check cross-ID prefix consistency before workspace discovery, failing with prefix_mismatch (exit 5) rather than not_found (exit 3)."
+
+  - id: cli-discovery-explicit-workspace-prefix-mismatch
+    summary: "Passing --workspace alongside a conflicting --prefix fails with prefix_mismatch (exit 5) without falling back to upward traversal."
+    illustrates:
+      - NP-CLI-007
+      - NP-IO-005
+      - NP-IO-006
+    given:
+      cwd: "/work/outer/inner"
+      workspaces:
+        - path: "/work/outer/.np"
+          prefix: "OUT"
+        - path: "/work/outer/inner/.np"
+          prefix: "INN"
+      env: {}
+    when:
+      invocation:
+        argv:
+          - "np"
+          - "workspace"
+          - "info"
+          - "--workspace"
+          - "/work/outer/inner"
+          - "--prefix"
+          - "OUT"
+    then:
+      exit_status: 5
+      stdout_empty: true
+      stderr_json:
+        category: "prefix_mismatch"
+        title:
+          non_empty_string: true
+        detail:
+          non_empty_string: true
+        exit_code: 5
+        context:
+          subset_object:
+            expected_prefix: "OUT"
+            actual_prefix: "INN"
+    because: "Under NP-CLI-007 step 1, explicit --workspace inspects only that path and fails with prefix_mismatch (exit 5) when its prefix differs from --prefix, setting expected_prefix to --prefix (OUT) and actual_prefix to the workspace prefix (INN) per NP-IO-005, never walking upward to /work/outer/.np."
+
+  - id: cli-discovery-workspace-ticket-prefix-mismatch-polarity
+    summary: "Passing a cross-prefix ticket ID against an explicit --workspace fails with prefix_mismatch (exit 5) setting expected_prefix to the workspace prefix and actual_prefix to the ticket ID prefix."
+    illustrates:
+      - NP-CLI-007
+      - NP-IO-005
+      - NP-IO-006
+    given:
+      cwd: "/work/repo"
+      workspaces:
+        - path: "/work/repo/.np"
+          prefix: "APP"
+          tickets: []
+      env: {}
+    when:
+      invocation:
+        argv:
+          - "np"
+          - "ticket"
+          - "show"
+          - "--workspace"
+          - "/work/repo"
+          - "--ticket"
+          - "OTH-a1b2c"
+    then:
+      exit_status: 5
+      stdout_empty: true
+      stderr_json:
+        category: "prefix_mismatch"
+        title:
+          non_empty_string: true
+        detail:
+          non_empty_string: true
+        exit_code: 5
+        context:
+          subset_object:
+            expected_prefix: "APP"
+            actual_prefix: "OTH"
+    because: "Under NP-IO-005, when a supplied ticket ID conflicts with an opened workspace's permanent prefix, expected_prefix is the workspace prefix (APP) and actual_prefix is the ticket ID's prefix (OTH)."
+
+  - id: cli-claim-token-rejected-on-non-claim-gated-command
+    summary: "Passing --claim-token to a non-claim-gated command such as ticket update fails with validation_error (exit 2)."
+    illustrates:
+      - NP-CLI-008
+      - NP-TICKET-004
+    given:
+      cwd: "/work/repo"
+      workspaces:
+        - path: "/work/repo/.np"
+          prefix: "APP"
+          tickets:
+            - id: "APP-a1b2c"
+              title: "Claimed ticket"
+              state: "open"
+              priority: "P2"
+              author: "alice"
+              created_at: "2026-12-01T10:00:00.000Z"
+              claim:
+                author: "agent-1"
+                token: "tok-secret-111"
+                claimed_at: "2026-12-01T10:05:00.000Z"
+      env:
+        NP_AUTHOR: "agent-1"
+      stdin:
+        utf8: '{"title":"Updated title"}'
+    when:
+      invocation:
+        argv:
+          - "np"
+          - "ticket"
+          - "update"
+          - "--ticket"
+          - "APP-a1b2c"
+          - "--claim-token"
+          - "tok-secret-111"
+    then:
+      exit_status: 2
+      stdout_empty: true
+      stderr_json:
+        category: "validation_error"
+        title:
+          non_empty_string: true
+        detail:
+          non_empty_string: true
+        exit_code: 2
+        must_not_contain_substring: "tok-secret-111"
+      observable_workspace:
+        tickets:
+          - id: "APP-a1b2c"
+            title: "Claimed ticket"
+    because: "NP-CLI-008 restricts --claim-token strictly to state close, state defer, state undefer, and claim release, rejecting it as an unknown flag (exit 2) elsewhere; NP-IO-013 also forbids echoing the supplied token on stderr."
+
+  - id: cli-boolean-flag-contradiction-rejected
+    summary: "Passing both --cascade and --no-cascade in the same invocation fails with validation_error (exit 2)."
+    illustrates:
+      - NP-CLI-011
+      - NP-IO-006
+    given:
+      cwd: "/work/repo"
+      workspaces:
+        - path: "/work/repo/.np"
+          prefix: "APP"
+          tickets:
+            - id: "APP-a1b2c"
+              title: "Open ticket"
+              state: "open"
+              priority: "P2"
+              author: "alice"
+              created_at: "2026-12-01T10:00:00.000Z"
+      env:
+        NP_AUTHOR: "alice"
+    when:
+      invocation:
+        argv:
+          - "np"
+          - "state"
+          - "defer"
+          - "--ticket"
+          - "APP-a1b2c"
+          - "--cascade"
+          - "--no-cascade"
+    then:
+      exit_status: 2
+      stdout_empty: true
+      stderr_json:
+        category: "validation_error"
+        title:
+          non_empty_string: true
+        detail:
+          non_empty_string: true
+        exit_code: 2
+      observable_workspace:
+        tickets:
+          - id: "APP-a1b2c"
+            state: "open"
+    because: "NP-CLI-011 item 1 requires every two-state boolean option flag to reject passing both --<flag> and --no-<flag> in the same invocation with validation_error (exit 2)."
+
+  - id: cli-repeatable-flag-does-not-split-commas
+    summary: "A comma inside a repeatable --label value is preserved as part of the single label value rather than split into multiple filters."
+    illustrates:
+      - NP-CLI-011
+      - NP-QUERY-001
+    given:
+      cwd: "/work/repo"
+      workspaces:
+        - path: "/work/repo/.np"
+          prefix: "APP"
+          tickets:
+            - id: "APP-a1b2c"
+              title: "Comma label ticket"
+              state: "open"
+              priority: "P2"
+              author: "alice"
+              labels:
+                note: "a,b"
+              created_at: "2026-12-01T10:00:00.000Z"
+            - id: "APP-d3e4f"
+              title: "Separate label ticket"
+              state: "open"
+              priority: "P2"
+              author: "alice"
+              labels:
+                note: "a"
+              created_at: "2026-12-01T10:01:00.000Z"
+      env: {}
+    when:
+      invocation:
+        argv: ["np", "query", "list", "--label", "note:a,b"]
+    then:
+      exit_status: 0
+      stderr_empty: true
+      stdout_json:
+        exact_array:
+          - ticket_id: "APP-a1b2c"
+            title: "Comma label ticket"
+            priority: "P2"
+            state: "open"
+            ready: true
+            claimed: false
+    because: "NP-CLI-011 item 3 prohibits delimiter splitting on repeatable flags, so --label note:a,b matches strictly the literal value a,b."
+
+  - id: cli-dash-leading-value-with-equals
+    summary: "A value-taking flag accepts a dash-leading value via --flag=-value syntax."
+    illustrates:
+      - NP-CLI-011
+      - NP-QUERY-004
+    given:
+      cwd: "/work/repo"
+      workspaces:
+        - path: "/work/repo/.np"
+          prefix: "APP"
+          tickets:
+            - id: "APP-a1b2c"
+              title: "Fix -flaky retry behavior"
+              state: "open"
+              priority: "P2"
+              author: "alice"
+              created_at: "2026-12-01T10:00:00.000Z"
+            - id: "APP-d3e4f"
+              title: "Unrelated cleanup"
+              state: "open"
+              priority: "P2"
+              author: "alice"
+              created_at: "2026-12-01T10:01:00.000Z"
+      env: {}
+    when:
+      invocation:
+        argv: ["np", "query", "search", "--query=-flaky"]
+    then:
+      exit_status: 0
+      stderr_empty: true
+      stdout_json:
+        includes_items:
+          - ticket_id: "APP-a1b2c"
+            title: "Fix -flaky retry behavior"
+            priority: "P2"
+            state: "open"
+            ready: true
+            claimed: false
+        excludes_ticket_ids:
+          - "APP-d3e4f"
+    because: "NP-CLI-011 item 4 requires every value-taking flag to accept --flag=-value so dash-leading values are not misparsed as flags."
+
+  - id: cli-excluded-administrative-commands-rejected
+    summary: "Administrative or destructive subcommands such as delete, init, merge, or claim break are absent and rejected with validation_error (exit 2)."
+    illustrates:
+      - NP-CLI-003
+      - NP-CLI-010
+      - NP-IO-006
+    given:
+      cwd: "/work/repo"
+      workspaces:
+        - path: "/work/repo/.np"
+          prefix: "APP"
+          tickets:
+            - id: "APP-a1b2c"
+              title: "Protected ticket"
+              state: "open"
+              priority: "P2"
+              author: "alice"
+              created_at: "2026-12-01T10:00:00.000Z"
+              claim:
+                author: "agent-1"
+                token: "tok-secret-111"
+                claimed_at: "2026-12-01T10:05:00.000Z"
+      env:
+        NP_AUTHOR: "agent-2"
+    when:
+      invocation:
+        argv: ["np", "claim", "break", "--ticket", "APP-a1b2c"]
+    then:
+      exit_status: 2
+      stdout_empty: true
+      stderr_json:
+        category: "validation_error"
+        title:
+          non_empty_string: true
+        detail:
+          non_empty_string: true
+        exit_code: 2
+      observable_workspace:
+        tickets:
+          - id: "APP-a1b2c"
+            claimed: true
+            claim_author: "agent-1"
+    because: "NP-CLI-010 permanently excludes claim breaking (and workspace init/reset, ticket deletion, batch close-completed, bundle backup/restore, merge, import/export, and skill installation) from np, so np claim break is an unknown subcommand failing with validation_error (exit 2)."

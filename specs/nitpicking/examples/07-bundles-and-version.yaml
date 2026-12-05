@@ -1,0 +1,2156 @@
+metadata:
+  version: "0.1.0"
+  version_date: "2026-12-04"
+  status: "Draft"
+  specification:
+    title: "Nitpicking Human-Oriented CLI (nitpicking) — Behavioral Specification"
+    location: "specs/nitpicking/SPEC.md"
+    version: "0.1.0"
+    version_date: "2026-12-04"
+
+examples:
+  - id: bundle-create-canonical-v1-with-tombstone-excludes-claims
+    summary: "bundle create writes canonical version 1 CBOR Sequence bytes including tombstones and excluding active local claims, reports summary metadata on stdout, and leaves workspace state and claims untouched."
+    illustrates:
+      - NTPK-BUNDLE-001
+      - NTPK-BUNDLE-002
+      - NTPK-CLI-007
+      - NTPK-IO-002
+      - NTPK-IO-008
+      - NTPK-OPS-001
+    given:
+      cwd: "/work/repo"
+      filesystem:
+        directories:
+          - "/work/backups"
+      workspaces:
+        - path: "/work/repo/.np"
+          prefix: "APP"
+          replica_id: "rep-01"
+          hlc: [1796115600000, 0]
+          operations:
+            - op_id: "op-create-a"
+              causal_parent: null
+              replica_id: "rep-01"
+              hlc: [1796112000000, 0]
+              wall_time: "2026-12-01T08:00:00.000Z"
+              author: "alice"
+              ticket_id: "APP-a0001"
+              op_type: "ticket_create"
+              payload:
+                title: "Active ticket"
+                description: "Retained in workspace"
+                acceptance_criteria: ""
+                priority: "P1"
+                state: "open"
+                parent: null
+            - op_id: "op-create-b"
+              causal_parent: null
+              replica_id: "rep-01"
+              hlc: [1796112001000, 0]
+              wall_time: "2026-12-01T08:00:01.000Z"
+              author: "alice"
+              ticket_id: "APP-b0002"
+              op_type: "ticket_create"
+              payload:
+                title: "Deleted ticket"
+                description: ""
+                acceptance_criteria: ""
+                priority: "P2"
+                state: "open"
+                parent: null
+            - op_id: "op-delete-b"
+              causal_parent: "op-create-b"
+              replica_id: "rep-01"
+              hlc: [1796115600000, 0]
+              wall_time: "2026-12-01T09:00:00.000Z"
+              author: "alice"
+              ticket_id: "APP-b0002"
+              op_type: "ticket_delete"
+              payload:
+                observed_leaf_ops: ["op-create-b"]
+          claims:
+            - ticket_id: "APP-a0001"
+              author: "agent-01"
+              token: "tok-secret-claim-1"
+              claimed_at: "2026-12-01T09:05:00.000Z"
+      env: {}
+    when:
+      invocation:
+        argv:
+          - "nitpicking"
+          - "bundle"
+          - "create"
+          - "--output"
+          - "/work/backups/app.npb"
+    then:
+      exit_status: 0
+      stderr_empty: true
+      stdout_text:
+        non_empty: true
+        valid_utf8: true
+        must_contain_substrings:
+          - "/work/backups/app.npb"
+          - "APP"
+          - "1"
+          - "3"
+        must_not_contain_substrings:
+          - "tok-secret-claim-1"
+        must_cover_topics:
+          - "displays output path /work/backups/app.npb, workspace prefix APP, bundle version 1, and operation_count 3"
+      observable_files:
+        - path: "/work/backups/app.npb"
+          exists: true
+          format: "bundle-format/v1"
+          conforms_to: "NPB1-CONF-001"
+          bundle_version: 1
+          prefix: "APP"
+          operation_count: 3
+          operation_ids_in_stamp_order: ["op-create-a", "op-create-b", "op-delete-b"]
+          contains_tombstones: true
+          excludes_local_claims: true
+          zero_trailing_bytes: true
+      observable_workspace:
+        path: "/work/repo/.np"
+        replica_id: "rep-01"
+        hlc: [1796115600000, 0]
+        operation_ids: ["op-create-a", "op-create-b", "op-delete-b"]
+        tickets:
+          - id: "APP-a0001"
+            claimed: true
+            claim_author: "agent-01"
+    because: "NTPK-BUNDLE-001 and NTPK-BUNDLE-002 invoke core.CreateBundle to serialize every durable operation including the op-delete-b tombstone into a canonical NPB1-CONF-001 CBOR Sequence while excluding active local claims, atomically write /work/backups/app.npb, report the path, prefix, version 1, and operation_count 3 on stdout, and leave the workspace and active claim unmodified."
+
+  - id: bundle-create-existing-output-rejected-without-overwrite
+    summary: "bundle create fails with already_exists (exit 6) and preserves existing file bytes when --output exists and --overwrite is omitted."
+    illustrates:
+      - NTPK-BUNDLE-002
+      - NTPK-IO-003
+      - NTPK-IO-004
+      - NTPK-IO-005
+      - NTPK-OPS-001
+    given:
+      cwd: "/work/repo"
+      filesystem:
+        files:
+          - path: "/work/backups/existing.npb"
+            content_utf8: "sentinel-existing-bundle-bytes"
+      workspaces:
+        - path: "/work/repo/.np"
+          prefix: "APP"
+          replica_id: "rep-01"
+          hlc: [1796112000000, 0]
+          operations:
+            - op_id: "op-create-a"
+              causal_parent: null
+              replica_id: "rep-01"
+              hlc: [1796112000000, 0]
+              wall_time: "2026-12-01T08:00:00.000Z"
+              author: "alice"
+              ticket_id: "APP-a0001"
+              op_type: "ticket_create"
+              payload:
+                title: "Existing ticket"
+                description: ""
+                acceptance_criteria: ""
+                priority: "P2"
+                state: "open"
+                parent: null
+      env: {}
+    when:
+      invocation:
+        argv:
+          - "nitpicking"
+          - "bundle"
+          - "create"
+          - "--output"
+          - "/work/backups/existing.npb"
+    then:
+      exit_status: 6
+      stdout_empty: true
+      stderr_text:
+        non_empty: true
+        valid_utf8: true
+        must_cover_topics:
+          - "reports that /work/backups/existing.npb already exists and was not overwritten"
+      observable_files:
+        - path: "/work/backups/existing.npb"
+          exists: true
+          exact_content_utf8: "sentinel-existing-bundle-bytes"
+    because: "NTPK-BUNDLE-002 defaults --overwrite to false and requires failing with already_exists (exit 6) without modifying an existing output file (NTPK-OPS-001)."
+
+  - id: bundle-create-overwrite-replaces-existing-output
+    summary: "bundle create with --overwrite atomically replaces an existing output file with canonical version 1 bundle bytes."
+    illustrates:
+      - NTPK-BUNDLE-001
+      - NTPK-BUNDLE-002
+      - NTPK-CLI-011
+      - NTPK-IO-002
+      - NTPK-OPS-001
+    given:
+      cwd: "/work/repo"
+      filesystem:
+        files:
+          - path: "/work/backups/existing.npb"
+            content_utf8: "stale-previous-content"
+      workspaces:
+        - path: "/work/repo/.np"
+          prefix: "APP"
+          replica_id: "rep-01"
+          hlc: [1796112000000, 0]
+          operations:
+            - op_id: "op-create-a"
+              causal_parent: null
+              replica_id: "rep-01"
+              hlc: [1796112000000, 0]
+              wall_time: "2026-12-01T08:00:00.000Z"
+              author: "alice"
+              ticket_id: "APP-a0001"
+              op_type: "ticket_create"
+              payload:
+                title: "Fresh ticket"
+                description: ""
+                acceptance_criteria: ""
+                priority: "P2"
+                state: "open"
+                parent: null
+      env: {}
+    when:
+      invocation:
+        argv:
+          - "nitpicking"
+          - "bundle"
+          - "create"
+          - "--output"
+          - "/work/backups/existing.npb"
+          - "--overwrite"
+    then:
+      exit_status: 0
+      stderr_empty: true
+      stdout_text:
+        non_empty: true
+        valid_utf8: true
+        must_contain_substrings:
+          - "/work/backups/existing.npb"
+          - "APP"
+          - "1"
+        must_cover_topics:
+          - "displays output path /work/backups/existing.npb, workspace prefix APP, bundle version 1, and operation_count 1"
+      observable_files:
+        - path: "/work/backups/existing.npb"
+          exists: true
+          format: "bundle-format/v1"
+          conforms_to: "NPB1-CONF-001"
+          bundle_version: 1
+          prefix: "APP"
+          operation_count: 1
+          operation_ids_in_stamp_order: ["op-create-a"]
+          zero_trailing_bytes: true
+    because: "NTPK-BUNDLE-002 and NTPK-OPS-001 permit atomically replacing an existing regular file at --output when --overwrite is set, writing a valid NPB1-CONF-001 bundle."
+
+  - id: bundle-create-missing-parent-dir-storage-error
+    summary: "bundle create targeting a nonexistent parent directory fails with storage_error (exit 1) without creating the parent directory."
+    illustrates:
+      - NTPK-BUNDLE-002
+      - NTPK-IO-003
+      - NTPK-IO-004
+      - NTPK-IO-005
+      - NTPK-OPS-001
+    given:
+      cwd: "/work/repo"
+      filesystem:
+        directories:
+          - "/work/repo"
+        note: "Parent directory /work/missing-parent does not exist."
+      workspaces:
+        - path: "/work/repo/.np"
+          prefix: "APP"
+          replica_id: "rep-01"
+          hlc: [1796112000000, 0]
+          operations:
+            - op_id: "op-create-a"
+              causal_parent: null
+              replica_id: "rep-01"
+              hlc: [1796112000000, 0]
+              wall_time: "2026-12-01T08:00:00.000Z"
+              author: "alice"
+              ticket_id: "APP-a0001"
+              op_type: "ticket_create"
+              payload:
+                title: "Ticket"
+                description: ""
+                acceptance_criteria: ""
+                priority: "P2"
+                state: "open"
+                parent: null
+      env: {}
+    when:
+      invocation:
+        argv:
+          - "nitpicking"
+          - "bundle"
+          - "create"
+          - "--output"
+          - "/work/missing-parent/app.npb"
+    then:
+      exit_status: 1
+      stdout_empty: true
+      stderr_text:
+        non_empty: true
+        valid_utf8: true
+        must_cover_topics:
+          - "reports a storage or filesystem failure for missing parent directory /work/missing-parent"
+      observable_files:
+        - path: "/work/missing-parent"
+          exists: false
+        - path: "/work/missing-parent/app.npb"
+          exists: false
+    because: "NTPK-BUNDLE-002 item 1 forbids creating missing parent directories for --output and requires failing with storage_error (exit 1)."
+
+  - id: bundle-create-existing-directory-output-storage-error
+    summary: "bundle create targeting an existing directory as --output fails with storage_error (exit 1) even when --overwrite is set, leaving the directory untouched."
+    illustrates:
+      - NTPK-BUNDLE-002
+      - NTPK-IO-003
+      - NTPK-IO-004
+      - NTPK-IO-005
+      - NTPK-OPS-001
+    given:
+      cwd: "/work/repo"
+      filesystem:
+        directories:
+          - "/work/backups/out-dir"
+        files:
+          - path: "/work/backups/out-dir/keep.txt"
+            content_utf8: "keep-me"
+      workspaces:
+        - path: "/work/repo/.np"
+          prefix: "APP"
+          replica_id: "rep-01"
+          hlc: [1796112000000, 0]
+          operations:
+            - op_id: "op-create-a"
+              causal_parent: null
+              replica_id: "rep-01"
+              hlc: [1796112000000, 0]
+              wall_time: "2026-12-01T08:00:00.000Z"
+              author: "alice"
+              ticket_id: "APP-a0001"
+              op_type: "ticket_create"
+              payload:
+                title: "Ticket"
+                description: ""
+                acceptance_criteria: ""
+                priority: "P2"
+                state: "open"
+                parent: null
+      env: {}
+    when:
+      invocation:
+        argv:
+          - "nitpicking"
+          - "bundle"
+          - "create"
+          - "--output"
+          - "/work/backups/out-dir"
+          - "--overwrite"
+    then:
+      exit_status: 1
+      stdout_empty: true
+      stderr_text:
+        non_empty: true
+        valid_utf8: true
+        must_cover_topics:
+          - "reports that --output /work/backups/out-dir is a directory and cannot be written as a bundle file"
+      observable_files:
+        - path: "/work/backups/out-dir"
+          exists: true
+          type: "directory"
+        - path: "/work/backups/out-dir/keep.txt"
+          exists: true
+          exact_content_utf8: "keep-me"
+    because: "NTPK-BUNDLE-002 item 1 specifies that an existing directory at --output must always fail with storage_error (exit 1) without modification, even when --overwrite is set."
+
+  - id: bundle-restore-atomic-replace-clears-claims-and-rotates-replica
+    summary: "bundle restore atomically replaces durable workspace state, clears active local claims, generates a fresh replica_id, updates HLC from (0, 0), and prints canonical path, prefix, operation_count, and cleared-claim confirmation."
+    illustrates:
+      - NTPK-BUNDLE-001
+      - NTPK-BUNDLE-003
+      - NTPK-CLI-007
+      - NTPK-IO-002
+      - NTPK-IO-008
+      - NTPK-OPS-001
+    given:
+      cwd: "/work/repo/sub"
+      filesystem:
+        directories:
+          - "/work/repo/sub"
+      workspaces:
+        - path: "/work/repo/.np"
+          prefix: "APP"
+          replica_id: "rep-old-01"
+          hlc: [4000000000000, 9]
+          operations:
+            - op_id: "op-old-1"
+              causal_parent: null
+              replica_id: "rep-old-01"
+              hlc: [1796112000000, 0]
+              wall_time: "2026-12-01T08:00:00.000Z"
+              author: "alice"
+              ticket_id: "APP-00001"
+              op_type: "ticket_create"
+              payload:
+                title: "Pre-restore ticket"
+                description: ""
+                acceptance_criteria: ""
+                priority: "P2"
+                state: "open"
+                parent: null
+          claims:
+            - ticket_id: "APP-00001"
+              author: "agent-old"
+              token: "tok-old-secret"
+              claimed_at: "2026-12-01T09:05:00.000Z"
+      bundles:
+        - path: "/work/backup.npb"
+          format: "bundle-format/v1"
+          bundle_version: 1
+          prefix: "APP"
+          operations:
+            - op_id: "op-rest-1"
+              causal_parent: null
+              replica_id: "rep-src"
+              hlc: [1796112000000, 0]
+              wall_time: "2026-12-01T08:00:00.000Z"
+              author: "bob"
+              ticket_id: "APP-a0001"
+              op_type: "ticket_create"
+              payload:
+                title: "Restored ticket"
+                description: "From backup"
+                acceptance_criteria: ""
+                priority: "P1"
+                state: "open"
+                parent: null
+            - op_id: "op-rest-2"
+              causal_parent: "op-rest-1"
+              replica_id: "rep-src"
+              hlc: [1796112001000, 2]
+              wall_time: "2026-12-01T08:00:01.000Z"
+              author: "bob"
+              ticket_id: "APP-a0001"
+              op_type: "comment_add"
+              payload:
+                comment_id: "cmt-rest-1"
+                body: "Restored comment"
+      env: {}
+    when:
+      invocation:
+        argv:
+          - "nitpicking"
+          - "bundle"
+          - "restore"
+          - "--input"
+          - "/work/backup.npb"
+    then:
+      exit_status: 0
+      stderr_empty: true
+      stdout_text:
+        non_empty: true
+        valid_utf8: true
+        must_contain_substrings:
+          - "/work/repo/.np"
+          - "APP"
+          - "2"
+        must_not_contain_substrings:
+          - "tok-old-secret"
+        must_cover_topics:
+          - "reports canonical workspace path /work/repo/.np, prefix APP, and restored operation_count 2"
+          - "reports that active local claims were cleared"
+      observable_workspace:
+        path: "/work/repo/.np"
+        prefix: "APP"
+        replica_id_not_equal: "rep-old-01"
+        hlc_updated_from_zero_per_core_crdt_003:
+          max_bundle_hlc: [1796112001000, 2]
+          does_not_carry_over_prior_hlc: [4000000000000, 9]
+        operation_ids: ["op-rest-1", "op-rest-2"]
+        claims: []
+        tickets:
+          - id: "APP-a0001"
+            title: "Restored ticket"
+            priority: "P1"
+            state: "open"
+            claimed: false
+        absent_ticket_ids: ["APP-00001"]
+    because: "NTPK-BUNDLE-003 resolves nearest workspace /work/repo/.np from /work/repo/sub, decodes /work/backup.npb, and invokes core.RestoreBundle (CORE-CRDT-007), which atomically replaces durable operations with [op-rest-1, op-rest-2], clears all local claims, rotates replica_id, and computes the new HLC starting from (0, 0) against max bundle HLC [1796112001000, 2] and wall-clock time rather than carrying over the prior [4000000000000, 9] HLC."
+
+  - id: bundle-restore-missing-input-file-not-found
+    summary: "bundle restore with a nonexistent --input file fails with not_found (exit 3) leaving the workspace and claims unchanged."
+    illustrates:
+      - NTPK-BUNDLE-003
+      - NTPK-IO-003
+      - NTPK-IO-004
+      - NTPK-IO-005
+      - NTPK-OPS-001
+    given:
+      cwd: "/work/repo"
+      filesystem:
+        directories:
+          - "/work/repo"
+        note: "/work/missing.npb does not exist."
+      workspaces:
+        - path: "/work/repo/.np"
+          prefix: "APP"
+          replica_id: "rep-01"
+          hlc: [1796112000000, 0]
+          operations:
+            - op_id: "op-create-a"
+              causal_parent: null
+              replica_id: "rep-01"
+              hlc: [1796112000000, 0]
+              wall_time: "2026-12-01T08:00:00.000Z"
+              author: "alice"
+              ticket_id: "APP-a0001"
+              op_type: "ticket_create"
+              payload:
+                title: "Intact ticket"
+                description: ""
+                acceptance_criteria: ""
+                priority: "P2"
+                state: "open"
+                parent: null
+          claims:
+            - ticket_id: "APP-a0001"
+              author: "agent-01"
+              token: "tok-keep-1"
+              claimed_at: "2026-12-01T09:05:00.000Z"
+      env: {}
+    when:
+      invocation:
+        argv:
+          - "nitpicking"
+          - "bundle"
+          - "restore"
+          - "--input"
+          - "/work/missing.npb"
+    then:
+      exit_status: 3
+      stdout_empty: true
+      stderr_text:
+        non_empty: true
+        valid_utf8: true
+        must_cover_topics:
+          - "reports that bundle input file /work/missing.npb was not found"
+      observable_workspace:
+        path: "/work/repo/.np"
+        replica_id: "rep-01"
+        hlc: [1796112000000, 0]
+        operation_ids: ["op-create-a"]
+        tickets:
+          - id: "APP-a0001"
+            claimed: true
+            claim_author: "agent-01"
+    because: "NTPK-BUNDLE-003 item 2 and NTPK-IO-004 map a missing --input bundle file to not_found (exit 3) without altering workspace state or claims."
+
+  - id: bundle-restore-unsupported-version-storage-error
+    summary: "bundle restore on a bundle carrying a valid NPB header with bundle_version 2 fails with storage_error (exit 1) leaving workspace state and claims unchanged."
+    illustrates:
+      - NTPK-BUNDLE-001
+      - NTPK-BUNDLE-003
+      - NTPK-IO-003
+      - NTPK-IO-004
+      - NTPK-IO-005
+      - NTPK-OPS-001
+    given:
+      cwd: "/work/repo"
+      filesystem:
+        files:
+          - path: "/work/v2.npb"
+            bytes_hex: "D9 D9 F7 A3 00 44 4E 50 42 00 01 02 02 F5 28 B5 2F FD"
+      workspaces:
+        - path: "/work/repo/.np"
+          prefix: "APP"
+          replica_id: "rep-01"
+          hlc: [1796112000000, 0]
+          operations:
+            - op_id: "op-create-a"
+              causal_parent: null
+              replica_id: "rep-01"
+              hlc: [1796112000000, 0]
+              wall_time: "2026-12-01T08:00:00.000Z"
+              author: "alice"
+              ticket_id: "APP-a0001"
+              op_type: "ticket_create"
+              payload:
+                title: "Intact ticket"
+                description: ""
+                acceptance_criteria: ""
+                priority: "P2"
+                state: "open"
+                parent: null
+          claims:
+            - ticket_id: "APP-a0001"
+              author: "agent-01"
+              token: "tok-keep-v2"
+              claimed_at: "2026-12-01T09:05:00.000Z"
+      env: {}
+    when:
+      invocation:
+        argv:
+          - "nitpicking"
+          - "bundle"
+          - "restore"
+          - "--input"
+          - "/work/v2.npb"
+    then:
+      exit_status: 1
+      stdout_empty: true
+      stderr_text:
+        non_empty: true
+        valid_utf8: true
+        must_cover_topics:
+          - "reports an unsupported bundle format version"
+      observable_workspace:
+        path: "/work/repo/.np"
+        replica_id: "rep-01"
+        hlc: [1796112000000, 0]
+        operation_ids: ["op-create-a"]
+        tickets:
+          - id: "APP-a0001"
+            claimed: true
+            claim_author: "agent-01"
+    because: "Bytes 0..11 match the deterministic NPB1-HDR-001 header prefix (tag 55799, 3-entry map, magic \"NPB\\0\", bundle_version 2), so NPB1-HDR-002 and NPB1-CONF-002 classify the file immediately as unsupported_version without parsing trailing v2 bytes; NTPK-BUNDLE-001 and NTPK-IO-004 map unsupported_version to storage_error (exit 1)."
+
+  - id: bundle-restore-invalid-bundle-validation-error
+    summary: "bundle restore on a truncated version 1 CBOR bundle fails with validation_error (exit 2) leaving workspace state and claims unchanged."
+    illustrates:
+      - NTPK-BUNDLE-001
+      - NTPK-BUNDLE-003
+      - NTPK-IO-003
+      - NTPK-IO-004
+      - NTPK-IO-005
+      - NTPK-OPS-001
+    given:
+      cwd: "/work/repo"
+      filesystem:
+        files:
+          - path: "/work/truncated.npb"
+            bytes_hex: "D9 D9 F7 A4 00 44 4E 50 42 00 01 01 02 63 41 50 50 03 01"
+      workspaces:
+        - path: "/work/repo/.np"
+          prefix: "APP"
+          replica_id: "rep-01"
+          hlc: [1796112000000, 0]
+          operations:
+            - op_id: "op-create-a"
+              causal_parent: null
+              replica_id: "rep-01"
+              hlc: [1796112000000, 0]
+              wall_time: "2026-12-01T08:00:00.000Z"
+              author: "alice"
+              ticket_id: "APP-a0001"
+              op_type: "ticket_create"
+              payload:
+                title: "Intact ticket"
+                description: ""
+                acceptance_criteria: ""
+                priority: "P2"
+                state: "open"
+                parent: null
+          claims:
+            - ticket_id: "APP-a0001"
+              author: "agent-01"
+              token: "tok-keep-invalid"
+              claimed_at: "2026-12-01T09:05:00.000Z"
+      env: {}
+    when:
+      invocation:
+        argv:
+          - "nitpicking"
+          - "bundle"
+          - "restore"
+          - "--input"
+          - "/work/truncated.npb"
+    then:
+      exit_status: 2
+      stdout_empty: true
+      stderr_text:
+        non_empty: true
+        valid_utf8: true
+        must_cover_topics:
+          - "reports that the input bundle is invalid or malformed"
+      observable_workspace:
+        path: "/work/repo/.np"
+        replica_id: "rep-01"
+        hlc: [1796112000000, 0]
+        operation_ids: ["op-create-a"]
+        tickets:
+          - id: "APP-a0001"
+            claimed: true
+            claim_author: "agent-01"
+    because: "The 19-byte file declares a valid version 1 header for prefix \"APP\" with operation_count 1 (03 01) but terminates at EOF with zero operation items; NPB1-FRAME-001 and NPB1-CONF-002 reject it as invalid_bundle, which NTPK-BUNDLE-001 and NTPK-IO-004 map to validation_error (exit 2)."
+
+  - id: bundle-restore-prefix-mismatch-nearest-workspace-no-header-jump
+    summary: "bundle restore selects the nearest workspace rather than jumping upward to match the bundle header prefix, fails with prefix_mismatch (exit 5) naming expected and actual prefixes on stderr, and leaves both workspaces intact."
+    illustrates:
+      - NTPK-BUNDLE-003
+      - NTPK-CLI-007
+      - NTPK-IO-003
+      - NTPK-IO-004
+      - NTPK-IO-005
+      - NTPK-IO-008
+      - NTPK-OPS-001
+    given:
+      cwd: "/work/outer/inner"
+      workspaces:
+        - path: "/work/outer/.np"
+          prefix: "OUTER"
+          replica_id: "rep-outer"
+          hlc: [1796112000000, 0]
+          operations:
+            - op_id: "op-outer-1"
+              causal_parent: null
+              replica_id: "rep-outer"
+              hlc: [1796112000000, 0]
+              wall_time: "2026-12-01T08:00:00.000Z"
+              author: "alice"
+              ticket_id: "OUTER-a0001"
+              op_type: "ticket_create"
+              payload:
+                title: "Outer ticket"
+                description: ""
+                acceptance_criteria: ""
+                priority: "P2"
+                state: "open"
+                parent: null
+        - path: "/work/outer/inner/.np"
+          prefix: "INNER"
+          replica_id: "rep-inner"
+          hlc: [1796112000000, 0]
+          operations:
+            - op_id: "op-inner-1"
+              causal_parent: null
+              replica_id: "rep-inner"
+              hlc: [1796112000000, 0]
+              wall_time: "2026-12-01T08:00:00.000Z"
+              author: "alice"
+              ticket_id: "INNER-a0001"
+              op_type: "ticket_create"
+              payload:
+                title: "Inner ticket"
+                description: ""
+                acceptance_criteria: ""
+                priority: "P2"
+                state: "open"
+                parent: null
+          claims:
+            - ticket_id: "INNER-a0001"
+              author: "agent-inner"
+              token: "tok-inner-secret"
+              claimed_at: "2026-12-01T09:05:00.000Z"
+      bundles:
+        - path: "/work/outer-backup.npb"
+          format: "bundle-format/v1"
+          bundle_version: 1
+          prefix: "OUTER"
+          operations:
+            - op_id: "op-outer-2"
+              causal_parent: null
+              replica_id: "rep-src"
+              hlc: [1796112001000, 0]
+              wall_time: "2026-12-01T08:00:01.000Z"
+              author: "bob"
+              ticket_id: "OUTER-b0002"
+              op_type: "ticket_create"
+              payload:
+                title: "Backup outer ticket"
+                description: ""
+                acceptance_criteria: ""
+                priority: "P1"
+                state: "open"
+                parent: null
+      env: {}
+    when:
+      invocation:
+        argv:
+          - "nitpicking"
+          - "bundle"
+          - "restore"
+          - "--input"
+          - "/work/outer-backup.npb"
+    then:
+      exit_status: 5
+      stdout_empty: true
+      stderr_text:
+        non_empty: true
+        valid_utf8: true
+        must_contain_substrings:
+          - "INNER"
+          - "OUTER"
+        must_not_contain_substrings:
+          - "tok-inner-secret"
+        must_cover_topics:
+          - "reports prefix mismatch between expected workspace prefix INNER and actual bundle prefix OUTER"
+      observable_workspaces:
+        - path: "/work/outer/inner/.np"
+          replica_id: "rep-inner"
+          operation_ids: ["op-inner-1"]
+          tickets:
+            - id: "INNER-a0001"
+              claimed: true
+              claim_author: "agent-inner"
+        - path: "/work/outer/.np"
+          replica_id: "rep-outer"
+          operation_ids: ["op-outer-1"]
+    because: "NTPK-CLI-007 item 4 and NTPK-BUNDLE-003 item 1 forbid inferring a discovery prefix from the incoming bundle header; upward discovery from /work/outer/inner resolves the nearest workspace /work/outer/inner/.np (prefix INNER), fails with prefix_mismatch (exit 5) citing both INNER and OUTER on stderr (NTPK-IO-003), and leaves both workspaces unmodified."
+
+  - id: bundle-restore-conflicting-duplicate-op-id-storage-error
+    summary: "bundle restore rejects a structurally valid version 1 bundle containing two distinct-stamp operations with the same op_id and differing semantic content as storage_error (exit 1), leaving workspace state and claims unchanged."
+    illustrates:
+      - NTPK-BUNDLE-001
+      - NTPK-BUNDLE-003
+      - NTPK-IO-003
+      - NTPK-IO-004
+      - NTPK-IO-005
+      - NTPK-OPS-001
+    given:
+      cwd: "/work/repo"
+      workspaces:
+        - path: "/work/repo/.np"
+          prefix: "APP"
+          replica_id: "rep-01"
+          hlc: [1796112000000, 0]
+          operations:
+            - op_id: "op-local-1"
+              causal_parent: null
+              replica_id: "rep-01"
+              hlc: [1796112000000, 0]
+              wall_time: "2026-12-01T08:00:00.000Z"
+              author: "alice"
+              ticket_id: "APP-a0001"
+              op_type: "ticket_create"
+              payload:
+                title: "Original local ticket"
+                description: ""
+                acceptance_criteria: ""
+                priority: "P2"
+                state: "open"
+                parent: null
+          claims:
+            - ticket_id: "APP-a0001"
+              author: "agent-01"
+              token: "tok-keep-dup"
+              claimed_at: "2026-12-01T09:05:00.000Z"
+      bundles:
+        - path: "/work/conflicting-dup.npb"
+          format: "bundle-format/v1"
+          bundle_version: 1
+          prefix: "APP"
+          operations:
+            - op_id: "op-dup-1"
+              causal_parent: null
+              replica_id: "rep-a"
+              hlc: [1796112000000, 0]
+              wall_time: "2026-12-01T08:00:00.000Z"
+              author: "alice"
+              ticket_id: "APP-b0002"
+              op_type: "ticket_create"
+              payload:
+                title: "First definition"
+                description: ""
+                acceptance_criteria: ""
+                priority: "P2"
+                state: "open"
+                parent: null
+            - op_id: "op-dup-1"
+              causal_parent: null
+              replica_id: "rep-b"
+              hlc: [1796112001000, 0]
+              wall_time: "2026-12-01T08:00:01.000Z"
+              author: "bob"
+              ticket_id: "APP-b0002"
+              op_type: "ticket_create"
+              payload:
+                title: "Conflicting definition"
+                description: ""
+                acceptance_criteria: ""
+                priority: "P2"
+                state: "open"
+                parent: null
+      env: {}
+    when:
+      invocation:
+        argv:
+          - "nitpicking"
+          - "bundle"
+          - "restore"
+          - "--input"
+          - "/work/conflicting-dup.npb"
+    then:
+      exit_status: 1
+      stdout_empty: true
+      stderr_text:
+        non_empty: true
+        valid_utf8: true
+        must_cover_topics:
+          - "reports a conflicting duplicate operation identifier"
+      observable_workspace:
+        path: "/work/repo/.np"
+        replica_id: "rep-01"
+        hlc: [1796112000000, 0]
+        operation_ids: ["op-local-1"]
+        tickets:
+          - id: "APP-a0001"
+            title: "Original local ticket"
+            claimed: true
+            claim_author: "agent-01"
+    because: "Because the two op-dup-1 records have strictly ascending 4-tuple stamps ((1796112000000, 0, rep-a, op-dup-1) < (1796112001000, 0, rep-b, op-dup-1)), the file passes bundle-format/v1 decoding (NPB1-OP-003) and reaches core.RestoreBundle (CORE-CRDT-007 step 4), which rejects conflicting semantic content for the same op_id with storage_error (exit 1) without mutating the workspace or local claims."
+
+  - id: bundle-merge-dry-run-conflicts-and-anomalies
+    summary: "bundle merge --dry-run previews a same-prefix version 1 bundle merge, reports counts, deterministic conflicts, and structural anomalies without mutating workspace state or local claims."
+    illustrates:
+      - NTPK-BUNDLE-001
+      - NTPK-BUNDLE-004
+      - NTPK-IO-002
+      - NTPK-IO-007
+      - NTPK-IO-008
+      - NTPK-OPS-001
+    given:
+      cwd: "/work/repo"
+      workspaces:
+        - path: "/work/repo/.np"
+          prefix: "APP"
+          replica_id: "rep-local"
+          hlc: [1796115600000, 2]
+          operations:
+            - op_id: "op-create-a"
+              causal_parent: null
+              replica_id: "rep-base"
+              hlc: [1796112000000, 0]
+              wall_time: "2026-12-01T08:00:00.000Z"
+              author: "alice"
+              ticket_id: "APP-a0001"
+              op_type: "ticket_create"
+              payload:
+                title: "Initial title"
+                description: ""
+                acceptance_criteria: ""
+                priority: "P2"
+                state: "open"
+                parent: null
+            - op_id: "op-create-b"
+              causal_parent: null
+              replica_id: "rep-base"
+              hlc: [1796112001000, 0]
+              wall_time: "2026-12-01T08:00:01.000Z"
+              author: "alice"
+              ticket_id: "APP-b0002"
+              op_type: "ticket_create"
+              payload:
+                title: "Second ticket"
+                description: ""
+                acceptance_criteria: ""
+                priority: "P2"
+                state: "open"
+                parent: null
+            - op_id: "op-local-title"
+              causal_parent: "op-create-a"
+              replica_id: "rep-local"
+              hlc: [1796115600000, 0]
+              wall_time: "2026-12-01T09:00:00.000Z"
+              author: "alice"
+              ticket_id: "APP-a0001"
+              op_type: "field_update"
+              payload:
+                field: "title"
+                value: "Local title"
+            - op_id: "op-local-parent"
+              causal_parent: "op-create-a"
+              replica_id: "rep-local"
+              hlc: [1796115600000, 1]
+              wall_time: "2026-12-01T09:00:00.000Z"
+              author: "alice"
+              ticket_id: "APP-a0001"
+              op_type: "field_update"
+              payload:
+                field: "parent"
+                value: "APP-b0002"
+          claims:
+            - ticket_id: "APP-a0001"
+              author: "agent-local"
+              token: "tok-local-secret"
+              claimed_at: "2026-12-01T09:05:00.000Z"
+      bundles:
+        - path: "/work/incoming.npb"
+          format: "bundle-format/v1"
+          bundle_version: 1
+          prefix: "APP"
+          operations:
+            - op_id: "op-create-a"
+              causal_parent: null
+              replica_id: "rep-base"
+              hlc: [1796112000000, 0]
+              wall_time: "2026-12-01T08:00:00.000Z"
+              author: "alice"
+              ticket_id: "APP-a0001"
+              op_type: "ticket_create"
+              payload:
+                title: "Initial title"
+                description: ""
+                acceptance_criteria: ""
+                priority: "P2"
+                state: "open"
+                parent: null
+            - op_id: "op-create-b"
+              causal_parent: null
+              replica_id: "rep-base"
+              hlc: [1796112001000, 0]
+              wall_time: "2026-12-01T08:00:01.000Z"
+              author: "alice"
+              ticket_id: "APP-b0002"
+              op_type: "ticket_create"
+              payload:
+                title: "Second ticket"
+                description: ""
+                acceptance_criteria: ""
+                priority: "P2"
+                state: "open"
+                parent: null
+            - op_id: "op-remote-title"
+              causal_parent: "op-create-a"
+              replica_id: "rep-remote"
+              hlc: [1796115700000, 0]
+              wall_time: "2026-12-01T09:01:40.000Z"
+              author: "bob"
+              ticket_id: "APP-a0001"
+              op_type: "field_update"
+              payload:
+                field: "title"
+                value: "Remote title"
+            - op_id: "op-remote-parent"
+              causal_parent: "op-create-b"
+              replica_id: "rep-remote"
+              hlc: [1796115701000, 0]
+              wall_time: "2026-12-01T09:01:41.000Z"
+              author: "bob"
+              ticket_id: "APP-b0002"
+              op_type: "field_update"
+              payload:
+                field: "parent"
+                value: "APP-a0001"
+      env: {}
+    when:
+      invocation:
+        argv:
+          - "nitpicking"
+          - "bundle"
+          - "merge"
+          - "--input"
+          - "/work/incoming.npb"
+          - "--dry-run"
+    then:
+      exit_status: 0
+      stderr_empty: true
+      stdout_text:
+        non_empty: true
+        valid_utf8: true
+        must_cover_topics:
+          - "clearly indicates dry-run preview mode (no workspace changes committed)"
+          - "reports operations_added equal to 2 and operations_already_present equal to 2"
+          - "displays wall_time for both op-local-title (2026-12-01T09:00:00.000Z instant) and op-remote-title (2026-12-01T09:01:40.000Z instant) in implementation-defined format"
+          - "reports the parent_cycle structural anomaly listing affected tickets APP-a0001 and APP-b0002 in sorted canonical order"
+        must_contain_substrings:
+          - "APP-a0001"
+          - "concurrent_field_write"
+          - "title"
+          - "op-local-title"
+          - "alice"
+          - "op-remote-title"
+          - "bob"
+          - "parent_cycle"
+          - "APP-b0002"
+        must_not_contain_substrings:
+          - "tok-local-secret"
+      observable_workspace:
+        path: "/work/repo/.np"
+        operation_ids: ["op-create-a", "op-create-b", "op-local-title", "op-local-parent"]
+        hlc: [1796115600000, 2]
+        tickets:
+          - id: "APP-a0001"
+            title: "Local title"
+            parent: "APP-b0002"
+            claimed: true
+            claim_author: "agent-local"
+          - id: "APP-b0002"
+            parent: null
+    because: "NTPK-BUNDLE-004 invokes core.MergeBundle with dry_run: true, computing the exact MergeReport in memory (2 newly integrated ops, 2 already present, concurrent_field_write on APP-a0001.title, and post-merge parent_cycle across sorted [APP-a0001, APP-b0002]) and printing it as human-readable UTF-8 without modifying operations, HLC, materialized state, or active local claims (and omitting tok-local-secret per NTPK-IO-008)."
+
+  - id: bundle-merge-committed-preserves-surviving-and-removes-deleted-claims
+    summary: "Committed bundle merge integrates incoming operations, preserves active local claims on surviving tickets while removing local claims on tickets deleted by the incoming bundle, and prints the committed MergeReport."
+    illustrates:
+      - NTPK-BUNDLE-001
+      - NTPK-BUNDLE-004
+      - NTPK-IO-002
+      - NTPK-IO-007
+      - NTPK-IO-008
+      - NTPK-OPS-001
+    given:
+      cwd: "/work/repo"
+      workspaces:
+        - path: "/work/repo/.np"
+          prefix: "APP"
+          replica_id: "rep-local"
+          hlc: [1796115600000, 0]
+          operations:
+            - op_id: "op-create-a"
+              causal_parent: null
+              replica_id: "rep-base"
+              hlc: [1796112000000, 0]
+              wall_time: "2026-12-01T08:00:00.000Z"
+              author: "alice"
+              ticket_id: "APP-a0001"
+              op_type: "ticket_create"
+              payload:
+                title: "Surviving ticket"
+                description: ""
+                acceptance_criteria: ""
+                priority: "P2"
+                state: "open"
+                parent: null
+            - op_id: "op-create-b"
+              causal_parent: null
+              replica_id: "rep-base"
+              hlc: [1796112001000, 0]
+              wall_time: "2026-12-01T08:00:01.000Z"
+              author: "alice"
+              ticket_id: "APP-b0002"
+              op_type: "ticket_create"
+              payload:
+                title: "Ticket deleted remotely"
+                description: ""
+                acceptance_criteria: ""
+                priority: "P2"
+                state: "open"
+                parent: null
+            - op_id: "op-local-edit-b"
+              causal_parent: "op-create-b"
+              replica_id: "rep-local"
+              hlc: [1796115600000, 0]
+              wall_time: "2026-12-01T09:00:00.000Z"
+              author: "alice"
+              ticket_id: "APP-b0002"
+              op_type: "field_update"
+              payload:
+                field: "title"
+                value: "Local draft title"
+          claims:
+            - ticket_id: "APP-a0001"
+              author: "agent-survive"
+              token: "tok-survive-secret"
+              claimed_at: "2026-12-01T09:05:00.000Z"
+            - ticket_id: "APP-b0002"
+              author: "agent-deleted"
+              token: "tok-deleted-secret"
+              claimed_at: "2026-12-01T09:06:00.000Z"
+      bundles:
+        - path: "/work/incoming.npb"
+          format: "bundle-format/v1"
+          bundle_version: 1
+          prefix: "APP"
+          operations:
+            - op_id: "op-create-a"
+              causal_parent: null
+              replica_id: "rep-base"
+              hlc: [1796112000000, 0]
+              wall_time: "2026-12-01T08:00:00.000Z"
+              author: "alice"
+              ticket_id: "APP-a0001"
+              op_type: "ticket_create"
+              payload:
+                title: "Surviving ticket"
+                description: ""
+                acceptance_criteria: ""
+                priority: "P2"
+                state: "open"
+                parent: null
+            - op_id: "op-create-b"
+              causal_parent: null
+              replica_id: "rep-base"
+              hlc: [1796112001000, 0]
+              wall_time: "2026-12-01T08:00:01.000Z"
+              author: "alice"
+              ticket_id: "APP-b0002"
+              op_type: "ticket_create"
+              payload:
+                title: "Ticket deleted remotely"
+                description: ""
+                acceptance_criteria: ""
+                priority: "P2"
+                state: "open"
+                parent: null
+            - op_id: "op-remote-comment-a"
+              causal_parent: "op-create-a"
+              replica_id: "rep-remote"
+              hlc: [1796115700000, 0]
+              wall_time: "2026-12-01T09:01:40.000Z"
+              author: "bob"
+              ticket_id: "APP-a0001"
+              op_type: "comment_add"
+              payload:
+                comment_id: "cmt-1"
+                body: "Remote review note"
+            - op_id: "op-remote-delete-b"
+              causal_parent: "op-create-b"
+              replica_id: "rep-remote"
+              hlc: [1796115701000, 0]
+              wall_time: "2026-12-01T09:01:41.000Z"
+              author: "bob"
+              ticket_id: "APP-b0002"
+              op_type: "ticket_delete"
+              payload:
+                observed_leaf_ops: ["op-create-b"]
+      env: {}
+    when:
+      invocation:
+        argv:
+          - "nitpicking"
+          - "bundle"
+          - "merge"
+          - "--input"
+          - "/work/incoming.npb"
+    then:
+      exit_status: 0
+      stderr_empty: true
+      stdout_text:
+        non_empty: true
+        valid_utf8: true
+        must_cover_topics:
+          - "clearly indicates a committed merge (not dry-run)"
+          - "reports operations_added equal to 2 and operations_already_present equal to 2"
+          - "displays wall_time for both op-local-edit-b (2026-12-01T09:00:00.000Z instant) and op-remote-delete-b (2026-12-01T09:01:41.000Z instant) in implementation-defined format"
+        must_contain_substrings:
+          - "APP-b0002"
+          - "superseded_by_delete"
+          - "op-local-edit-b"
+          - "alice"
+          - "op-remote-delete-b"
+          - "bob"
+        must_not_contain_substrings:
+          - "tok-survive-secret"
+          - "tok-deleted-secret"
+      observable_workspace:
+        path: "/work/repo/.np"
+        operation_ids:
+          - "op-create-a"
+          - "op-create-b"
+          - "op-local-edit-b"
+          - "op-remote-comment-a"
+          - "op-remote-delete-b"
+        hlc_physical_ms_at_least: 1796115701000
+        tickets:
+          - id: "APP-a0001"
+            claimed: true
+            claim_author: "agent-survive"
+            comment_ids: ["cmt-1"]
+        absent_ticket_ids: ["APP-b0002"]
+        claims:
+          - ticket_id: "APP-a0001"
+            author: "agent-survive"
+    because: "NTPK-BUNDLE-004 defaults --dry-run to false and commits atomically via core.MergeBundle (CORE-CRDT-008, CORE-CRDT-010): the surviving ticket APP-a0001 retains its local claim and gains cmt-1, APP-b0002 is permanently deleted and its local claim is removed, and the concurrent unobserved edit op-local-edit-b is reported as superseded_by_delete without leaking either claim token."
+
+  - id: bundle-merge-idempotent-remerge-zero-added-hlc-unchanged
+    summary: "Re-merging an already-integrated bundle exits 0 with operations_added equal to 0 and leaves durable state and workspace HLC unchanged."
+    illustrates:
+      - NTPK-BUNDLE-001
+      - NTPK-BUNDLE-004
+      - NTPK-CLI-011
+      - NTPK-IO-002
+    given:
+      cwd: "/work/repo"
+      workspaces:
+        - path: "/work/repo/.np"
+          prefix: "APP"
+          replica_id: "rep-local"
+          hlc: [1796115700000, 1]
+          operations:
+            - op_id: "op-create-a"
+              causal_parent: null
+              replica_id: "rep-base"
+              hlc: [1796112000000, 0]
+              wall_time: "2026-12-01T08:00:00.000Z"
+              author: "alice"
+              ticket_id: "APP-a0001"
+              op_type: "ticket_create"
+              payload:
+                title: "Initial title"
+                description: ""
+                acceptance_criteria: ""
+                priority: "P2"
+                state: "open"
+                parent: null
+            - op_id: "op-remote-title"
+              causal_parent: "op-create-a"
+              replica_id: "rep-remote"
+              hlc: [1796115700000, 0]
+              wall_time: "2026-12-01T09:01:40.000Z"
+              author: "bob"
+              ticket_id: "APP-a0001"
+              op_type: "field_update"
+              payload:
+                field: "title"
+                value: "Remote title"
+      bundles:
+        - path: "/work/already-merged.npb"
+          format: "bundle-format/v1"
+          bundle_version: 1
+          prefix: "APP"
+          operations:
+            - op_id: "op-create-a"
+              causal_parent: null
+              replica_id: "rep-base"
+              hlc: [1796112000000, 0]
+              wall_time: "2026-12-01T08:00:00.000Z"
+              author: "alice"
+              ticket_id: "APP-a0001"
+              op_type: "ticket_create"
+              payload:
+                title: "Initial title"
+                description: ""
+                acceptance_criteria: ""
+                priority: "P2"
+                state: "open"
+                parent: null
+            - op_id: "op-remote-title"
+              causal_parent: "op-create-a"
+              replica_id: "rep-remote"
+              hlc: [1796115700000, 0]
+              wall_time: "2026-12-01T09:01:40.000Z"
+              author: "bob"
+              ticket_id: "APP-a0001"
+              op_type: "field_update"
+              payload:
+                field: "title"
+                value: "Remote title"
+      env: {}
+    when:
+      invocation:
+        argv:
+          - "nitpicking"
+          - "bundle"
+          - "merge"
+          - "--input"
+          - "/work/already-merged.npb"
+          - "--no-dry-run"
+    then:
+      exit_status: 0
+      stderr_empty: true
+      stdout_text:
+        non_empty: true
+        valid_utf8: true
+        must_cover_topics:
+          - "clearly indicates a committed merge"
+          - "reports operations_added equal to 0 and operations_already_present equal to 2"
+          - "reports zero conflicts and zero structural anomalies"
+      observable_workspace:
+        path: "/work/repo/.np"
+        replica_id: "rep-local"
+        hlc: [1796115700000, 1]
+        operation_ids: ["op-create-a", "op-remote-title"]
+        tickets:
+          - id: "APP-a0001"
+            title: "Remote title"
+    because: "Under CORE-CRDT-003, CORE-CRDT-009, and NTPK-BUNDLE-004, re-merging a bundle whose operations are all already present integrates zero new operations and leaves durable state and the workspace HLC [1796115700000, 1] strictly unchanged."
+
+  - id: bundle-merge-multiple-conflicts-and-anomalies-deterministic-order
+    summary: "bundle merge --dry-run reports multiple conflicts in deterministic (ticket_id, category, field_or_key) order and multiple structural anomalies in deterministic (anomaly_type, first_ticket_id) order without mutating workspace state."
+    illustrates:
+      - NTPK-BUNDLE-001
+      - NTPK-BUNDLE-004
+      - NTPK-IO-002
+      - NTPK-IO-004
+      - NTPK-IO-007
+      - NTPK-OPS-001
+    given:
+      cwd: "/work/repo"
+      workspaces:
+        - path: "/work/repo/.np"
+          prefix: "APP"
+          replica_id: "rep-local"
+          hlc: [1796115603000, 0]
+          operations:
+            - op_id: "op-create-a"
+              causal_parent: null
+              replica_id: "rep-base"
+              hlc: [1796112000000, 0]
+              wall_time: "2026-12-01T08:00:00.000Z"
+              author: "alice"
+              ticket_id: "APP-a0001"
+              op_type: "ticket_create"
+              payload:
+                title: "Alpha ticket"
+                description: "Initial alpha"
+                acceptance_criteria: ""
+                priority: "P2"
+                state: "open"
+                parent: null
+            - op_id: "op-create-b"
+              causal_parent: null
+              replica_id: "rep-base"
+              hlc: [1796112001000, 0]
+              wall_time: "2026-12-01T08:00:01.000Z"
+              author: "alice"
+              ticket_id: "APP-b0002"
+              op_type: "ticket_create"
+              payload:
+                title: "Beta ticket"
+                description: ""
+                acceptance_criteria: ""
+                priority: "P2"
+                state: "open"
+                parent: null
+            - op_id: "op-create-c"
+              causal_parent: null
+              replica_id: "rep-base"
+              hlc: [1796112002000, 0]
+              wall_time: "2026-12-01T08:00:02.000Z"
+              author: "alice"
+              ticket_id: "APP-c0003"
+              op_type: "ticket_create"
+              payload:
+                title: "Gamma ticket"
+                description: ""
+                acceptance_criteria: ""
+                priority: "P2"
+                state: "open"
+                parent: null
+            - op_id: "op-local-title"
+              causal_parent: "op-create-a"
+              replica_id: "rep-local"
+              hlc: [1796115600000, 0]
+              wall_time: "2026-12-01T09:00:00.000Z"
+              author: "alice"
+              ticket_id: "APP-a0001"
+              op_type: "field_update"
+              payload:
+                field: "title"
+                value: "Local alpha title"
+            - op_id: "op-local-desc"
+              causal_parent: "op-create-a"
+              replica_id: "rep-local"
+              hlc: [1796115601000, 0]
+              wall_time: "2026-12-01T09:00:01.000Z"
+              author: "alice"
+              ticket_id: "APP-a0001"
+              op_type: "field_update"
+              payload:
+                field: "description"
+                value: "Local alpha notes"
+            - op_id: "op-local-prio-b"
+              causal_parent: "op-create-b"
+              replica_id: "rep-local"
+              hlc: [1796115602000, 0]
+              wall_time: "2026-12-01T09:00:02.000Z"
+              author: "alice"
+              ticket_id: "APP-b0002"
+              op_type: "field_update"
+              payload:
+                field: "priority"
+                value: "P1"
+            - op_id: "op-local-parent-a"
+              causal_parent: "op-create-a"
+              replica_id: "rep-local"
+              hlc: [1796115603000, 0]
+              wall_time: "2026-12-01T09:00:03.000Z"
+              author: "alice"
+              ticket_id: "APP-a0001"
+              op_type: "field_update"
+              payload:
+                field: "parent"
+                value: "APP-b0002"
+      bundles:
+        - path: "/work/incoming.npb"
+          format: "bundle-format/v1"
+          bundle_version: 1
+          prefix: "APP"
+          operations:
+            - op_id: "op-create-a"
+              causal_parent: null
+              replica_id: "rep-base"
+              hlc: [1796112000000, 0]
+              wall_time: "2026-12-01T08:00:00.000Z"
+              author: "alice"
+              ticket_id: "APP-a0001"
+              op_type: "ticket_create"
+              payload:
+                title: "Alpha ticket"
+                description: "Initial alpha"
+                acceptance_criteria: ""
+                priority: "P2"
+                state: "open"
+                parent: null
+            - op_id: "op-create-b"
+              causal_parent: null
+              replica_id: "rep-base"
+              hlc: [1796112001000, 0]
+              wall_time: "2026-12-01T08:00:01.000Z"
+              author: "alice"
+              ticket_id: "APP-b0002"
+              op_type: "ticket_create"
+              payload:
+                title: "Beta ticket"
+                description: ""
+                acceptance_criteria: ""
+                priority: "P2"
+                state: "open"
+                parent: null
+            - op_id: "op-create-c"
+              causal_parent: null
+              replica_id: "rep-base"
+              hlc: [1796112002000, 0]
+              wall_time: "2026-12-01T08:00:02.000Z"
+              author: "alice"
+              ticket_id: "APP-c0003"
+              op_type: "ticket_create"
+              payload:
+                title: "Gamma ticket"
+                description: ""
+                acceptance_criteria: ""
+                priority: "P2"
+                state: "open"
+                parent: null
+            - op_id: "op-remote-title"
+              causal_parent: "op-create-a"
+              replica_id: "rep-remote"
+              hlc: [1796115700000, 0]
+              wall_time: "2026-12-01T09:01:40.000Z"
+              author: "bob"
+              ticket_id: "APP-a0001"
+              op_type: "field_update"
+              payload:
+                field: "title"
+                value: "Remote alpha title"
+            - op_id: "op-remote-desc"
+              causal_parent: "op-create-a"
+              replica_id: "rep-remote"
+              hlc: [1796115701000, 0]
+              wall_time: "2026-12-01T09:01:41.000Z"
+              author: "bob"
+              ticket_id: "APP-a0001"
+              op_type: "field_update"
+              payload:
+                field: "description"
+                value: "Remote alpha notes"
+            - op_id: "op-remote-prio-b"
+              causal_parent: "op-create-b"
+              replica_id: "rep-remote"
+              hlc: [1796115702000, 0]
+              wall_time: "2026-12-01T09:01:42.000Z"
+              author: "bob"
+              ticket_id: "APP-b0002"
+              op_type: "field_update"
+              payload:
+                field: "priority"
+                value: "P0"
+            - op_id: "op-remote-parent-b"
+              causal_parent: "op-create-b"
+              replica_id: "rep-remote"
+              hlc: [1796115703000, 0]
+              wall_time: "2026-12-01T09:01:43.000Z"
+              author: "bob"
+              ticket_id: "APP-b0002"
+              op_type: "field_update"
+              payload:
+                field: "parent"
+                value: "APP-a0001"
+            - op_id: "op-remote-dangling-c"
+              causal_parent: "op-create-c"
+              replica_id: "rep-remote"
+              hlc: [1796115704000, 0]
+              wall_time: "2026-12-01T09:01:44.000Z"
+              author: "bob"
+              ticket_id: "APP-c0003"
+              op_type: "field_update"
+              payload:
+                field: "parent"
+                value: "APP-de101"
+      env: {}
+    when:
+      invocation:
+        argv:
+          - "nitpicking"
+          - "bundle"
+          - "merge"
+          - "--input"
+          - "/work/incoming.npb"
+          - "--dry-run"
+    then:
+      exit_status: 0
+      stderr_empty: true
+      stdout_text:
+        non_empty: true
+        valid_utf8: true
+        ordered_substrings:
+          - "description"
+          - "title"
+          - "priority"
+        must_contain_substrings:
+          - "APP-a0001"
+          - "APP-b0002"
+          - "APP-c0003"
+          - "concurrent_field_write"
+          - "description"
+          - "title"
+          - "priority"
+          - "op-local-desc"
+          - "op-remote-desc"
+          - "op-local-title"
+          - "op-remote-title"
+          - "op-local-prio-b"
+          - "op-remote-prio-b"
+          - "alice"
+          - "bob"
+          - "dangling_parent"
+          - "parent_cycle"
+        must_cover_topics:
+          - "clearly indicates dry-run preview mode (no workspace changes committed)"
+          - "reports operations_added equal to 5 and operations_already_present equal to 3"
+          - "displays conflicts in deterministic CORE-CRDT-010 (ticket_id, category, field_or_key) order without constraining column order within a row: (APP-a0001, concurrent_field_write, description) before (APP-a0001, concurrent_field_write, title) before (APP-b0002, concurrent_field_write, priority)"
+          - "displays wall_time for all six conflict operations in implementation-defined format: op-local-desc (2026-12-01T09:00:01.000Z instant), op-remote-desc (2026-12-01T09:01:41.000Z instant), op-local-title (2026-12-01T09:00:00.000Z instant), op-remote-title (2026-12-01T09:01:40.000Z instant), op-local-prio-b (2026-12-01T09:00:02.000Z instant), and op-remote-prio-b (2026-12-01T09:01:42.000Z instant)"
+          - "displays structural_anomalies in deterministic CORE-CRDT-010 (anomaly_type, first_ticket_id) order without constraining whether the conflicts section precedes or follows anomalies: dangling_parent ([APP-c0003]) before parent_cycle ([APP-a0001, APP-b0002]), listing each anomaly's affected ticket_ids in sorted canonical order"
+      observable_workspace:
+        path: "/work/repo/.np"
+        replica_id: "rep-local"
+        hlc: [1796115603000, 0]
+        operation_ids:
+          - "op-create-a"
+          - "op-create-b"
+          - "op-create-c"
+          - "op-local-title"
+          - "op-local-desc"
+          - "op-local-prio-b"
+          - "op-local-parent-a"
+        tickets:
+          - id: "APP-a0001"
+            title: "Local alpha title"
+            description: "Local alpha notes"
+            parent: "APP-b0002"
+          - id: "APP-b0002"
+            priority: "P1"
+            parent: null
+          - id: "APP-c0003"
+            parent: null
+    because: "Under NTPK-BUNDLE-004 and CORE-CRDT-010, conflicts sort strictly by (ticket_id, category, field_or_key) rather than timestamp order — emitting APP-a0001 description (09:00:01Z/09:01:41Z) before APP-a0001 title (09:00:00Z/09:01:40Z) and both before APP-b0002 priority — while structural_anomalies sort strictly by (anomaly_type, first_ticket_id), emitting dangling_parent ([APP-c0003]) before parent_cycle ([APP-a0001, APP-b0002]) even though APP-a0001 precedes APP-c0003. Because --dry-run is set, durable operations, HLC, and materialized state remain unmodified (NTPK-OPS-001)."
+
+  - id: bundle-combine-workspace-free-multi-bundle-relative-to-first
+    summary: "bundle combine merges three same-prefix bundles purely in memory without any workspace, ignores invalid shared flags and NP_* environment variables, writes canonical version 1 output, and reports MergeReport relative to the first bundle."
+    illustrates:
+      - NTPK-BUNDLE-001
+      - NTPK-BUNDLE-005
+      - NTPK-CLI-005
+      - NTPK-CLI-006
+      - NTPK-CLI-011
+      - NTPK-IO-002
+      - NTPK-IO-007
+      - NTPK-OPS-001
+    given:
+      cwd: "/work/scratch"
+      filesystem:
+        directories:
+          - "/work/scratch"
+          - "/work/out"
+      workspaces: []
+      bundles:
+        - path: "/work/in/b1.npb"
+          format: "bundle-format/v1"
+          bundle_version: 1
+          prefix: "APP"
+          operations:
+            - op_id: "op-create-a"
+              causal_parent: null
+              replica_id: "rep-base"
+              hlc: [1796112000000, 0]
+              wall_time: "2026-12-01T08:00:00.000Z"
+              author: "alice"
+              ticket_id: "APP-a0001"
+              op_type: "ticket_create"
+              payload:
+                title: "Base title"
+                description: ""
+                acceptance_criteria: ""
+                priority: "P2"
+                state: "open"
+                parent: null
+            - op_id: "op-b1-title"
+              causal_parent: "op-create-a"
+              replica_id: "rep-1"
+              hlc: [1796115600000, 0]
+              wall_time: "2026-12-01T09:00:00.000Z"
+              author: "alice"
+              ticket_id: "APP-a0001"
+              op_type: "field_update"
+              payload:
+                field: "title"
+                value: "From B1"
+        - path: "/work/in/b2.npb"
+          format: "bundle-format/v1"
+          bundle_version: 1
+          prefix: "APP"
+          operations:
+            - op_id: "op-create-a"
+              causal_parent: null
+              replica_id: "rep-base"
+              hlc: [1796112000000, 0]
+              wall_time: "2026-12-01T08:00:00.000Z"
+              author: "alice"
+              ticket_id: "APP-a0001"
+              op_type: "ticket_create"
+              payload:
+                title: "Base title"
+                description: ""
+                acceptance_criteria: ""
+                priority: "P2"
+                state: "open"
+                parent: null
+            - op_id: "op-b2-title"
+              causal_parent: "op-create-a"
+              replica_id: "rep-2"
+              hlc: [1796115700000, 0]
+              wall_time: "2026-12-01T09:01:40.000Z"
+              author: "bob"
+              ticket_id: "APP-a0001"
+              op_type: "field_update"
+              payload:
+                field: "title"
+                value: "From B2"
+        - path: "/work/in/b3.npb"
+          format: "bundle-format/v1"
+          bundle_version: 1
+          prefix: "APP"
+          operations:
+            - op_id: "op-create-a"
+              causal_parent: null
+              replica_id: "rep-base"
+              hlc: [1796112000000, 0]
+              wall_time: "2026-12-01T08:00:00.000Z"
+              author: "alice"
+              ticket_id: "APP-a0001"
+              op_type: "ticket_create"
+              payload:
+                title: "Base title"
+                description: ""
+                acceptance_criteria: ""
+                priority: "P2"
+                state: "open"
+                parent: null
+            - op_id: "op-b3-comment"
+              causal_parent: "op-create-a"
+              replica_id: "rep-3"
+              hlc: [1796115800000, 0]
+              wall_time: "2026-12-01T09:03:20.000Z"
+              author: "carol"
+              ticket_id: "APP-a0001"
+              op_type: "comment_add"
+              payload:
+                comment_id: "cmt-3"
+                body: "Merged note"
+      env:
+        NP_WORKSPACE: "/nonexistent/corrupt/.np"
+        NP_PREFIX: "invalid-prefix"
+        NP_AUTHOR: "   "
+    when:
+      invocation:
+        argv:
+          - "nitpicking"
+          - "bundle"
+          - "combine"
+          - "--input"
+          - "/work/in/b1.npb"
+          - "--input"
+          - "/work/in/b2.npb"
+          - "--input"
+          - "/work/in/b3.npb"
+          - "--output"
+          - "/work/out/merged.npb"
+          - "--workspace"
+          - ""
+          - "--prefix"
+          - "999"
+          - "--author"
+          - ""
+    then:
+      exit_status: 0
+      stderr_empty: true
+      stdout_text:
+        non_empty: true
+        valid_utf8: true
+        must_cover_topics:
+          - "displays output path /work/out/merged.npb, prefix APP, bundle version 1, and combined operation_count 4"
+          - "reports MergeReport relative to b1.npb with operations_added equal to 2 and operations_already_present equal to 1"
+          - "displays wall_time for both op-b1-title (2026-12-01T09:00:00.000Z instant) and op-b2-title (2026-12-01T09:01:40.000Z instant) in implementation-defined format"
+        must_contain_substrings:
+          - "/work/out/merged.npb"
+          - "APP"
+          - "APP-a0001"
+          - "concurrent_field_write"
+          - "title"
+          - "op-b1-title"
+          - "alice"
+          - "op-b2-title"
+          - "bob"
+      observable_files:
+        - path: "/work/out/merged.npb"
+          exists: true
+          format: "bundle-format/v1"
+          conforms_to: "NPB1-CONF-001"
+          bundle_version: 1
+          prefix: "APP"
+          operation_count: 4
+          operation_ids_in_stamp_order:
+            - "op-create-a"
+            - "op-b1-title"
+            - "op-b2-title"
+            - "op-b3-comment"
+          zero_trailing_bytes: true
+    because: "NTPK-BUNDLE-005 and NTPK-CLI-005 item 3 run bundle combine without inspecting any workspace while accepting and ignoring invalid shared flags (including --workspace \"\") and NP_* variables. Under CORE-CRDT-012, the union of b2.npb and b3.npb adds 2 operations (op-b2-title, op-b3-comment) with 1 already present in b1.npb (op-create-a), producing 4 total operations and 1 concurrent_field_write on APP-a0001.title."
+
+  - id: bundle-combine-single-bundle-passthrough
+    summary: "bundle combine with a single input bundle [B_1] writes canonical version 1 output with zero added and zero already-present operations while surfacing structural anomalies present in B_1."
+    illustrates:
+      - NTPK-BUNDLE-001
+      - NTPK-BUNDLE-005
+      - NTPK-IO-002
+      - NTPK-OPS-001
+    given:
+      cwd: "/work/scratch"
+      filesystem:
+        directories:
+          - "/work/out"
+      workspaces: []
+      bundles:
+        - path: "/work/in/b1.npb"
+          format: "bundle-format/v1"
+          bundle_version: 1
+          prefix: "APP"
+          operations:
+            - op_id: "op-create-dangling"
+              causal_parent: null
+              replica_id: "rep-1"
+              hlc: [1796112000000, 0]
+              wall_time: "2026-12-01T08:00:00.000Z"
+              author: "alice"
+              ticket_id: "APP-a0001"
+              op_type: "ticket_create"
+              payload:
+                title: "Orphan child"
+                description: ""
+                acceptance_criteria: ""
+                priority: "P2"
+                state: "open"
+                parent: "APP-de101"
+      env: {}
+    when:
+      invocation:
+        argv:
+          - "nitpicking"
+          - "bundle"
+          - "combine"
+          - "--input"
+          - "/work/in/b1.npb"
+          - "--output"
+          - "/work/out/single.npb"
+    then:
+      exit_status: 0
+      stderr_empty: true
+      stdout_text:
+        non_empty: true
+        valid_utf8: true
+        must_cover_topics:
+          - "displays output path /work/out/single.npb, prefix APP, bundle version 1, and combined operation_count 1"
+          - "reports operations_added equal to 0, operations_already_present equal to 0, and zero conflicts"
+        must_contain_substrings:
+          - "/work/out/single.npb"
+          - "APP"
+          - "dangling_parent"
+          - "APP-a0001"
+      observable_files:
+        - path: "/work/out/single.npb"
+          exists: true
+          format: "bundle-format/v1"
+          conforms_to: "NPB1-CONF-001"
+          bundle_version: 1
+          prefix: "APP"
+          operation_count: 1
+          operation_ids_in_stamp_order: ["op-create-dangling"]
+          zero_trailing_bytes: true
+    because: "Under CORE-CRDT-012 item 3 and NTPK-BUNDLE-005, combining a single bundle [B_1] succeeds with operations_added: 0, operations_already_present: 0, conflicts: [], and structural_anomalies reflecting B_1 (dangling_parent on APP-a0001)."
+
+  - id: bundle-combine-overwrite-input-path-safely
+    summary: "bundle combine with --overwrite safely replaces one of its own --input paths after reading and combining all inputs in memory."
+    illustrates:
+      - NTPK-BUNDLE-001
+      - NTPK-BUNDLE-005
+      - NTPK-CLI-011
+      - NTPK-IO-002
+      - NTPK-OPS-001
+    given:
+      cwd: "/work/scratch"
+      workspaces: []
+      bundles:
+        - path: "/work/in/a.npb"
+          format: "bundle-format/v1"
+          bundle_version: 1
+          prefix: "APP"
+          operations:
+            - op_id: "op-create-a"
+              causal_parent: null
+              replica_id: "rep-1"
+              hlc: [1796112000000, 0]
+              wall_time: "2026-12-01T08:00:00.000Z"
+              author: "alice"
+              ticket_id: "APP-a0001"
+              op_type: "ticket_create"
+              payload:
+                title: "Ticket A"
+                description: ""
+                acceptance_criteria: ""
+                priority: "P2"
+                state: "open"
+                parent: null
+        - path: "/work/in/b.npb"
+          format: "bundle-format/v1"
+          bundle_version: 1
+          prefix: "APP"
+          operations:
+            - op_id: "op-create-b"
+              causal_parent: null
+              replica_id: "rep-2"
+              hlc: [1796112001000, 0]
+              wall_time: "2026-12-01T08:00:01.000Z"
+              author: "bob"
+              ticket_id: "APP-b0002"
+              op_type: "ticket_create"
+              payload:
+                title: "Ticket B"
+                description: ""
+                acceptance_criteria: ""
+                priority: "P1"
+                state: "open"
+                parent: null
+      env: {}
+    when:
+      invocation:
+        argv:
+          - "nitpicking"
+          - "bundle"
+          - "combine"
+          - "--input"
+          - "/work/in/a.npb"
+          - "--input"
+          - "/work/in/b.npb"
+          - "--output"
+          - "/work/in/a.npb"
+          - "--overwrite"
+    then:
+      exit_status: 0
+      stderr_empty: true
+      stdout_text:
+        non_empty: true
+        valid_utf8: true
+        must_contain_substrings:
+          - "/work/in/a.npb"
+          - "APP"
+          - "1"
+          - "2"
+        must_cover_topics:
+          - "displays output path /work/in/a.npb, prefix APP, bundle version 1, combined operation_count 2, operations_added 1, and operations_already_present 0"
+      observable_files:
+        - path: "/work/in/a.npb"
+          exists: true
+          format: "bundle-format/v1"
+          conforms_to: "NPB1-CONF-001"
+          bundle_version: 1
+          prefix: "APP"
+          operation_count: 2
+          operation_ids_in_stamp_order: ["op-create-a", "op-create-b"]
+          zero_trailing_bytes: true
+        - path: "/work/in/b.npb"
+          exists: true
+          format: "bundle-format/v1"
+          bundle_version: 1
+          prefix: "APP"
+          operation_count: 1
+          operation_ids_in_stamp_order: ["op-create-b"]
+    because: "NTPK-BUNDLE-005 item 3 and NTPK-OPS-001 require reading and combining all --input bundles in memory before atomically replacing --output, so --output /work/in/a.npb with --overwrite never truncates a.npb before reading it."
+
+  - id: bundle-combine-prefix-mismatch-across-bundles
+    summary: "bundle combine fails with prefix_mismatch (exit 5) citing expected and actual prefixes on stderr when a subsequent bundle's prefix differs from the first bundle's prefix."
+    illustrates:
+      - NTPK-BUNDLE-005
+      - NTPK-IO-003
+      - NTPK-IO-004
+      - NTPK-IO-005
+      - NTPK-OPS-001
+    given:
+      cwd: "/work/scratch"
+      filesystem:
+        directories:
+          - "/work/out"
+      workspaces: []
+      bundles:
+        - path: "/work/in/a.npb"
+          format: "bundle-format/v1"
+          bundle_version: 1
+          prefix: "APP"
+          operations:
+            - op_id: "op-create-a"
+              causal_parent: null
+              replica_id: "rep-1"
+              hlc: [1796112000000, 0]
+              wall_time: "2026-12-01T08:00:00.000Z"
+              author: "alice"
+              ticket_id: "APP-a0001"
+              op_type: "ticket_create"
+              payload:
+                title: "App ticket"
+                description: ""
+                acceptance_criteria: ""
+                priority: "P2"
+                state: "open"
+                parent: null
+        - path: "/work/in/b.npb"
+          format: "bundle-format/v1"
+          bundle_version: 1
+          prefix: "OPS"
+          operations:
+            - op_id: "op-create-ops"
+              causal_parent: null
+              replica_id: "rep-2"
+              hlc: [1796112001000, 0]
+              wall_time: "2026-12-01T08:00:01.000Z"
+              author: "bob"
+              ticket_id: "OPS-a0001"
+              op_type: "ticket_create"
+              payload:
+                title: "Ops ticket"
+                description: ""
+                acceptance_criteria: ""
+                priority: "P2"
+                state: "open"
+                parent: null
+      env: {}
+    when:
+      invocation:
+        argv:
+          - "nitpicking"
+          - "bundle"
+          - "combine"
+          - "--input"
+          - "/work/in/a.npb"
+          - "--input"
+          - "/work/in/b.npb"
+          - "--output"
+          - "/work/out/merged.npb"
+    then:
+      exit_status: 5
+      stdout_empty: true
+      stderr_text:
+        non_empty: true
+        valid_utf8: true
+        must_contain_substrings:
+          - "APP"
+          - "OPS"
+        must_cover_topics:
+          - "reports prefix mismatch between expected first-bundle prefix APP and actual bundle prefix OPS"
+      observable_files:
+        - path: "/work/out/merged.npb"
+          exists: false
+    because: "Under CORE-CRDT-012 item 2, NTPK-BUNDLE-005, NTPK-IO-003, and NTPK-IO-004, combining bundles whose prefixes disagree fails with prefix_mismatch (exit 5), names both APP and OPS on stderr, and writes no output file."
+
+  - id: bundle-combine-existing-output-without-overwrite
+    summary: "bundle combine checks the --output destination guard before reading --input files, failing with already_exists (exit 6) ahead of missing --input (exit 3) while preserving the existing output file untouched."
+    illustrates:
+      - NTPK-BUNDLE-005
+      - NTPK-IO-003
+      - NTPK-IO-004
+      - NTPK-IO-005
+      - NTPK-OPS-001
+    given:
+      cwd: "/work/scratch"
+      filesystem:
+        directories:
+          - "/work/scratch"
+        files:
+          - path: "/work/existing.npb"
+            content_utf8: "keep-existing-combined-bytes"
+        note: "/work/does-not-exist.npb does not exist."
+      workspaces: []
+      env: {}
+    when:
+      invocation:
+        argv:
+          - "nitpicking"
+          - "bundle"
+          - "combine"
+          - "--input"
+          - "/work/does-not-exist.npb"
+          - "--output"
+          - "/work/existing.npb"
+    then:
+      exit_status: 6
+      stdout_empty: true
+      stderr_text:
+        non_empty: true
+        valid_utf8: true
+        must_cover_topics:
+          - "reports that /work/existing.npb already exists and was not overwritten"
+      observable_files:
+        - path: "/work/existing.npb"
+          exists: true
+          exact_content_utf8: "keep-existing-combined-bytes"
+    because: "Under NTPK-IO-005 step 2 bullet 4 and NTPK-BUNDLE-005 item 1, bundle combine evaluates the --output destination guard before reading any --input file, so an existing /work/existing.npb without --overwrite fails with already_exists (exit 6) ahead of missing /work/does-not-exist.npb (which would otherwise fail with not_found, exit 3), while preserving /work/existing.npb untouched (NTPK-OPS-001)."
+
+  - id: version-workspace-free-ignores-invalid-flags-and-env
+    summary: "version runs without any workspace, accepts and ignores invalid shared flags including --workspace \"\" and NP_* environment variables, and prints CLI SemVer, core contract 0.1.0, bundle version 1, OS, and architecture."
+    illustrates:
+      - NTPK-UTIL-001
+      - NTPK-CLI-005
+      - NTPK-CLI-006
+      - NTPK-IO-002
+      - NTPK-IO-004
+    given:
+      cwd: "/work/empty-dir"
+      filesystem:
+        directories:
+          - "/work/empty-dir"
+      workspaces: []
+      env:
+        NP_WORKSPACE: "/nonexistent/corrupt/.np"
+        NP_PREFIX: "not-a-prefix"
+        NP_AUTHOR: "   "
+    when:
+      invocation:
+        argv:
+          - "nitpicking"
+          - "version"
+          - "--workspace"
+          - ""
+          - "--prefix"
+          - "123"
+          - "--author"
+          - "   "
+    then:
+      exit_status: 0
+      stderr_empty: true
+      stdout_text:
+        non_empty: true
+        valid_utf8: true
+        must_contain_substrings:
+          - "0.1.0"
+          - "1"
+        must_cover_topics:
+          - "displays the nitpicking CLI Semantic Versioning 2.0.0 version string"
+          - "displays the supported core contract version 0.1.0"
+          - "displays the supported canonical bundle format version integer 1"
+          - "displays the target operating system and processor architecture"
+    because: "Under NTPK-UTIL-001 and NTPK-CLI-005 item 3, nitpicking version never inspects a workspace and accepts and ignores all shared flags (explicitly including --workspace \"\" and otherwise invalid values) and NP_* variables without validation, exiting 0 with required CLI, core, bundle, and platform metadata on stdout."

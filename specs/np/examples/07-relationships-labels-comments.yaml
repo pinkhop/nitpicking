@@ -1,0 +1,863 @@
+metadata:
+  version: "0.1.0"
+  version_date: "2026-12-03"
+  status: "Draft"
+  specification:
+    title: "Nitpicking CLI (np) — Behavioral Specification"
+    location: "specs/np/SPEC.md"
+    version: "0.1.0"
+    version_date: "2026-12-03"
+
+examples:
+  - id: rel-add-blocks-on-claimed-ticket
+    summary: "Adding a blocks edge succeeds on a claimed ticket without a claim token, updates blocking state, and returns {}."
+    illustrates:
+      - NP-REL-001
+      - NP-IO-004
+    given:
+      cwd: "/work/repo"
+      workspaces:
+        - path: "/work/repo/.np"
+          prefix: "APP"
+          tickets:
+            - id: "APP-a0001"
+              title: "Blocker"
+              state: "open"
+              priority: "P1"
+              author: "alice"
+              created_at: "2026-12-01T08:00:00.000Z"
+              claim:
+                author: "agent-1"
+                token: "tok-a1"
+                claimed_at: "2026-12-01T08:05:00.000Z"
+            - id: "APP-b0001"
+              title: "Blocked target"
+              state: "open"
+              priority: "P2"
+              author: "alice"
+              created_at: "2026-12-01T08:10:00.000Z"
+      env:
+        NP_AUTHOR: "agent-2"
+    when:
+      invocation:
+        argv:
+          - "np"
+          - "rel"
+          - "add"
+          - "--source"
+          - "APP-a0001"
+          - "--type"
+          - "blocks"
+          - "--target"
+          - "APP-b0001"
+    then:
+      exit_status: 0
+      stderr_empty: true
+      stdout_json:
+        exact_object: {}
+      observable_workspace:
+        tickets:
+          - id: "APP-a0001"
+            blocks: ["APP-b0001"]
+          - id: "APP-b0001"
+            blocked_by: ["APP-a0001"]
+            ready: false
+            reasons_not_ready: ["blocked"]
+    because: "NP-REL-001 adds a directional blocks edge (APP-a0001 blocks APP-b0001) without requiring claims on either ticket and emits {}."
+
+  - id: rel-remove-absent-edge-idempotent-noop
+    summary: "Removing a relationship edge that does not exist succeeds idempotently with {} and zero durable mutations."
+    illustrates:
+      - NP-REL-002
+      - NP-IO-008
+    given:
+      cwd: "/work/repo"
+      workspaces:
+        - path: "/work/repo/.np"
+          prefix: "APP"
+          tickets:
+            - id: "APP-a0001"
+              title: "First"
+              state: "open"
+              priority: "P2"
+              author: "alice"
+              created_at: "2026-12-01T08:00:00.000Z"
+              history_length: 1
+            - id: "APP-b0001"
+              title: "Second"
+              state: "open"
+              priority: "P2"
+              author: "alice"
+              created_at: "2026-12-01T08:05:00.000Z"
+              history_length: 1
+      env:
+        NP_AUTHOR: "agent-1"
+    when:
+      invocation:
+        argv:
+          - "np"
+          - "rel"
+          - "remove"
+          - "--source"
+          - "APP-a0001"
+          - "--type"
+          - "related_to"
+          - "--target"
+          - "APP-b0001"
+    then:
+      exit_status: 0
+      stderr_empty: true
+      stdout_json:
+        exact_object: {}
+      observable_workspace:
+        tickets:
+          - id: "APP-a0001"
+            history_length: 1
+          - id: "APP-b0001"
+            history_length: 1
+    because: "NP-REL-002 and NP-IO-008 require removing an absent edge to succeed with exit 0, emit {}, and record zero CRDT mutations."
+
+  - id: rel-summary-hierarchies-dangling-cycle-blocking-and-related
+    summary: "np rel summary partitions hierarchies strictly over non-deleted vertices (keeping siblings sharing a dangling parent in separate components and setting root_ids to [] on cycles), blocking chains, and related clusters deterministically."
+    illustrates:
+      - NP-REL-003
+      - NP-IO-004
+    given:
+      cwd: "/work/repo"
+      workspaces:
+        - path: "/work/repo/.np"
+          prefix: "APP"
+          tickets:
+            - id: "APP-a0001"
+              title: "Dangling child 1"
+              state: "open"
+              priority: "P2"
+              author: "alice"
+              parent: "APP-de101"
+              blocked_by: ["APP-b0001"]
+              related_to: ["APP-s0001"]
+              created_at: "2026-12-01T08:00:00.000Z"
+            - id: "APP-b0001"
+              title: "Cycle node 1"
+              state: "open"
+              priority: "P2"
+              author: "alice"
+              parent: "APP-c0001"
+              created_at: "2026-12-01T08:05:00.000Z"
+            - id: "APP-c0001"
+              title: "Cycle node 2"
+              state: "open"
+              priority: "P2"
+              author: "alice"
+              parent: "APP-b0001"
+              created_at: "2026-12-01T08:10:00.000Z"
+            - id: "APP-d0001"
+              title: "Dangling child 2 sharing deleted parent"
+              state: "open"
+              priority: "P2"
+              author: "alice"
+              parent: "APP-de101"
+              created_at: "2026-12-01T08:12:00.000Z"
+            - id: "APP-s0001"
+              title: "Standalone leaf"
+              state: "open"
+              priority: "P2"
+              author: "alice"
+              parent: null
+              related_to: ["APP-a0001"]
+              created_at: "2026-12-01T08:15:00.000Z"
+          deleted_tickets:
+            - id: "APP-de101"
+      env: {}
+    when:
+      invocation:
+        argv: ["np", "rel", "summary"]
+    then:
+      exit_status: 0
+      stderr_empty: true
+      stdout_json:
+        exact_object:
+          hierarchies:
+            - root_ids: ["APP-a0001"]
+              member_ids: ["APP-a0001"]
+              edges:
+                - child_id: "APP-a0001"
+                  parent_id: "APP-de101"
+                  dangling: true
+              has_cycle: false
+              has_dangling_parent: true
+            - root_ids: []
+              member_ids: ["APP-b0001", "APP-c0001"]
+              edges:
+                - child_id: "APP-b0001"
+                  parent_id: "APP-c0001"
+                  dangling: false
+                - child_id: "APP-c0001"
+                  parent_id: "APP-b0001"
+                  dangling: false
+              has_cycle: true
+              has_dangling_parent: false
+            - root_ids: ["APP-d0001"]
+              member_ids: ["APP-d0001"]
+              edges:
+                - child_id: "APP-d0001"
+                  parent_id: "APP-de101"
+                  dangling: true
+              has_cycle: false
+              has_dangling_parent: true
+          blocking_chains:
+            - member_ids: ["APP-a0001", "APP-b0001"]
+              edges:
+                - blocked_id: "APP-a0001"
+                  blocker_id: "APP-b0001"
+              blocker_cycle: false
+          related_clusters:
+            - member_ids: ["APP-a0001", "APP-s0001"]
+    because: "NP-REL-003 omits standalone parentless leaf APP-s0001 from hierarchies, partitions non-deleted vertices strictly without traversing through deleted APP-de101 (so APP-a0001 and APP-d0001 form separate dangling-parent components), sets root_ids to [] on the parent cycle APP-b0001<->APP-c0001, and sorts all components, member_ids, and edges deterministically."
+
+  - id: rel-graph-canonical-nodes-and-sorted-edges
+    summary: "np rel graph emits sorted TicketSummary nodes (excluding dangling parent targets) and edges sorted by (edge_type, source_id, target_id) with canonical related_to pairs."
+    illustrates:
+      - NP-REL-004
+      - NP-IO-015
+    given:
+      cwd: "/work/repo"
+      workspaces:
+        - path: "/work/repo/.np"
+          prefix: "APP"
+          tickets:
+            - id: "APP-b0001"
+              title: "Second"
+              state: "open"
+              priority: "P2"
+              author: "alice"
+              parent: "APP-de101"
+              blocked_by: ["APP-a0001"]
+              related_to: ["APP-a0001"]
+              created_at: "2026-12-01T08:05:00.000Z"
+            - id: "APP-a0001"
+              title: "First"
+              state: "open"
+              priority: "P1"
+              author: "alice"
+              parent: null
+              related_to: ["APP-b0001"]
+              created_at: "2026-12-01T08:00:00.000Z"
+          deleted_tickets:
+            - id: "APP-de101"
+      env: {}
+    when:
+      invocation:
+        argv: ["np", "rel", "graph"]
+    then:
+      exit_status: 0
+      stderr_empty: true
+      stdout_json:
+        exact_object:
+          nodes:
+            - ticket_id: "APP-a0001"
+              title: "First"
+              priority: "P1"
+              state: "open"
+              ready: true
+              claimed: false
+            - ticket_id: "APP-b0001"
+              title: "Second"
+              priority: "P2"
+              state: "open"
+              ready: false
+              claimed: false
+          edges:
+            - edge_type: "blocked_by"
+              source_id: "APP-b0001"
+              target_id: "APP-a0001"
+              dangling: false
+            - edge_type: "parent"
+              source_id: "APP-b0001"
+              target_id: "APP-de101"
+              dangling: true
+            - edge_type: "related_to"
+              source_id: "APP-a0001"
+              target_id: "APP-b0001"
+              dangling: false
+    because: "NP-REL-004 sorts nodes by canonical ticket_id ascending without adding deleted dangling target APP-de101, sorts edges by (edge_type, source_id, target_id), marks the dangling parent edge dangling: true, and emits one canonical (APP-a0001, APP-b0001) related_to edge."
+
+  - id: rel-tree-compact-siblings-by-default
+    summary: "np rel tree collapses siblings along the ancestry path with expanded: false and children: [] while preserving their child_count."
+    illustrates:
+      - NP-REL-005
+      - NP-IO-014
+    given:
+      cwd: "/work/repo"
+      workspaces:
+        - path: "/work/repo/.np"
+          prefix: "APP"
+          tickets:
+            - id: "APP-r00t1"
+              title: "Root"
+              state: "open"
+              priority: "P1"
+              author: "alice"
+              parent: null
+              created_at: "2026-12-01T08:00:00.000Z"
+            - id: "APP-s1b01"
+              title: "Unexpanded sibling"
+              state: "open"
+              priority: "P1"
+              author: "alice"
+              parent: "APP-r00t1"
+              created_at: "2026-12-01T08:05:00.000Z"
+            - id: "APP-sc001"
+              title: "Sibling child 1"
+              state: "open"
+              priority: "P2"
+              author: "alice"
+              parent: "APP-s1b01"
+              created_at: "2026-12-01T08:06:00.000Z"
+            - id: "APP-sc002"
+              title: "Sibling child 2"
+              state: "closed"
+              priority: "P2"
+              author: "alice"
+              parent: "APP-s1b01"
+              created_at: "2026-12-01T08:07:00.000Z"
+            - id: "APP-f0c01"
+              title: "Focused branch"
+              state: "open"
+              priority: "P2"
+              author: "alice"
+              parent: "APP-r00t1"
+              created_at: "2026-12-01T08:10:00.000Z"
+            - id: "APP-1eaf1"
+              title: "Focused leaf"
+              state: "open"
+              priority: "P2"
+              author: "alice"
+              parent: "APP-f0c01"
+              created_at: "2026-12-01T08:15:00.000Z"
+      env: {}
+    when:
+      invocation:
+        argv: ["np", "rel", "tree", "--ticket", "APP-f0c01"]
+    then:
+      exit_status: 0
+      stderr_empty: true
+      stdout_json:
+        exact_object:
+          focused_id: "APP-f0c01"
+          dangling_parent_id: null
+          cycle_detected: false
+          expand_siblings: false
+          root:
+            ticket_id: "APP-r00t1"
+            title: "Root"
+            priority: "P1"
+            state: "open"
+            ready: false
+            claimed: false
+            child_count: 2
+            focused: false
+            expanded: true
+            children:
+              - ticket_id: "APP-s1b01"
+                title: "Unexpanded sibling"
+                priority: "P1"
+                state: "open"
+                ready: false
+                claimed: false
+                child_count: 2
+                focused: false
+                expanded: false
+                children: []
+              - ticket_id: "APP-f0c01"
+                title: "Focused branch"
+                priority: "P2"
+                state: "open"
+                ready: false
+                claimed: false
+                child_count: 1
+                focused: true
+                expanded: true
+                children:
+                  - ticket_id: "APP-1eaf1"
+                    title: "Focused leaf"
+                    priority: "P2"
+                    state: "open"
+                    ready: true
+                    claimed: false
+                    child_count: 0
+                    focused: false
+                    expanded: true
+                    children: []
+    because: "NP-REL-005 defaults expand_siblings to false, setting expanded: false and children: [] on sibling APP-s1b01 (despite child_count: 2), setting expanded: true on root, focused node, and focused descendants, and ordering children in default ticket order (P1 before P2)."
+
+  - id: rel-tree-cycle-detected-marks-nodes-expanded
+    summary: "When a parent cycle exists, np rel tree terminates safely with cycle_detected: true and expanded: true on cycle-terminated nodes."
+    illustrates:
+      - NP-REL-005
+    given:
+      cwd: "/work/repo"
+      workspaces:
+        - path: "/work/repo/.np"
+          prefix: "APP"
+          tickets:
+            - id: "APP-a0001"
+              title: "Cycle A"
+              state: "open"
+              priority: "P2"
+              author: "alice"
+              parent: "APP-b0001"
+              created_at: "2026-12-01T08:00:00.000Z"
+            - id: "APP-b0001"
+              title: "Cycle B"
+              state: "open"
+              priority: "P2"
+              author: "alice"
+              parent: "APP-a0001"
+              created_at: "2026-12-01T08:05:00.000Z"
+      env: {}
+    when:
+      invocation:
+        argv: ["np", "rel", "tree", "--ticket", "APP-a0001"]
+    then:
+      exit_status: 0
+      stderr_empty: true
+      stdout_json:
+        subset_object:
+          focused_id: "APP-a0001"
+          dangling_parent_id: null
+          cycle_detected: true
+          expand_siblings: false
+        all_nodes_have:
+          expanded: true
+    because: "NP-REL-005 item 2 specifies that cycle-terminated nodes whose cyclic child is already visited and omitted from children carry expanded: true alongside top-level cycle_detected: true."
+
+  - id: label-set-splits-on-first-colon
+    summary: "np label set splits --label on the first ASCII colon so values containing colons are preserved verbatim."
+    illustrates:
+      - NP-LABEL-001
+      - NP-IO-004
+    given:
+      cwd: "/work/repo"
+      workspaces:
+        - path: "/work/repo/.np"
+          prefix: "APP"
+          tickets:
+            - id: "APP-a1b2c"
+              title: "Ticket"
+              state: "open"
+              priority: "P2"
+              author: "alice"
+              labels: {}
+              created_at: "2026-12-01T08:00:00.000Z"
+      env:
+        NP_AUTHOR: "agent-1"
+    when:
+      invocation:
+        argv:
+          - "np"
+          - "label"
+          - "set"
+          - "--ticket"
+          - "APP-a1b2c"
+          - "--label"
+          - "ref:https://example.com/a:b"
+    then:
+      exit_status: 0
+      stderr_empty: true
+      stdout_json:
+        exact_object: {}
+      observable_workspace:
+        tickets:
+          - id: "APP-a1b2c"
+            labels:
+              ref: "https://example.com/a:b"
+    because: "NP-LABEL-001 splits --label strictly on the first ASCII colon, preserving subsequent colons inside the label value."
+
+  - id: label-set-reserved-np-prefix-rejected
+    summary: "Attaching a label whose key starts with reserved prefix np- (ASCII case-insensitively) fails with validation_error (exit 2)."
+    illustrates:
+      - NP-LABEL-001
+      - NP-IO-006
+    given:
+      cwd: "/work/repo"
+      workspaces:
+        - path: "/work/repo/.np"
+          prefix: "APP"
+          tickets:
+            - id: "APP-a1b2c"
+              title: "Ticket"
+              state: "open"
+              priority: "P2"
+              author: "alice"
+              labels: {}
+              created_at: "2026-12-01T08:00:00.000Z"
+      env:
+        NP_AUTHOR: "agent-1"
+    when:
+      invocation:
+        argv:
+          - "np"
+          - "label"
+          - "set"
+          - "--ticket"
+          - "APP-a1b2c"
+          - "--label"
+          - "NP-internal:true"
+    then:
+      exit_status: 2
+      stdout_empty: true
+      stderr_json:
+        category: "validation_error"
+        title:
+          non_empty_string: true
+        detail:
+          non_empty_string: true
+        exit_code: 2
+      observable_workspace:
+        tickets:
+          - id: "APP-a1b2c"
+            labels: {}
+    because: "NP-LABEL-001 delegates to SetLabel (CORE-TICKET-021), which reserves the np- key prefix case-insensitively and rejects it with validation_error (exit 2)."
+
+  - id: label-remove-ascii-case-insensitive
+    summary: "np label remove matches existing label keys ASCII case-insensitively and returns {}."
+    illustrates:
+      - NP-LABEL-002
+      - NP-IO-004
+    given:
+      cwd: "/work/repo"
+      workspaces:
+        - path: "/work/repo/.np"
+          prefix: "APP"
+          tickets:
+            - id: "APP-a1b2c"
+              title: "Labeled ticket"
+              state: "open"
+              priority: "P2"
+              author: "alice"
+              labels:
+                Area: "auth"
+                kind: "bug"
+              created_at: "2026-12-01T08:00:00.000Z"
+      env:
+        NP_AUTHOR: "agent-1"
+    when:
+      invocation:
+        argv: ["np", "label", "remove", "--ticket", "APP-a1b2c", "--key", "area"]
+    then:
+      exit_status: 0
+      stderr_empty: true
+      stdout_json:
+        exact_object: {}
+      observable_workspace:
+        tickets:
+          - id: "APP-a1b2c"
+            labels:
+              kind: "bug"
+    because: "NP-LABEL-002 matches --key ASCII case-insensitively against stored key Area, removes it without requiring a claim, and emits {}."
+
+  - id: label-remove-absent-key-idempotent-noop
+    summary: "Removing a label key that is absent on a ticket succeeds idempotently with {} and appends zero durable mutations."
+    illustrates:
+      - NP-LABEL-002
+      - NP-IO-008
+    given:
+      cwd: "/work/repo"
+      workspaces:
+        - path: "/work/repo/.np"
+          prefix: "APP"
+          tickets:
+            - id: "APP-a1b2c"
+              title: "Ticket without area label"
+              state: "open"
+              priority: "P2"
+              author: "alice"
+              labels: {}
+              created_at: "2026-12-01T08:00:00.000Z"
+              history_length: 1
+      env:
+        NP_AUTHOR: "agent-1"
+    when:
+      invocation:
+        argv: ["np", "label", "remove", "--ticket", "APP-a1b2c", "--key", "area"]
+    then:
+      exit_status: 0
+      stderr_empty: true
+      stdout_json:
+        exact_object: {}
+      observable_workspace:
+        tickets:
+          - id: "APP-a1b2c"
+            labels: {}
+            history_length: 1
+    because: "NP-LABEL-002 and NP-IO-008 require removing an absent label key to succeed with exit 0, emit {}, and cause zero durable CRDT mutations."
+
+  - id: label-propagate-overwrites-differing-and-skips-matching-descendants
+    summary: "np label propagate copies the parent's label to descendants with missing or differing values, skips matching descendants, and returns sorted updated_ids and skipped_ids."
+    illustrates:
+      - NP-LABEL-003
+      - NP-IO-004
+    given:
+      cwd: "/work/repo"
+      workspaces:
+        - path: "/work/repo/.np"
+          prefix: "APP"
+          tickets:
+            - id: "APP-p0001"
+              title: "Parent"
+              state: "open"
+              priority: "P1"
+              author: "alice"
+              parent: null
+              labels:
+                Release: "v2"
+              created_at: "2026-12-01T08:00:00.000Z"
+            - id: "APP-c0001"
+              title: "Child missing label"
+              state: "open"
+              priority: "P2"
+              author: "alice"
+              parent: "APP-p0001"
+              labels: {}
+              created_at: "2026-12-01T08:05:00.000Z"
+            - id: "APP-c0002"
+              title: "Child differing value"
+              state: "open"
+              priority: "P2"
+              author: "alice"
+              parent: "APP-p0001"
+              labels:
+                release: "v1"
+              created_at: "2026-12-01T08:06:00.000Z"
+            - id: "APP-c0003"
+              title: "Child already matching with key-case variant"
+              state: "open"
+              priority: "P2"
+              author: "alice"
+              parent: "APP-p0001"
+              labels:
+                release: "v2"
+              created_at: "2026-12-01T08:07:00.000Z"
+      env:
+        NP_AUTHOR: "agent-1"
+    when:
+      invocation:
+        argv: ["np", "label", "propagate", "--ticket", "APP-p0001", "--key", "release"]
+    then:
+      exit_status: 0
+      stderr_empty: true
+      stdout_json:
+        exact_object:
+          updated_ids: ["APP-c0001", "APP-c0002"]
+          skipped_ids: ["APP-c0003"]
+      observable_workspace:
+        tickets:
+          - id: "APP-c0001"
+            labels:
+              Release: "v2"
+          - id: "APP-c0002"
+            labels:
+              Release: "v2"
+          - id: "APP-c0003"
+            labels:
+              release: "v2"
+    because: "NP-LABEL-003 matches Release on APP-p0001 ASCII case-insensitively, updates APP-c0001 (missing) and APP-c0002 (overwriting v1 with v2), skips APP-c0003 (already matching value v2 under key-case variant release), and sorts both arrays ascending."
+
+  - id: label-list-folded-keys-and-frequency-order
+    summary: "np label list folds ASCII keys to lowercase ascending and orders each key's values by count descending then value ascending."
+    illustrates:
+      - NP-LABEL-004
+      - NP-IO-004
+    given:
+      cwd: "/work/repo"
+      workspaces:
+        - path: "/work/repo/.np"
+          prefix: "APP"
+          tickets:
+            - id: "APP-t0001"
+              title: "T1"
+              state: "open"
+              priority: "P2"
+              author: "alice"
+              labels:
+                Area: "cli"
+                kind: "bug"
+              created_at: "2026-12-01T08:00:00.000Z"
+            - id: "APP-t0002"
+              title: "T2"
+              state: "open"
+              priority: "P2"
+              author: "alice"
+              labels:
+                area: "api"
+                kind: "bug"
+              created_at: "2026-12-01T08:01:00.000Z"
+            - id: "APP-t0003"
+              title: "T3"
+              state: "closed"
+              priority: "P2"
+              author: "alice"
+              labels:
+                area: "cli"
+                kind: "docs"
+              created_at: "2026-12-01T08:02:00.000Z"
+      env: {}
+    when:
+      invocation:
+        argv: ["np", "label", "list"]
+    then:
+      exit_status: 0
+      stderr_empty: true
+      stdout_json:
+        exact_array:
+          - key: "area"
+            values:
+              - value: "cli"
+                count: 2
+              - value: "api"
+                count: 1
+          - key: "kind"
+            values:
+              - value: "bug"
+                count: 2
+              - value: "docs"
+                count: 1
+    because: "NP-LABEL-004 aggregates Area and area under lowercase key area, orders keys ascending (area, kind), and sorts values by (count desc, value asc)."
+
+  - id: comment-add-on-closed-claimed-ticket-returns-minimal-receipt
+    summary: "Adding a comment to a closed, claimed ticket succeeds without a claim token and returns strictly comment_id and created_at."
+    illustrates:
+      - NP-COMMENT-001
+      - NP-IO-010
+    given:
+      cwd: "/work/repo"
+      workspaces:
+        - path: "/work/repo/.np"
+          prefix: "APP"
+          tickets:
+            - id: "APP-a1b2c"
+              title: "Closed claimed ticket"
+              state: "closed"
+              priority: "P2"
+              author: "alice"
+              created_at: "2026-12-01T08:00:00.000Z"
+              claim:
+                author: "agent-1"
+                token: "tok-a1"
+                claimed_at: "2026-12-01T08:05:00.000Z"
+              comments: []
+      env:
+        NP_AUTHOR: "agent-2"
+      stdin:
+        utf8: '{"body":"Verified fix in staging environment."}'
+    when:
+      invocation:
+        argv: ["np", "comment", "add", "--ticket", "APP-a1b2c"]
+    then:
+      exit_status: 0
+      stderr_empty: true
+      stdout_json:
+        exact_keys: ["comment_id", "created_at"]
+        field_constraints:
+          comment_id:
+            non_empty_string: true
+          created_at:
+            rfc3339_utc_ms: true
+      observable_workspace:
+        tickets:
+          - id: "APP-a1b2c"
+            comments_contains:
+              author: "agent-2"
+              body: "Verified fix in staging environment."
+    because: "NP-COMMENT-001 permits appending comments to open, deferred, or closed tickets without requiring a claim and emits only comment_id and created_at without echoing ticket_id or author."
+
+  - id: comment-search-scoped-and-unknown-parent-fails-not-found
+    summary: "np comment search treats --parent as an explicit resource scope and fails with not_found (exit 3) when the parent ID does not exist."
+    illustrates:
+      - NP-COMMENT-002
+      - NP-IO-005
+      - NP-IO-006
+    given:
+      cwd: "/work/repo"
+      workspaces:
+        - path: "/work/repo/.np"
+          prefix: "APP"
+          tickets:
+            - id: "APP-a1b2c"
+              title: "Existing ticket"
+              state: "open"
+              priority: "P2"
+              author: "alice"
+              created_at: "2026-12-01T08:00:00.000Z"
+              comments:
+                - comment_id: "cmt-1"
+                  author: "bob"
+                  body: "Retried query."
+                  created_at: "2026-12-01T08:10:00.000Z"
+      env: {}
+    when:
+      invocation:
+        argv: ["np", "comment", "search", "--query", "Retried", "--parent", "APP-zzzzz"]
+    then:
+      exit_status: 3
+      stdout_empty: true
+      stderr_json:
+        category: "not_found"
+        title:
+          non_empty_string: true
+        detail:
+          non_empty_string: true
+        exit_code: 3
+    because: "NP-COMMENT-002 item 2 requires failing with not_found (exit 3) whenever an explicitly supplied --ticket, --parent, --tree, or --related-to scope ID does not exist or is deleted — contrasting with query list --parent (NP-QUERY-001)."
+
+  - id: comment-search-comment-author-independent-of-env-author
+    summary: "np comment search filters strictly by --comment-author and ignores NP_AUTHOR."
+    illustrates:
+      - NP-COMMENT-002
+      - NP-CLI-006
+    given:
+      cwd: "/work/repo"
+      workspaces:
+        - path: "/work/repo/.np"
+          prefix: "APP"
+          tickets:
+            - id: "APP-a1b2c"
+              title: "Ticket with two comments"
+              state: "open"
+              priority: "P2"
+              author: "alice"
+              created_at: "2026-12-01T08:00:00.000Z"
+              comments:
+                - comment_id: "cmt-1"
+                  author: "bob"
+                  body: "Reproduced deadlock."
+                  created_at: "2026-12-01T08:10:00.000Z"
+                - comment_id: "cmt-2"
+                  author: "carol"
+                  body: "Reproduced deadlock on retry."
+                  created_at: "2026-12-01T08:20:00.000Z"
+      env:
+        NP_AUTHOR: "carol"
+    when:
+      invocation:
+        argv:
+          - "np"
+          - "comment"
+          - "search"
+          - "--query"
+          - "deadlock"
+          - "--comment-author"
+          - "bob"
+    then:
+      exit_status: 0
+      stderr_empty: true
+      stdout_json:
+        exact_array:
+          - ticket_id: "APP-a1b2c"
+            comment:
+              comment_id: "cmt-1"
+              author: "bob"
+              body: "Reproduced deadlock."
+              created_at: "2026-12-01T08:10:00.000Z"
+    because: "NP-COMMENT-002 item 1 filters strictly by --comment-author (bob) while ignoring NP_AUTHOR (carol) per NP-CLI-006."

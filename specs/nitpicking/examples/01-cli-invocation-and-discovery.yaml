@@ -1,0 +1,896 @@
+metadata:
+  version: "0.1.0"
+  version_date: "2026-12-04"
+  status: "Draft"
+  specification:
+    title: "Nitpicking Human-Oriented CLI (nitpicking) — Behavioral Specification"
+    location: "specs/nitpicking/SPEC.md"
+    version: "0.1.0"
+    version_date: "2026-12-04"
+
+examples:
+  - id: cli-bare-invocation-orientation
+    summary: "Invoking bare nitpicking with zero arguments and zero flags prints concise human-readable operator orientation and exits 0 without a workspace while ignoring invalid NP_* environment variables."
+    illustrates:
+      - NTPK-CLI-001
+      - NTPK-CLI-005
+      - NTPK-IO-002
+      - NTPK-IO-004
+    given:
+      cwd: "/work/empty-dir"
+      filesystem:
+        directories:
+          - "/work/empty-dir"
+        note: "No .np directory exists in /work/empty-dir or any ancestor directory."
+      env:
+        NP_WORKSPACE: "/nonexistent/broken"
+        NP_PREFIX: "bad!"
+        NP_AUTHOR: "   "
+    when:
+      invocation:
+        argv: ["nitpicking"]
+    then:
+      exit_status: 0
+      stderr_empty: true
+      stdout_text:
+        non_empty: true
+        valid_utf8: true
+        must_cover_topics:
+          - "role as the human-oriented CLI over local .np/ workspaces"
+          - "flag-only invocation convention with no positional arguments"
+          - "instructions to inspect nitpicking --help and nitpicking <group> <subcommand> --help for command syntax and safety flags"
+        must_contain_substrings:
+          - "ready"
+          - "ticket"
+          - "state"
+          - "claim"
+          - "query"
+          - "rel"
+          - "workspace"
+          - "bundle"
+          - "version"
+          - "--workspace"
+          - "NP_WORKSPACE"
+          - "--prefix"
+          - "NP_PREFIX"
+          - "--author"
+          - "NP_AUTHOR"
+    because: "NTPK-CLI-001 and NTPK-CLI-005 item 3 require bare nitpicking to emit concise human-readable operator orientation covering all 9 top-level entries, all 3 shared flags and environment variables, flag-only invocation, and --help instructions with exit 0 without a workspace and without validating NP_* environment variables."
+
+  - id: cli-leaf-help-bundle-combine
+    summary: "Passing --help on bundle combine succeeds without a workspace or required flags, ignoring invalid NP_* env vars and displaying accepted-and-ignored shared flags and --no-overwrite."
+    illustrates:
+      - NTPK-CLI-002
+      - NTPK-CLI-004
+      - NTPK-CLI-005
+      - NTPK-CLI-011
+      - NTPK-BUNDLE-005
+      - NTPK-IO-002
+    given:
+      cwd: "/work/empty-dir"
+      filesystem:
+        directories:
+          - "/work/empty-dir"
+        note: "No .np directory exists in /work/empty-dir or any ancestor directory."
+      env:
+        NP_WORKSPACE: "/nonexistent/broken"
+        NP_PREFIX: "bad!"
+        NP_AUTHOR: "   "
+    when:
+      invocation:
+        argv: ["nitpicking", "bundle", "combine", "--help"]
+    then:
+      exit_status: 0
+      stderr_empty: true
+      stdout_text:
+        non_empty: true
+        valid_utf8: true
+        must_mention_flags:
+          - "--input"
+          - "--output"
+          - "--overwrite"
+          - "--no-overwrite"
+          - "--workspace"
+          - "--prefix"
+          - "--author"
+    because: "NTPK-CLI-002 requires --help on any leaf command to exit 0 without a workspace, missing required flags (--input, --output), or validating NP_* env vars; NTPK-CLI-004 requires listing every accepted shared flag (including accepted-and-ignored shared flags on bundle combine) and the --no-overwrite form."
+
+  - id: cli-leaf-help-workspace-init-short-flag
+    summary: "Passing -h on workspace init succeeds without a workspace or --prefix, lists --prefix, --workspace, and accepted-and-ignored --author, and creates nothing."
+    illustrates:
+      - NTPK-CLI-002
+      - NTPK-CLI-004
+      - NTPK-CLI-005
+      - NTPK-WS-001
+      - NTPK-IO-002
+    given:
+      cwd: "/work/empty-dir"
+      filesystem:
+        directories:
+          - "/work/empty-dir"
+        note: "No .np directory exists in /work/empty-dir or any ancestor directory."
+      env:
+        NP_WORKSPACE: "/nonexistent/broken"
+        NP_PREFIX: "bad!"
+        NP_AUTHOR: "   "
+    when:
+      invocation:
+        argv: ["nitpicking", "workspace", "init", "-h"]
+    then:
+      exit_status: 0
+      stderr_empty: true
+      stdout_text:
+        non_empty: true
+        valid_utf8: true
+        must_mention_flags:
+          - "--prefix"
+          - "--workspace"
+          - "--author"
+      observable_files:
+        - path: "/work/empty-dir/.np"
+          exists: false
+    because: "NTPK-CLI-002 requires -h to display help without requiring --prefix or mutating state while ignoring NP_* env vars; NTPK-CLI-004, NTPK-CLI-005, and NTPK-WS-001 require workspace init help to show all three shared flags (--prefix, --workspace, and accepted-and-ignored --author)."
+
+  - id: cli-group-bare-invocation-bundle
+    summary: "Invoking bare nitpicking bundle with zero subcommands and zero flags prints plain-text group help listing all four bundle subcommands and exits 0."
+    illustrates:
+      - NTPK-CLI-002
+      - NTPK-CLI-004
+      - NTPK-CLI-005
+      - NTPK-BUNDLE-001
+      - NTPK-IO-002
+    given:
+      cwd: "/work/empty-dir"
+      filesystem:
+        directories:
+          - "/work/empty-dir"
+        note: "No .np directory exists in /work/empty-dir or any ancestor directory."
+      env:
+        NP_WORKSPACE: "/nonexistent/broken"
+        NP_PREFIX: "bad!"
+        NP_AUTHOR: "   "
+    when:
+      invocation:
+        argv: ["nitpicking", "bundle"]
+    then:
+      exit_status: 0
+      stderr_empty: true
+      stdout_text:
+        non_empty: true
+        valid_utf8: true
+        must_mention_subcommands:
+          - "create"
+          - "restore"
+          - "merge"
+          - "combine"
+    because: "NTPK-CLI-002 requires invoking a command group with zero subcommands and zero flags to print that group's help to stdout and exit 0 while ignoring NP_* env vars, and NTPK-CLI-004 requires every subcommand to appear."
+
+  - id: cli-shared-flag-without-subcommand-rejected
+    summary: "Passing a shared flag at root level with no subcommand does not run bare orientation and fails with validation_error (exit 2)."
+    illustrates:
+      - NTPK-CLI-003
+      - NTPK-IO-003
+      - NTPK-IO-004
+      - NTPK-IO-005
+    given:
+      cwd: "/work/repo"
+      workspaces:
+        - path: "/work/repo/.np"
+          prefix: "APP"
+      env: {}
+    when:
+      invocation:
+        argv: ["nitpicking", "--workspace", "/work/repo"]
+    then:
+      exit_status: 2
+      stdout_empty: true
+      stderr_text:
+        non_empty: true
+        valid_utf8: true
+    because: "NTPK-CLI-003 prohibits shared flags without a subcommand from falling through to bare orientation and requires exiting 2 with empty stdout and a human-readable error on stderr."
+
+  - id: cli-positional-argument-rejected
+    summary: "Passing a positional ticket ID to a leaf command violates flag-only grammar and fails with validation_error (exit 2)."
+    illustrates:
+      - NTPK-CLI-003
+      - NTPK-IO-003
+      - NTPK-IO-004
+      - NTPK-IO-005
+    given:
+      cwd: "/work/repo"
+      workspaces:
+        - path: "/work/repo/.np"
+          prefix: "APP"
+          tickets:
+            - id: "APP-a0001"
+              title: "Existing ticket"
+              state: "open"
+              priority: "P2"
+              author: "alice"
+              created_at: "2026-12-01T09:00:00.000Z"
+      env: {}
+    when:
+      invocation:
+        argv: ["nitpicking", "ticket", "show", "APP-a0001"]
+    then:
+      exit_status: 2
+      stdout_empty: true
+      stderr_text:
+        non_empty: true
+        valid_utf8: true
+    because: "NTPK-CLI-003 enforces flag-only leaf commands; passing APP-a0001 positionally instead of --ticket APP-a0001 must fail with exit 2 and empty stdout."
+
+  - id: cli-shared-flag-precedence-and-empty-env-unset
+    summary: "Explicit CLI --workspace overrides NP_WORKSPACE, empty NP_PREFIX is treated as unset, and invalid --author / NP_AUTHOR are accepted and ignored without validation on read-only query list."
+    illustrates:
+      - NTPK-CLI-005
+      - NTPK-CLI-006
+      - NTPK-CLI-007
+      - NTPK-QUERY-001
+      - NTPK-IO-002
+    given:
+      cwd: "/work/repo-a"
+      workspaces:
+        - path: "/work/repo-a/.np"
+          prefix: "AAA"
+          tickets:
+            - id: "AAA-a0001"
+              title: "Repo A ticket"
+              state: "open"
+              priority: "P2"
+              author: "alice"
+              created_at: "2026-12-01T09:00:00.000Z"
+        - path: "/work/repo-b/.np"
+          prefix: "BBB"
+          tickets:
+            - id: "BBB-b0001"
+              title: "Repo B ticket"
+              state: "open"
+              priority: "P1"
+              author: "bob"
+              created_at: "2026-12-01T09:05:00.000Z"
+      env:
+        NP_WORKSPACE: "/work/repo-a"
+        NP_PREFIX: ""
+        NP_AUTHOR: "   "
+    when:
+      invocation:
+        argv: ["nitpicking", "query", "list", "--workspace", "/work/repo-b", "--author", ""]
+    then:
+      exit_status: 0
+      stderr_empty: true
+      stdout_text:
+        non_empty: true
+        valid_utf8: true
+        must_contain_substrings:
+          - "BBB-b0001"
+          - "Repo B ticket"
+        must_not_contain_substrings:
+          - "AAA-a0001"
+    because: "NTPK-CLI-005 item 2 gives CLI --workspace precedence over NP_WORKSPACE and treats empty-string NP_PREFIX as unset; NTPK-CLI-006 item 2 requires read-only commands such as query list to accept and ignore --author and NP_AUTHOR without validation and without applying them as query filters."
+
+  - id: cli-empty-workspace-cli-flag-rejected-before-discovery
+    summary: "Passing an explicitly empty CLI --workspace \"\" on a workspace-operating command fails with validation_error (exit 2) before workspace discovery."
+    illustrates:
+      - NTPK-CLI-005
+      - NTPK-IO-003
+      - NTPK-IO-004
+      - NTPK-IO-005
+    given:
+      cwd: "/work/repo"
+      workspaces:
+        - path: "/work/repo/.np"
+          prefix: "APP"
+          tickets:
+            - id: "APP-a0001"
+              title: "Ready task"
+              state: "open"
+              priority: "P2"
+              author: "alice"
+              created_at: "2026-12-01T09:00:00.000Z"
+      env:
+        NP_WORKSPACE: "/work/repo"
+    when:
+      invocation:
+        argv: ["nitpicking", "ready", "--workspace", ""]
+    then:
+      exit_status: 2
+      stdout_empty: true
+      stderr_text:
+        non_empty: true
+        valid_utf8: true
+    because: "Unlike an empty NP_WORKSPACE environment variable (which is treated as unset), NTPK-CLI-005 item 2 and NTPK-IO-005 step 1 require an explicitly empty CLI --workspace \"\" on any executable command other than bundle combine and version to fail with validation_error (exit 2) before discovery rather than falling back to NP_WORKSPACE or cwd."
+
+  - id: cli-workspace-init-honors-env-prefix-and-workspace
+    summary: "workspace init reads NP_PREFIX and NP_WORKSPACE (including a path ending in /.np) to initialize the target workspace cleanly while ignoring invalid NP_AUTHOR."
+    illustrates:
+      - NTPK-CLI-005
+      - NTPK-CLI-006
+      - NTPK-WS-001
+      - NTPK-IO-002
+      - NTPK-IO-004
+    given:
+      cwd: "/work/other-dir"
+      filesystem:
+        directories:
+          - "/work/other-dir"
+          - "/work/target-project"
+      env:
+        NP_PREFIX: "APP"
+        NP_WORKSPACE: "/work/target-project/.np"
+        NP_AUTHOR: "   "
+    when:
+      invocation:
+        argv: ["nitpicking", "workspace", "init"]
+    then:
+      exit_status: 0
+      stderr_empty: true
+      stdout_text:
+        non_empty: true
+        valid_utf8: true
+        must_contain_substrings:
+          - "/work/target-project/.np"
+          - "APP"
+        must_cover_topics:
+          - "reports the canonical absolute path /work/target-project/.np, permanent prefix APP, and generated workspace replica_id"
+      observable_files:
+        - path: "/work/other-dir/.np"
+          exists: false
+      observable_workspace:
+        path: "/work/target-project/.np"
+        prefix: "APP"
+        initialized: true
+    because: "NTPK-CLI-005 and NTPK-WS-001 allow workspace init to read its required prefix from NP_PREFIX and its target directory from NP_WORKSPACE (treating a trailing /.np segment as its parent project directory so /work/target-project/.np initializes /work/target-project/.np), while NTPK-CLI-006 item 2 ignores invalid NP_AUTHOR without validation."
+
+  - id: cli-workspace-init-missing-prefix-and-env-rejected
+    summary: "workspace init with neither --prefix nor NP_PREFIX set fails with validation_error (exit 2) before touching the filesystem."
+    illustrates:
+      - NTPK-CLI-005
+      - NTPK-WS-001
+      - NTPK-IO-003
+      - NTPK-IO-004
+      - NTPK-IO-005
+      - NTPK-OPS-001
+    given:
+      cwd: "/work/new-project"
+      filesystem:
+        directories:
+          - "/work/new-project"
+      env: {}
+    when:
+      invocation:
+        argv: ["nitpicking", "workspace", "init"]
+    then:
+      exit_status: 2
+      stdout_empty: true
+      stderr_text:
+        non_empty: true
+        valid_utf8: true
+      observable_files:
+        - path: "/work/new-project/.np"
+          exists: false
+    because: "NTPK-WS-001 and NTPK-IO-005 step 1 require a valid prefix supplied via --prefix or NP_PREFIX on workspace init, failing with validation_error (exit 2) before inspecting or modifying the filesystem when neither is set."
+
+  - id: cli-author-required-on-ticket-delete-before-discovery
+    summary: "Durable-mutating ticket delete fails with validation_error (exit 2) before workspace discovery when --author is absent and NP_AUTHOR is invalid."
+    illustrates:
+      - NTPK-CLI-006
+      - NTPK-TICKET-002
+      - NTPK-IO-003
+      - NTPK-IO-004
+      - NTPK-IO-005
+    given:
+      cwd: "/work/empty-dir"
+      filesystem:
+        directories:
+          - "/work/empty-dir"
+        note: "No .np directory exists in /work/empty-dir or any ancestor directory."
+      env:
+        NP_AUTHOR: "   "
+    when:
+      invocation:
+        argv: ["nitpicking", "ticket", "delete", "--ticket", "APP-a0001"]
+    then:
+      exit_status: 2
+      stdout_empty: true
+      stderr_text:
+        non_empty: true
+        valid_utf8: true
+    because: "NTPK-CLI-006 item 1 and NTPK-IO-005 step 1 require ticket delete to validate caller identity (--author / NP_AUTHOR per CORE-TYPE-010) before workspace discovery, producing exit 2 rather than exit 3 (not_found) for the absent workspace."
+
+  - id: cli-prefix-aware-upward-discovery-from-ticket-id
+    summary: "With empty NP_WORKSPACE treated as unset, upward discovery infers the prefix from --ticket and skips an inner different-prefix .np/ workspace to find the outer matching workspace."
+    illustrates:
+      - NTPK-CLI-005
+      - NTPK-CLI-007
+      - NTPK-TICKET-001
+      - NTPK-IO-002
+    given:
+      cwd: "/work/monorepo/subservice/src"
+      filesystem:
+        directories:
+          - "/work/monorepo/subservice/src"
+      workspaces:
+        - path: "/work/monorepo/subservice/.np"
+          prefix: "SUB"
+          tickets:
+            - id: "SUB-a0001"
+              title: "Inner subservice ticket"
+              state: "open"
+              priority: "P2"
+              author: "alice"
+              created_at: "2026-12-01T08:00:00.000Z"
+        - path: "/work/monorepo/.np"
+          prefix: "MONO"
+          tickets:
+            - id: "MONO-a0001"
+              title: "Outer monorepo ticket"
+              state: "open"
+              priority: "P1"
+              author: "bob"
+              created_at: "2026-12-01T09:00:00.000Z"
+      env:
+        NP_WORKSPACE: ""
+    when:
+      invocation:
+        argv: ["nitpicking", "ticket", "show", "--ticket", "MONO-a0001"]
+    then:
+      exit_status: 0
+      stderr_empty: true
+      stdout_text:
+        non_empty: true
+        valid_utf8: true
+        must_contain_substrings:
+          - "MONO-a0001"
+          - "Outer monorepo ticket"
+          - "P1"
+          - "open"
+        must_not_contain_substrings:
+          - "SUB-a0001"
+    because: "NTPK-CLI-005 item 2 treats empty NP_WORKSPACE as unset so upward traversal runs, and NTPK-CLI-007 item 3 extracts prefix MONO from --ticket MONO-a0001 so DiscoverWorkspace skips the readable inner SUB workspace and resolves /work/monorepo/.np."
+
+  - id: cli-explicit-prefix-conflicts-with-ticket-before-discovery
+    summary: "An explicit --prefix conflicting with --ticket fails with prefix_mismatch (exit 5) before workspace discovery, naming both prefixes on stderr."
+    illustrates:
+      - NTPK-CLI-007
+      - NTPK-IO-003
+      - NTPK-IO-004
+      - NTPK-IO-005
+    given:
+      cwd: "/work/empty-dir"
+      filesystem:
+        directories:
+          - "/work/empty-dir"
+        note: "No .np directory exists in /work/empty-dir or any ancestor directory."
+      env: {}
+    when:
+      invocation:
+        argv: ["nitpicking", "ticket", "show", "--prefix", "OPS", "--ticket", "APP-a0001"]
+    then:
+      exit_status: 5
+      stdout_empty: true
+      stderr_text:
+        non_empty: true
+        valid_utf8: true
+        must_contain_substrings:
+          - "OPS"
+          - "APP"
+    because: "NTPK-CLI-007 item 2 and NTPK-IO-005 step 2 check consistency between explicit --prefix and supplied --ticket before DiscoverWorkspace runs, failing with exit 5 (rather than exit 3 for the missing workspace) and reporting both expected and actual prefixes per NTPK-IO-003."
+
+  - id: cli-bundle-merge-discovers-nearest-workspace-not-bundle-header
+    summary: "bundle merge resolves the nearest .np/ workspace rather than inferring a discovery prefix from the bundle header, failing with prefix_mismatch (exit 5) without touching either workspace."
+    illustrates:
+      - NTPK-CLI-007
+      - NTPK-BUNDLE-004
+      - NTPK-IO-003
+      - NTPK-IO-004
+      - NTPK-IO-005
+      - NTPK-OPS-001
+    given:
+      cwd: "/work/monorepo/subservice"
+      workspaces:
+        - path: "/work/monorepo/subservice/.np"
+          prefix: "SUB"
+          tickets:
+            - id: "SUB-a0001"
+              title: "Inner subservice ticket"
+              state: "open"
+              priority: "P2"
+              author: "alice"
+              created_at: "2026-12-01T08:00:00.000Z"
+        - path: "/work/monorepo/.np"
+          prefix: "MONO"
+          tickets:
+            - id: "MONO-a0001"
+              title: "Outer monorepo ticket"
+              state: "open"
+              priority: "P2"
+              author: "alice"
+              created_at: "2026-12-01T08:00:00.000Z"
+      bundles:
+        - path: "/work/mono-update.npb"
+          format: "bundle-format/v1"
+          bundle_version: 1
+          prefix: "MONO"
+          operations:
+            - op_id: "op-mono-create-b"
+              causal_parent: null
+              replica_id: "rep-remote"
+              hlc: [1796115600000, 0]
+              wall_time: "2026-12-01T09:00:00.000Z"
+              author: "bob"
+              ticket_id: "MONO-b0002"
+              op_type: "ticket_create"
+              payload:
+                title: "Incoming monorepo ticket"
+                description: ""
+                acceptance_criteria: ""
+                priority: "P2"
+                state: "open"
+                parent: null
+      env: {}
+    when:
+      invocation:
+        argv: ["nitpicking", "bundle", "merge", "--input", "/work/mono-update.npb"]
+    then:
+      exit_status: 5
+      stdout_empty: true
+      stderr_text:
+        non_empty: true
+        valid_utf8: true
+        must_contain_substrings:
+          - "SUB"
+          - "MONO"
+      observable_workspaces:
+        - path: "/work/monorepo/subservice/.np"
+          prefix: "SUB"
+          unchanged: true
+          visible_ticket_ids: ["SUB-a0001"]
+        - path: "/work/monorepo/.np"
+          prefix: "MONO"
+          unchanged: true
+          visible_ticket_ids: ["MONO-a0001"]
+    because: "NTPK-CLI-007 item 4 and NTPK-BUNDLE-004 prohibit bundle merge (and bundle restore) from inferring a discovery prefix from the incoming bundle header; upward discovery selects the nearest workspace (/work/monorepo/subservice/.np with prefix SUB), then fails with prefix_mismatch (exit 5) rather than jumping upward to /work/monorepo/.np."
+
+  - id: cli-explicit-workspace-missing-no-upward-fallback
+    summary: "Passing an explicit --workspace pointing to a directory with no .np/ fails with not_found (exit 3) without falling back to upward discovery of a parent workspace."
+    illustrates:
+      - NTPK-CLI-007
+      - NTPK-IO-003
+      - NTPK-IO-004
+      - NTPK-IO-005
+    given:
+      cwd: "/work/repo/empty-sub"
+      filesystem:
+        directories:
+          - "/work/repo/empty-sub"
+        note: "No .np directory exists directly under /work/repo/empty-sub."
+      workspaces:
+        - path: "/work/repo/.np"
+          prefix: "APP"
+          tickets:
+            - id: "APP-a0001"
+              title: "Parent workspace ready ticket"
+              state: "open"
+              priority: "P2"
+              author: "alice"
+              created_at: "2026-12-01T09:00:00.000Z"
+      env: {}
+    when:
+      invocation:
+        argv: ["nitpicking", "ready", "--workspace", "/work/repo/empty-sub"]
+    then:
+      exit_status: 3
+      stdout_empty: true
+      stderr_text:
+        non_empty: true
+        valid_utf8: true
+    because: "NTPK-CLI-007 item 1 requires explicit --workspace (and NP_WORKSPACE) to inspect only that explicit path and fail with not_found (exit 3) when no .np entry exists there, without falling back to upward discovery of /work/repo/.np."
+
+  - id: cli-corrupted-workspace-storage-error-on-normal-command
+    summary: "Running a normal workspace command such as ready against a corrupted or uninitialized .np/ directory fails with storage_error (exit 1), empty stdout, and non-empty stderr."
+    illustrates:
+      - NTPK-CLI-007
+      - NTPK-IO-003
+      - NTPK-IO-004
+      - NTPK-IO-005
+    given:
+      cwd: "/work/repo"
+      filesystem:
+        directories:
+          - "/work/repo"
+          - "/work/repo/.np"
+        files:
+          - path: "/work/repo/.np/corrupt.dat"
+            content_utf8: "not a valid nitpicking workspace"
+      env: {}
+    when:
+      invocation:
+        argv: ["nitpicking", "ready"]
+    then:
+      exit_status: 1
+      stdout_empty: true
+      stderr_text:
+        non_empty: true
+        valid_utf8: true
+    because: "Unlike workspace doctor (which diagnoses corrupted .np/ directories and exits 0), NTPK-CLI-007 and NTPK-IO-004 through NTPK-IO-005 require normal workspace commands such as ready to fail with storage_error (exit 1), empty stdout, and non-empty valid UTF-8 stderr when encountering an uninitialized or corrupted .np/ directory."
+
+  - id: cli-claim-token-rejected-on-close-completed
+    summary: "Passing --claim-token on state close-completed is rejected as an unknown flag with validation_error (exit 2) without mutating tickets or leaking the token."
+    illustrates:
+      - NTPK-CLI-003
+      - NTPK-CLI-008
+      - NTPK-IO-003
+      - NTPK-IO-004
+      - NTPK-IO-005
+      - NTPK-IO-008
+      - NTPK-OPS-001
+    given:
+      cwd: "/work/repo"
+      workspaces:
+        - path: "/work/repo/.np"
+          prefix: "APP"
+          tickets:
+            - id: "APP-a0001"
+              title: "Parent ready to close"
+              state: "open"
+              priority: "P2"
+              author: "alice"
+              created_at: "2026-12-01T08:00:00.000Z"
+            - id: "APP-b0002"
+              title: "Completed child"
+              state: "closed"
+              priority: "P2"
+              author: "alice"
+              parent: "APP-a0001"
+              created_at: "2026-12-01T08:05:00.000Z"
+      env: {}
+    when:
+      invocation:
+        argv:
+          - "nitpicking"
+          - "state"
+          - "close-completed"
+          - "--reason"
+          - "All children closed"
+          - "--author"
+          - "alice"
+          - "--claim-token"
+          - "tok-secret-111"
+    then:
+      exit_status: 2
+      stdout_empty: true
+      stderr_text:
+        non_empty: true
+        valid_utf8: true
+        must_not_contain_substrings:
+          - "tok-secret-111"
+      observable_workspace:
+        path: "/work/repo/.np"
+        tickets:
+          - id: "APP-a0001"
+            state: "open"
+          - id: "APP-b0002"
+            state: "closed"
+    because: "NTPK-CLI-008 restricts --claim-token solely to ticket delete, rejecting it as an unknown flag (exit 2) on state close-completed, claim break, root/group level, and all other commands; NTPK-IO-008 ensures the token value is never echoed on stderr."
+
+  - id: cli-claim-token-never-read-from-env
+    summary: "ticket delete never reads a claim token from any environment variable, failing with claim_conflict (exit 4) when --claim-token is omitted on a claimed ticket."
+    illustrates:
+      - NTPK-CLI-008
+      - NTPK-TICKET-002
+      - NTPK-IO-003
+      - NTPK-IO-004
+      - NTPK-IO-008
+      - NTPK-OPS-001
+    given:
+      cwd: "/work/repo"
+      workspaces:
+        - path: "/work/repo/.np"
+          prefix: "APP"
+          tickets:
+            - id: "APP-a0001"
+              title: "Claimed leaf ticket"
+              state: "open"
+              priority: "P2"
+              author: "alice"
+              created_at: "2026-12-01T08:00:00.000Z"
+              claim:
+                author: "agent-1"
+                token: "tok-secret-111"
+                claimed_at: "2026-12-01T09:00:00.000Z"
+      env:
+        NP_AUTHOR: "alice"
+        NP_CLAIM_TOKEN: "tok-secret-111"
+    when:
+      invocation:
+        argv: ["nitpicking", "ticket", "delete", "--ticket", "APP-a0001"]
+    then:
+      exit_status: 4
+      stdout_empty: true
+      stderr_text:
+        non_empty: true
+        valid_utf8: true
+        must_not_contain_substrings:
+          - "tok-secret-111"
+      observable_workspace:
+        path: "/work/repo/.np"
+        tickets:
+          - id: "APP-a0001"
+            state: "open"
+            claimed: true
+            claim_author: "agent-1"
+    because: "NTPK-CLI-008 specifies that --claim-token is never read from any environment variable, so NP_CLAIM_TOKEN does not authorize ticket delete; core.DeleteTicket rejects the deletion with claim_conflict (exit 4) while leaving the ticket and claim untouched and omitting the token from stderr."
+
+  - id: cli-boolean-flag-conflict-rejected
+    summary: "Passing both --dry-run and --no-dry-run in the same invocation fails with validation_error (exit 2) without mutating workspace state."
+    illustrates:
+      - NTPK-CLI-011
+      - NTPK-STATE-001
+      - NTPK-IO-003
+      - NTPK-IO-004
+      - NTPK-IO-005
+      - NTPK-OPS-001
+    given:
+      cwd: "/work/repo"
+      workspaces:
+        - path: "/work/repo/.np"
+          prefix: "APP"
+          tickets:
+            - id: "APP-a0001"
+              title: "Completed parent"
+              state: "open"
+              priority: "P2"
+              author: "alice"
+              created_at: "2026-12-01T08:00:00.000Z"
+            - id: "APP-b0002"
+              title: "Closed child"
+              state: "closed"
+              priority: "P2"
+              author: "alice"
+              parent: "APP-a0001"
+              created_at: "2026-12-01T08:05:00.000Z"
+      env: {}
+    when:
+      invocation:
+        argv:
+          - "nitpicking"
+          - "state"
+          - "close-completed"
+          - "--reason"
+          - "All children closed"
+          - "--author"
+          - "alice"
+          - "--dry-run"
+          - "--no-dry-run"
+    then:
+      exit_status: 2
+      stdout_empty: true
+      stderr_text:
+        non_empty: true
+        valid_utf8: true
+      observable_workspace:
+        path: "/work/repo/.np"
+        tickets:
+          - id: "APP-a0001"
+            state: "open"
+          - id: "APP-b0002"
+            state: "closed"
+    because: "NTPK-CLI-011 item 1 requires every two-state boolean option flag (--expand-siblings, --dry-run, --overwrite) to reject passing both --<flag> and --no-<flag> together with validation_error (exit 2) before state mutation."
+
+  - id: cli-presence-only-flag-no-form-rejected
+    summary: "Passing --no-root for the presence-only filter flag --root on query list fails with validation_error (exit 2) before workspace discovery."
+    illustrates:
+      - NTPK-CLI-011
+      - NTPK-CLI-003
+      - NTPK-IO-003
+      - NTPK-IO-004
+      - NTPK-IO-005
+    given:
+      cwd: "/work/empty-dir"
+      filesystem:
+        directories:
+          - "/work/empty-dir"
+        note: "No .np directory exists in /work/empty-dir or any ancestor directory."
+      env: {}
+    when:
+      invocation:
+        argv: ["nitpicking", "query", "list", "--no-root"]
+    then:
+      exit_status: 2
+      stdout_empty: true
+      stderr_text:
+        non_empty: true
+        valid_utf8: true
+    because: "NTPK-CLI-011 item 2 designates the five query list selector flags (--root, --claimed, --unclaimed, --ready, --not-ready) as presence-only flags without --no-* forms, so --no-root is rejected as an unknown flag with validation_error (exit 2) per NTPK-CLI-003 and NTPK-IO-005 step 1 before workspace discovery (rather than failing with exit 3 for the absent workspace)."
+
+  - id: cli-repeatable-flag-no-splitting-and-dash-leading-value
+    summary: "Repeatable --label preserves a comma inside a single value without delimiter splitting, and --created-by=-bot accepts a dash-leading value via --flag=-value syntax."
+    illustrates:
+      - NTPK-CLI-011
+      - NTPK-QUERY-001
+      - NTPK-IO-002
+    given:
+      cwd: "/work/repo"
+      workspaces:
+        - path: "/work/repo/.np"
+          prefix: "APP"
+          tickets:
+            - id: "APP-a0001"
+              title: "Matching comma label and dash author"
+              state: "open"
+              priority: "P2"
+              author: "-bot"
+              labels:
+                env: "prod,dev"
+              created_at: "2026-12-01T09:00:00.000Z"
+            - id: "APP-b0002"
+              title: "Single segment label must not match"
+              state: "open"
+              priority: "P2"
+              author: "-bot"
+              labels:
+                env: "prod"
+              created_at: "2026-12-01T09:01:00.000Z"
+            - id: "APP-c0003"
+              title: "Other author must not match"
+              state: "open"
+              priority: "P2"
+              author: "alice"
+              labels:
+                env: "prod,dev"
+              created_at: "2026-12-01T09:02:00.000Z"
+      env: {}
+    when:
+      invocation:
+        argv: ["nitpicking", "query", "list", "--label", "env:prod,dev", "--created-by=-bot"]
+    then:
+      exit_status: 0
+      stderr_empty: true
+      stdout_text:
+        non_empty: true
+        valid_utf8: true
+        must_contain_substrings:
+          - "APP-a0001"
+          - "Matching comma label and dash author"
+        must_not_contain_substrings:
+          - "APP-b0002"
+          - "APP-c0003"
+    because: "NTPK-CLI-011 item 3 prohibits splitting repeatable flag values on commas (so env:prod,dev matches strictly the literal label value prod,dev), and NTPK-CLI-011 item 4 requires --flag=-value syntax to pass dash-leading values such as -bot without misparsing them as flags."
+
+  - id: cli-excluded-workspace-commands-rejected
+    summary: "Excluded workspace subcommands such as workspace reset (and workspace merge) are rejected with validation_error (exit 2) without mutating workspace state."
+    illustrates:
+      - NTPK-CLI-003
+      - NTPK-CLI-010
+      - NTPK-IO-003
+      - NTPK-IO-004
+      - NTPK-IO-005
+    given:
+      cwd: "/work/repo"
+      workspaces:
+        - path: "/work/repo/.np"
+          prefix: "APP"
+          tickets:
+            - id: "APP-a0001"
+              title: "Preserved ticket"
+              state: "open"
+              priority: "P2"
+              author: "alice"
+              created_at: "2026-12-01T09:00:00.000Z"
+      env: {}
+    when:
+      invocation:
+        argv: ["nitpicking", "workspace", "reset"]
+    then:
+      exit_status: 2
+      stdout_empty: true
+      stderr_text:
+        non_empty: true
+        valid_utf8: true
+      observable_workspace:
+        path: "/work/repo/.np"
+        tickets:
+          - id: "APP-a0001"
+            state: "open"
+    because: "NTPK-CLI-010 explicitly excludes workspace reset (BeginReset/ConfirmReset) and direct workspace-to-workspace merge (MergeWorkspace) from nitpicking, so workspace reset and workspace merge fail as unknown subcommands with validation_error (exit 2)."

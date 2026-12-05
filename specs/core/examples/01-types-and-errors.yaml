@@ -1,0 +1,1175 @@
+metadata:
+  version: "0.1.0"
+  version_date: "2026-12-02"
+  status: "Draft"
+  specification:
+    title: "Nitpicking Core Library (core) — Behavioral Specification"
+    location: "specs/core/SPEC.md"
+    version: "0.1.0"
+    version_date: "2026-12-02"
+
+examples:
+  - id: type-ticket-id-crockford-normalization
+    summary: "Caller-supplied TicketID suffixes fold ASCII uppercase and map i/l to 1 and o to 0 before lookup."
+    illustrates:
+      - CORE-TYPE-004
+      - CORE-TYPE-005
+      - CORE-QUERY-001
+    given:
+      workspace:
+        prefix: "APP"
+        handle_state: "open"
+        tickets:
+          - id: "APP-11010"
+            title: "Normalize ticket IDs"
+            description: ""
+            acceptance_criteria: ""
+            priority: "P2"
+            state: "open"
+            author: "alice"
+            parent: null
+            labels: {}
+            created_at: "2026-12-01T10:00:00.000Z"
+            claimed: false
+            blocked_by: []
+            blocks: []
+            related_to: []
+            comments: []
+    when:
+      operation: "GetTicket"
+      input:
+        ticket_id: "APP-iLo10"
+    then:
+      result:
+        id: "APP-11010"
+        title: "Normalize ticket IDs"
+        description: ""
+        acceptance_criteria: ""
+        priority: "P2"
+        state: "open"
+        author: "alice"
+        parent: null
+        labels: {}
+        created_at: "2026-12-01T10:00:00.000Z"
+        ready: true
+        reasons_not_ready: []
+        claimed: false
+        claim_author: null
+        claimed_at: null
+        blocked_by: []
+        blocks: []
+        related_to: []
+        comments: []
+        child_count: 0
+    because: "Suffix iLo10 satisfies <PREFIX>-<RAW_SUFFIX>, folds to lowercase ilo10, and maps i->1, l->1, and o->0 to yield canonical APP-11010."
+
+  - id: type-ticket-id-crockford-hyphen-rejected
+    summary: "Deliberate departure from Crockford's Base32 rejects hyphens inside a TicketID suffix with validation_error."
+    illustrates:
+      - CORE-TYPE-005
+      - CORE-ERR-001
+      - CORE-ERR-002
+    given:
+      workspace:
+        prefix: "APP"
+        handle_state: "open"
+        tickets:
+          - id: "APP-a1b2c"
+            title: "Existing ticket"
+            priority: "P2"
+            state: "open"
+            author: "alice"
+            created_at: "2026-12-01T10:00:00.000Z"
+    when:
+      operation: "GetTicket"
+      input:
+        ticket_id: "APP-a1b-2c"
+    then:
+      error:
+        category: "validation_error"
+        message:
+          non_empty: true
+        structured_context:
+          identifies_offending_field: "ticket_id"
+    because: "CORE-TYPE-005 explicitly departs from Crockford's Base32 by refusing to strip hyphens inside the suffix; even though stripping the hyphen would yield existing APP-a1b2c, structural syntax validation fails first."
+
+  - id: type-ticket-id-surrounding-whitespace-rejected
+    summary: "Surrounding whitespace on a TicketID is not trimmed and fails with validation_error."
+    illustrates:
+      - CORE-TYPE-005
+      - CORE-ERR-001
+      - CORE-ERR-002
+    given:
+      workspace:
+        prefix: "APP"
+        handle_state: "open"
+        tickets:
+          - id: "APP-a1b2c"
+            title: "Existing ticket"
+            priority: "P2"
+            state: "open"
+            author: "alice"
+            created_at: "2026-12-01T10:00:00.000Z"
+    when:
+      operation: "GetTicket"
+      input:
+        ticket_id: " APP-a1b2c"
+    then:
+      error:
+        category: "validation_error"
+        message:
+          non_empty: true
+        structured_context:
+          identifies_offending_field: "ticket_id"
+    because: "CORE-TYPE-005 prohibits trimming leading or trailing whitespace before validating <PREFIX>-<RAW_SUFFIX>."
+
+  - id: type-ticket-id-lowercase-prefix-rejected
+    summary: "A TicketID with a lowercase prefix fails structural syntax validation with validation_error rather than case-folding or reporting prefix_mismatch."
+    illustrates:
+      - CORE-TYPE-005
+      - CORE-ERR-001
+      - CORE-ERR-002
+    given:
+      workspace:
+        prefix: "APP"
+        handle_state: "open"
+        tickets:
+          - id: "APP-a1b2c"
+            title: "Existing ticket"
+            priority: "P2"
+            state: "open"
+            author: "alice"
+            created_at: "2026-12-01T10:00:00.000Z"
+    when:
+      operation: "GetTicket"
+      input:
+        ticket_id: "app-a1b2c"
+    then:
+      error:
+        category: "validation_error"
+        message:
+          non_empty: true
+        structured_context:
+          identifies_offending_field: "ticket_id"
+    because: "CORE-TYPE-005 requires <PREFIX> to consist strictly of 1 to 10 uppercase ASCII letters (A-Z) during Step 2 structural syntax validation; unlike <RAW_SUFFIX>, the prefix is never case-folded, and syntax rejection precedes Step 3 prefix_mismatch."
+
+  - id: type-ticket-id-wrong-prefix-valid-syntax
+    summary: "A syntactically valid TicketID belonging to another project prefix fails with prefix_mismatch."
+    illustrates:
+      - CORE-TYPE-005
+      - CORE-ERR-001
+      - CORE-ERR-002
+      - CORE-ERR-004
+    given:
+      workspace:
+        prefix: "APP"
+        handle_state: "open"
+        tickets: []
+    when:
+      operation: "GetTicket"
+      input:
+        ticket_id: "OTHER-a1b2c"
+    then:
+      error:
+        category: "prefix_mismatch"
+        message:
+          non_empty: true
+        structured_context:
+          identifies_expected_prefix: "APP"
+          identifies_actual_prefix: "OTHER"
+    because: "OTHER-a1b2c passes Step 2 structural syntax validation (5 uppercase ASCII letters, hyphen, 5 valid raw suffix characters) and then fails Step 3 prefix matching against workspace prefix APP."
+
+  - id: type-ticket-id-invalid-suffix-beats-prefix-mismatch
+    summary: "A TicketID with both an excluded suffix letter (u) and a wrong prefix fails with validation_error rather than prefix_mismatch."
+    illustrates:
+      - CORE-TYPE-005
+      - CORE-ERR-001
+      - CORE-ERR-004
+    given:
+      workspace:
+        prefix: "APP"
+        handle_state: "open"
+        tickets: []
+    when:
+      operation: "GetTicket"
+      input:
+        ticket_id: "OTHER-u1234"
+    then:
+      error:
+        category: "validation_error"
+        message:
+          non_empty: true
+    because: "Under CORE-TYPE-005 and CORE-ERR-004, structural syntax validation (Step 2, which excludes u and U from <RAW_SUFFIX>) runs before workspace prefix matching (Step 3)."
+
+  - id: type-priority-lowercase-string-canonicalized
+    summary: "Lowercase priority strings such as p0 are accepted and canonicalized to P0."
+    illustrates:
+      - CORE-TYPE-006
+      - CORE-TICKET-001
+    given:
+      workspace:
+        prefix: "APP"
+        handle_state: "open"
+        clock: "2026-12-01T10:00:00.000Z"
+        tickets: []
+    when:
+      operation: "CreateTicket"
+      input:
+        title: "Investigate outage"
+        author: "alice"
+        priority: "p0"
+    then:
+      result:
+        optional_claim_token: null
+        ticket:
+          id:
+            matches_canonical_ticket_id_for_prefix: "APP"
+          title: "Investigate outage"
+          priority: "P0"
+          state: "open"
+          ready: true
+          reasons_not_ready: []
+    because: "CORE-TYPE-006 accepts p0 through p4 and canonicalizes them to P0 through P4."
+
+  - id: type-priority-numeric-string-canonicalized
+    summary: "Single-digit priority strings such as 3 are accepted and canonicalized to P3."
+    illustrates:
+      - CORE-TYPE-006
+      - CORE-TICKET-004
+    given:
+      workspace:
+        prefix: "APP"
+        handle_state: "open"
+        clock: "2026-12-01T10:05:00.000Z"
+        tickets:
+          - id: "APP-a1b2c"
+            title: "Tune cache"
+            priority: "P2"
+            state: "open"
+            author: "alice"
+            created_at: "2026-12-01T10:00:00.000Z"
+    when:
+      operation: "UpdateTicket"
+      input:
+        ticket_id: "APP-a1b2c"
+        patch:
+          priority: "3"
+        author: "alice"
+    then:
+      result:
+        id: "APP-a1b2c"
+        priority: "P3"
+        ready: true
+        reasons_not_ready: []
+    because: "CORE-TYPE-006 accepts numeric strings 0 through 4 and canonicalizes 3 to P3."
+
+  - id: type-priority-out-of-range-rejected
+    summary: "Priority strings outside the five levels P0 through P4 are rejected with validation_error before mutating state."
+    illustrates:
+      - CORE-TYPE-006
+      - CORE-ERR-001
+      - CORE-ERR-002
+      - CORE-ERR-003
+    given:
+      workspace:
+        prefix: "APP"
+        handle_state: "open"
+        clock: "2026-12-01T10:00:00.000Z"
+        tickets: []
+    when:
+      operation: "CreateTicket"
+      input:
+        title: "Invalid urgency"
+        author: "alice"
+        priority: "P5"
+    then:
+      error:
+        category: "validation_error"
+        message:
+          non_empty: true
+        structured_context:
+          identifies_offending_field: "priority"
+      observable_workspace:
+        ticket_count: 0
+    because: "Priority has exactly five levels (P0 to P4); P5 fails validation before any ticket is created."
+
+  - id: type-state-invalid-value-rejected
+    summary: "Passing a state outside open, deferred, and closed (such as deleted) to TransitionState fails with validation_error without mutating workspace state."
+    illustrates:
+      - CORE-TYPE-007
+      - CORE-ERR-001
+      - CORE-ERR-002
+      - CORE-ERR-003
+    given:
+      workspace:
+        prefix: "APP"
+        handle_state: "open"
+        clock: "2026-12-01T12:00:00.000Z"
+        tickets:
+          - id: "APP-a1b2c"
+            title: "Active ticket"
+            priority: "P2"
+            state: "open"
+            author: "alice"
+            created_at: "2026-12-01T10:00:00.000Z"
+            history_count: 1
+    when:
+      operation: "TransitionState"
+      input:
+        ticket_id: "APP-a1b2c"
+        target_state: "deleted"
+        author: "alice"
+        options: {}
+    then:
+      error:
+        category: "validation_error"
+        message:
+          non_empty: true
+        structured_context:
+          identifies_offending_field: "target_state"
+      observable_ticket:
+        id: "APP-a1b2c"
+        state: "open"
+      observable_history:
+        ticket_id: "APP-a1b2c"
+        entry_count: 1
+    because: "CORE-TYPE-007 restricts State to exactly three user-visible members (open, deferred, closed); deleted is not a valid state and is rejected before mutating state or recording audit history."
+
+  - id: type-rfc9839-controls-and-numeric-title-accepted
+    summary: "Numeric-only titles satisfy Unicode Category N and allowed RFC 9839 controls (CR, LF, HT) in description are preserved verbatim."
+    illustrates:
+      - CORE-TYPE-001
+      - CORE-TYPE-002
+      - CORE-TYPE-008
+      - CORE-TYPE-009
+      - CORE-TICKET-001
+    given:
+      workspace:
+        prefix: "APP"
+        handle_state: "open"
+        clock: "2026-12-01T10:00:00.000Z"
+        tickets: []
+    when:
+      operation: "CreateTicket"
+      input:
+        title: "404"
+        description: "Line 1\r\n\tIndented line 2\n"
+        author: "alice"
+    then:
+      result:
+        optional_claim_token: null
+        ticket:
+          id:
+            matches_canonical_ticket_id_for_prefix: "APP"
+          title: "404"
+          description: "Line 1\r\n\tIndented line 2\n"
+          acceptance_criteria: ""
+          priority: "P2"
+          state: "open"
+    because: "Digits in 404 belong to Unicode General Category Nd (under N), satisfying CORE-TYPE-008; U+0009 (HT), U+000A (LF), and U+000D (CR) belong to RFC 9839 Unicode Assignables and CORE-TYPE-001 requires preserving exact caller-supplied bytes without converting CRLF to LF."
+
+  - id: type-rfc9839-disallowed-c1-control-rejected
+    summary: "User-controlled text containing a C1 control code point outside RFC 9839 Unicode Assignables fails with validation_error."
+    illustrates:
+      - CORE-TYPE-002
+      - CORE-TYPE-009
+      - CORE-ERR-001
+      - CORE-ERR-002
+      - CORE-ERR-003
+    given:
+      workspace:
+        prefix: "APP"
+        handle_state: "open"
+        clock: "2026-12-01T10:00:00.000Z"
+        tickets: []
+    when:
+      operation: "CreateTicket"
+      input:
+        title: "Reject C1 control"
+        description: "before\u0085after"
+        author: "alice"
+    then:
+      error:
+        category: "validation_error"
+        message:
+          non_empty: true
+        structured_context:
+          identifies_offending_field: "description"
+      observable_workspace:
+        ticket_count: 0
+    because: "U+0085 (NEXT LINE) is a C1 control excluded from RFC 9839 Unicode Assignables (alongside C0 controls other than HT/LF/CR, U+007F DEL, surrogates, and noncharacters)."
+
+  - id: type-title-punctuation-only-rejected
+    summary: "A non-empty title containing only whitespace and punctuation is rejected with validation_error."
+    illustrates:
+      - CORE-TYPE-008
+      - CORE-ERR-001
+      - CORE-ERR-002
+      - CORE-ERR-003
+    given:
+      workspace:
+        prefix: "APP"
+        handle_state: "open"
+        clock: "2026-12-01T10:00:00.000Z"
+        tickets: []
+    when:
+      operation: "CreateTicket"
+      input:
+        title: "--- !!! ---"
+        author: "alice"
+    then:
+      error:
+        category: "validation_error"
+        message:
+          non_empty: true
+        structured_context:
+          identifies_offending_field: "title"
+      observable_workspace:
+        ticket_count: 0
+    because: "Every code point in '--- !!! ---' has General Category Pd, Zs, or Po, so it contains zero code points in Category L or N."
+
+  - id: type-author-64-multibyte-scalar-values-accepted
+    summary: "An Author of 64 multi-byte Unicode scalar values (128 UTF-8 bytes) is accepted and preserved verbatim."
+    illustrates:
+      - CORE-TYPE-001
+      - CORE-TYPE-002
+      - CORE-TYPE-010
+      - CORE-TICKET-001
+    given:
+      workspace:
+        prefix: "APP"
+        handle_state: "open"
+        clock: "2026-12-01T10:00:00.000Z"
+        tickets: []
+    when:
+      operation: "CreateTicket"
+      input:
+        title: "Boundary author length"
+        author: "éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé"
+    then:
+      result:
+        optional_claim_token: null
+        ticket:
+          id:
+            matches_canonical_ticket_id_for_prefix: "APP"
+          author: "éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé"
+    because: "CORE-TYPE-010 bounds Author to 1 to 64 Unicode scalar values rather than UTF-8 bytes; 64 copies of U+00E9 occupy 128 UTF-8 bytes but exactly 64 scalar values."
+
+  - id: type-author-65-scalar-values-rejected
+    summary: "An Author of 65 Unicode scalar values in caller-supplied NFD form is rejected even though its NFC form would have 64 scalar values."
+    illustrates:
+      - CORE-TYPE-001
+      - CORE-TYPE-010
+      - CORE-ERR-001
+      - CORE-ERR-002
+      - CORE-ERR-003
+    given:
+      workspace:
+        prefix: "APP"
+        handle_state: "open"
+        clock: "2026-12-01T10:00:00.000Z"
+        tickets: []
+    when:
+      operation: "CreateTicket"
+      input:
+        title: "Too many scalar values"
+        author: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaae\u0301"
+    then:
+      error:
+        category: "validation_error"
+        message:
+          non_empty: true
+        structured_context:
+          identifies_offending_field: "author"
+      observable_workspace:
+        ticket_count: 0
+    because: "CORE-TYPE-001 requires evaluating length checks on the caller-supplied UTF-8 string without prior normalization; 63 ASCII 'a' characters plus 'e' (U+0065) and combining acute accent (U+0301) total 65 Unicode scalar values, exceeding the 64-scalar-value maximum."
+
+  - id: type-author-unicode-whitespace-rejected
+    summary: "An Author containing a non-ASCII Unicode White_Space code point (U+00A0) fails with validation_error."
+    illustrates:
+      - CORE-TYPE-010
+      - CORE-ERR-001
+      - CORE-ERR-002
+      - CORE-ERR-003
+    given:
+      workspace:
+        prefix: "APP"
+        handle_state: "open"
+        clock: "2026-12-01T10:00:00.000Z"
+        tickets: []
+    when:
+      operation: "CreateTicket"
+      input:
+        title: "Author with NBSP"
+        author: "alice\u00a0smith"
+    then:
+      error:
+        category: "validation_error"
+        message:
+          non_empty: true
+        structured_context:
+          identifies_offending_field: "author"
+      observable_workspace:
+        ticket_count: 0
+    because: "U+00A0 (NO-BREAK SPACE) is an RFC 9839 Unicode Assignable, but it carries the Unicode White_Space property, which CORE-TYPE-010 forbids in Author."
+
+  - id: type-author-punctuation-only-rejected
+    summary: "An Author containing no code points in Unicode General Category L or N fails with validation_error."
+    illustrates:
+      - CORE-TYPE-010
+      - CORE-ERR-001
+      - CORE-ERR-002
+      - CORE-ERR-003
+    given:
+      workspace:
+        prefix: "APP"
+        handle_state: "open"
+        clock: "2026-12-01T10:00:00.000Z"
+        tickets: []
+    when:
+      operation: "CreateTicket"
+      input:
+        title: "Punctuation-only author"
+        author: "---_..."
+    then:
+      error:
+        category: "validation_error"
+        message:
+          non_empty: true
+        structured_context:
+          identifies_offending_field: "author"
+      observable_workspace:
+        ticket_count: 0
+    because: "CORE-TYPE-010 requires Author to contain at least one code point in Unicode General Category L (Letter) or N (Number)."
+
+  - id: type-label-valid-key-and-256-utf8-byte-value
+    summary: "A LabelKey starting with underscore and containing printable ASCII punctuation pairs cleanly with a 256-UTF-8-byte multi-byte LabelValue."
+    illustrates:
+      - CORE-TYPE-001
+      - CORE-TYPE-011
+      - CORE-TYPE-012
+      - CORE-TICKET-021
+    given:
+      workspace:
+        prefix: "APP"
+        handle_state: "open"
+        clock: "2026-12-01T10:05:00.000Z"
+        tickets:
+          - id: "APP-a1b2c"
+            title: "Attach boundary label"
+            priority: "P2"
+            state: "open"
+            author: "alice"
+            labels: {}
+            created_at: "2026-12-01T10:00:00.000Z"
+    when:
+      operation: "SetLabel"
+      input:
+        ticket_id: "APP-a1b2c"
+        key: "_env.2"
+        value: "éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé"
+        author: "alice"
+    then:
+      outcome: "success"
+      observable_ticket:
+        id: "APP-a1b2c"
+        labels:
+          _env.2: "éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé"
+    because: "LabelKey _env.2 starts with '_' and uses printable non-whitespace ASCII bytes without ':', while 128 copies of U+00E9 occupy exactly 256 UTF-8 bytes (128 scalar values), matching the upper bound of CORE-TYPE-012."
+
+  - id: type-label-key-reserved-np-rejected
+    summary: "Label keys starting with np- under ASCII case-insensitive comparison (such as Np-1) are rejected with validation_error."
+    illustrates:
+      - CORE-TYPE-011
+      - CORE-ERR-001
+      - CORE-ERR-002
+      - CORE-ERR-003
+    given:
+      workspace:
+        prefix: "APP"
+        handle_state: "open"
+        clock: "2026-12-01T10:05:00.000Z"
+        tickets:
+          - id: "APP-a1b2c"
+            title: "Reserved label namespace"
+            priority: "P2"
+            state: "open"
+            author: "alice"
+            labels: {}
+            created_at: "2026-12-01T10:00:00.000Z"
+    when:
+      operation: "SetLabel"
+      input:
+        ticket_id: "APP-a1b2c"
+        key: "Np-1"
+        value: "system"
+        author: "alice"
+    then:
+      error:
+        category: "validation_error"
+        message:
+          non_empty: true
+        structured_context:
+          identifies_offending_field: "key"
+      observable_ticket:
+        id: "APP-a1b2c"
+        labels: {}
+    because: "CORE-TYPE-011 reserves every LabelKey whose first three bytes equal np- under ASCII case-insensitive comparison (including np-kind, NP-kind, and Np-1)."
+
+  - id: type-label-key-colon-rejected
+    summary: "A LabelKey containing a colon separator fails with validation_error."
+    illustrates:
+      - CORE-TYPE-011
+      - CORE-ERR-001
+      - CORE-ERR-002
+      - CORE-ERR-003
+    given:
+      workspace:
+        prefix: "APP"
+        handle_state: "open"
+        clock: "2026-12-01T10:05:00.000Z"
+        tickets:
+          - id: "APP-a1b2c"
+            title: "Reject colon in key"
+            priority: "P2"
+            state: "open"
+            author: "alice"
+            labels: {}
+            created_at: "2026-12-01T10:00:00.000Z"
+    when:
+      operation: "SetLabel"
+      input:
+        ticket_id: "APP-a1b2c"
+        key: "env:prod"
+        value: "true"
+        author: "alice"
+    then:
+      error:
+        category: "validation_error"
+        message:
+          non_empty: true
+        structured_context:
+          identifies_offending_field: "key"
+      observable_ticket:
+        id: "APP-a1b2c"
+        labels: {}
+    because: "CORE-TYPE-011 explicitly excludes ':' from LabelKey so key:value filter syntax stays unambiguous."
+
+  - id: type-label-value-257-utf8-bytes-rejected
+    summary: "A multi-byte LabelValue occupying 257 UTF-8 bytes fails with validation_error even though it contains only 129 scalar values."
+    illustrates:
+      - CORE-TYPE-001
+      - CORE-TYPE-012
+      - CORE-ERR-001
+      - CORE-ERR-002
+      - CORE-ERR-003
+    given:
+      workspace:
+        prefix: "APP"
+        handle_state: "open"
+        clock: "2026-12-01T10:05:00.000Z"
+        tickets:
+          - id: "APP-a1b2c"
+            title: "Exceed label value byte cap"
+            priority: "P2"
+            state: "open"
+            author: "alice"
+            labels: {}
+            created_at: "2026-12-01T10:00:00.000Z"
+    when:
+      operation: "SetLabel"
+      input:
+        ticket_id: "APP-a1b2c"
+        key: "tag"
+        value: "ééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééa"
+        author: "alice"
+    then:
+      error:
+        category: "validation_error"
+        message:
+          non_empty: true
+        structured_context:
+          identifies_offending_field: "value"
+      observable_ticket:
+        id: "APP-a1b2c"
+        labels: {}
+    because: "CORE-TYPE-012 measures LabelValue in UTF-8 bytes (1 to 256); 128 copies of U+00E9 (256 bytes) plus one ASCII 'a' (1 byte) total 257 UTF-8 bytes and must be rejected."
+
+  - id: type-label-value-whitespace-rejected
+    summary: "A LabelValue containing whitespace is rejected with validation_error."
+    illustrates:
+      - CORE-TYPE-012
+      - CORE-ERR-001
+      - CORE-ERR-002
+      - CORE-ERR-003
+    given:
+      workspace:
+        prefix: "APP"
+        handle_state: "open"
+        clock: "2026-12-01T10:05:00.000Z"
+        tickets:
+          - id: "APP-a1b2c"
+            title: "Reject label value space"
+            priority: "P2"
+            state: "open"
+            author: "alice"
+            labels: {}
+            created_at: "2026-12-01T10:00:00.000Z"
+    when:
+      operation: "SetLabel"
+      input:
+        ticket_id: "APP-a1b2c"
+        key: "stage"
+        value: "release candidate"
+        author: "alice"
+    then:
+      error:
+        category: "validation_error"
+        message:
+          non_empty: true
+        structured_context:
+          identifies_offending_field: "value"
+      observable_ticket:
+        id: "APP-a1b2c"
+        labels: {}
+    because: "CORE-TYPE-012 forbids any code point carrying the Unicode White_Space property in LabelValue."
+
+  - id: type-comment-punctuation-only-accepted
+    summary: "A punctuation-only CommentBody such as ! is accepted because CommentBody requires only one non-White_Space code point."
+    illustrates:
+      - CORE-TYPE-013
+      - CORE-TICKET-023
+    given:
+      workspace:
+        prefix: "APP"
+        handle_state: "open"
+        clock: "2026-12-01T10:15:00.000Z"
+        tickets:
+          - id: "APP-a1b2c"
+            title: "Accept punctuation comment"
+            priority: "P2"
+            state: "open"
+            author: "alice"
+            created_at: "2026-12-01T10:00:00.000Z"
+            comments: []
+    when:
+      operation: "AddComment"
+      input:
+        ticket_id: "APP-a1b2c"
+        body: "!"
+        author: "alice"
+    then:
+      result:
+        comment_id:
+          non_empty_printable_non_whitespace_ascii: true
+        author: "alice"
+        body: "!"
+        created_at: "2026-12-01T10:15:00.000Z"
+      observable_ticket:
+        id: "APP-a1b2c"
+        comments:
+          - author: "alice"
+            body: "!"
+            created_at: "2026-12-01T10:15:00.000Z"
+    because: "Unlike title (CORE-TYPE-008), Author (CORE-TYPE-010), and LabelValue (CORE-TYPE-012), which require at least one Unicode Category L or N code point, CORE-TYPE-013 requires CommentBody only to satisfy RFC 9839 Unicode Assignables and contain at least one non-White_Space code point."
+
+  - id: type-verbatim-utf8-and-ascii-case-insensitive-matching
+    summary: "Filtering matches Author and LabelKey ASCII case-insensitively and LabelValue by exact UTF-8 sequence while preserving stored bytes and casing verbatim."
+    illustrates:
+      - CORE-TYPE-001
+      - CORE-TYPE-015
+      - CORE-TYPE-016
+      - CORE-QUERY-002
+    given:
+      workspace:
+        prefix: "APP"
+        handle_state: "open"
+        tickets:
+          - id: "APP-a1b2c"
+            title: "Preserve exact NFD bytes"
+            priority: "P2"
+            state: "open"
+            author: "Alice-Dev"
+            labels:
+              Env: "Cafe\u0301"
+            created_at: "2026-12-01T10:00:00.000Z"
+    when:
+      operation: "ListTickets"
+      input:
+        filter:
+          author: "alice-dev"
+          labels:
+            - "env:Cafe\u0301"
+    then:
+      result:
+        tickets:
+          - id: "APP-a1b2c"
+            author: "Alice-Dev"
+            labels:
+              Env: "Cafe\u0301"
+            verbatim_utf8_invariants:
+              label_value_utf8_hex: "43 61 66 65 cc 81"
+    because: "CORE-TYPE-015 guarantees ASCII case-insensitive comparison for Author and LabelKey, CORE-TYPE-016 guarantees exact UTF-8 matching for LabelValue, and CORE-TYPE-001 forbids silently case-folding Env or Alice-Dev or normalizing NFD Cafe\\u0301 (6 bytes) to NFC (5 bytes)."
+
+  - id: type-timestamp-submillisecond-floors-hlc
+    summary: "Sub-millisecond UTC timestamps floor rather than round when deriving Hybrid Logical Clock physical_ms."
+    illustrates:
+      - CORE-TYPE-014
+      - CORE-CRDT-002
+      - CORE-CRDT-003
+      - CORE-DET-001
+    given:
+      workspace:
+        prefix: "APP"
+        handle_state: "open"
+        initial_hlc:
+          physical_ms: 0
+          logical_counter: 0
+        clock: "2026-12-01T12:00:00.999900Z"
+        tickets: []
+    when:
+      operation: "CreateTicket"
+      input:
+        title: "Floor sub-millisecond clock"
+        author: "alice"
+    then:
+      result:
+        optional_claim_token: null
+        ticket:
+          id:
+            matches_canonical_ticket_id_for_prefix: "APP"
+          created_at: "2026-12-01T12:00:00.999Z"
+      observable_bundle:
+        operations:
+          - op_type: "ticket_create"
+            hlc:
+              physical_ms: 1796126400999
+              logical_counter: 0
+            wall_time: "2026-12-01T12:00:00.999Z"
+    because: "2026-12-01T12:00:00.999900Z is 1,796,126,400,999,900 microseconds since 1970-01-01T00:00:00Z. CORE-TYPE-014 requires flooring sub-millisecond instants toward 1970-01-01T00:00:00Z consistently across created_at, wall_time, and hlc.physical_ms (1796126400999, never rounding up to 1796126401000)."
+
+  - id: err-precedence-closed-handle-beats-invalid-syntax
+    summary: "Step 1 closed-handle storage_error takes precedence over Step 2 input syntax validation_error."
+    illustrates:
+      - CORE-ERR-004
+      - CORE-ERR-001
+      - CORE-ENV-005
+    given:
+      workspace:
+        prefix: "APP"
+        handle_state: "closed"
+    when:
+      operation: "GetTicket"
+      input:
+        ticket_id: "bad-id"
+    then:
+      error:
+        category: "storage_error"
+        message:
+          non_empty: true
+    because: "Under CORE-ERR-004, Step 1 (closed handle -> storage_error) is evaluated before Step 2 (malformed TicketID -> validation_error)."
+
+  - id: err-precedence-missing-target-beats-self-relationship
+    summary: "Step 4 target existence (not_found) takes precedence over Step 5 self-relationship domain validation (validation_error)."
+    illustrates:
+      - CORE-ERR-004
+      - CORE-ERR-001
+      - CORE-ERR-002
+      - CORE-TICKET-018
+    given:
+      workspace:
+        prefix: "APP"
+        handle_state: "open"
+        tickets: []
+    when:
+      operation: "AddRelationship"
+      input:
+        source_id: "APP-a1b2c"
+        rel_type: "blocked_by"
+        target_id: "APP-a1b2c"
+        author: "alice"
+    then:
+      error:
+        category: "not_found"
+        message:
+          non_empty: true
+        structured_context:
+          identifies_ticket_id: "APP-a1b2c"
+    because: "CORE-ERR-004 places target ticket existence at Step 4 and explicitly places self-relationship checks (source_id == target_id) at Step 5, so a self-relationship on a non-existent ticket reports not_found."
+
+  - id: err-precedence-disallowed-transition-beats-claim-conflict
+    summary: "Step 5 disallowed state-transition validation_error takes precedence over Step 6 missing claim_token claim_conflict."
+    illustrates:
+      - CORE-ERR-004
+      - CORE-ERR-001
+      - CORE-ERR-003
+      - CORE-TICKET-008
+      - CORE-TICKET-010
+    given:
+      workspace:
+        prefix: "APP"
+        handle_state: "open"
+        clock: "2026-12-01T12:00:00.000Z"
+        tickets:
+          - id: "APP-a1b2c"
+            title: "Already closed and claimed"
+            priority: "P2"
+            state: "closed"
+            author: "alice"
+            created_at: "2026-12-01T10:00:00.000Z"
+            claim:
+              active: true
+              author: "alice"
+              claimed_at: "2026-12-01T11:00:00.000Z"
+              secret_token_ref: "<active_claim_token>"
+    when:
+      operation: "TransitionState"
+      input:
+        ticket_id: "APP-a1b2c"
+        target_state: "open"
+        author: "bob"
+        options: {}
+    then:
+      error:
+        category: "validation_error"
+        message:
+          non_empty: true
+      observable_ticket:
+        id: "APP-a1b2c"
+        state: "closed"
+        claimed: true
+        claim_author: "alice"
+        claimed_at: "2026-12-01T11:00:00.000Z"
+    because: "CORE-ERR-004 evaluates Step 5 domain preconditions (reopening a closed ticket is disallowed by CORE-TICKET-008) before Step 6 local claim authorization (missing claim_token under CORE-TICKET-010)."
+
+  - id: err-claim-conflict-redacts-tokens-and-preserves-state
+    summary: "A failed TransitionState with a mismatched claim_token leaves workspace state unchanged and redacts both active and supplied tokens from the error."
+    illustrates:
+      - CORE-ERR-002
+      - CORE-ERR-003
+      - CORE-CLAIM-007
+      - CORE-TICKET-010
+    given:
+      workspace:
+        prefix: "APP"
+        handle_state: "open"
+        clock: "2026-12-01T12:00:00.000Z"
+        tickets:
+          - id: "APP-a1b2c"
+            title: "Protected by claim"
+            priority: "P2"
+            state: "open"
+            author: "alice"
+            created_at: "2026-12-01T10:00:00.000Z"
+            comments: []
+            history_count: 1
+            claim:
+              active: true
+              author: "alice"
+              claimed_at: "2026-12-01T11:00:00.000Z"
+              secret_token_ref: "<active_claim_token>"
+    when:
+      operation: "TransitionState"
+      input:
+        ticket_id: "APP-a1b2c"
+        target_state: "closed"
+        author: "bob"
+        options:
+          closing_reason: "Attempted close with wrong token"
+          claim_token: "wrong-secret-token-9876543210abcdef"
+    then:
+      error:
+        category: "claim_conflict"
+        message:
+          non_empty: true
+        structured_context:
+          identifies_ticket_id: "APP-a1b2c"
+        redaction:
+          must_not_contain_active_claim_token: true
+          must_not_contain_substring: "wrong-secret-token-9876543210abcdef"
+      observable_ticket:
+        id: "APP-a1b2c"
+        state: "open"
+        claimed: true
+        claim_author: "alice"
+        claimed_at: "2026-12-01T11:00:00.000Z"
+        comments: []
+      observable_history:
+        ticket_id: "APP-a1b2c"
+        entry_count: 1
+    because: "CORE-ERR-002 and CORE-CLAIM-007 prohibit leaking any claim_token (active or caller-supplied) in error messages or structured error context, and CORE-ERR-003 requires leaving state, comments, claims, and audit history untouched on rejection."
+
+  - id: det-open-rejects-pre-1970-clock
+    summary: "Opening a workspace with an explicit clock returning a timestamp before 1970-01-01T00:00:00Z fails with validation_error without modifying or locking the workspace."
+    illustrates:
+      - CORE-DET-001
+      - CORE-ERR-001
+      - CORE-ERR-003
+      - CORE-ENV-004
+    given:
+      workspace_on_disk:
+        path: "/projects/app/.np"
+        initialized: true
+        prefix: "APP"
+    when:
+      operation: "Open"
+      input:
+        workspace_path: "/projects/app/.np"
+        options:
+          clock:
+            type: "fixed"
+            value: "1969-12-31T23:59:59.999Z"
+    then:
+      error:
+        category: "validation_error"
+        message:
+          non_empty: true
+      observable_workspace:
+        path: "/projects/app/.np"
+        unchanged: true
+        unlocked_for_other_handles: true
+    because: "CORE-DET-001 requires every observed timestamp from a caller-supplied clock to be at or after 1970-01-01T00:00:00Z and mandates failing Open with validation_error before mutating state or leaving locks held."
+
+  - id: det-dynamic-clock-pre-1970-aborts-before-mutation
+    summary: "When a dynamic clock returns a pre-1970 instant on a later write, the operation fails with validation_error without mutating workspace state."
+    illustrates:
+      - CORE-DET-001
+      - CORE-ERR-001
+      - CORE-ERR-003
+    given:
+      workspace:
+        prefix: "APP"
+        handle_state: "open"
+        initial_hlc:
+          physical_ms: 0
+          logical_counter: 0
+        clock:
+          type: "dynamic"
+          opened_with_valid_time: "2026-12-01T12:00:00.000Z"
+          next_read_returns: "1969-12-31T23:59:59.999Z"
+        tickets: []
+    when:
+      operation: "CreateTicket"
+      input:
+        title: "Write under pre-1970 clock"
+        author: "alice"
+    then:
+      error:
+        category: "validation_error"
+        message:
+          non_empty: true
+      observable_workspace:
+        ticket_count: 0
+        hlc:
+          physical_ms: 0
+          logical_counter: 0
+    because: "CORE-DET-001 and CORE-ERR-003 require rejecting any subsequent operation that reads a pre-1970 timestamp from a dynamic clock with validation_error before mutating durable state or advancing the HLC."
+
+  - id: det-session-author-seeded-empty-string-deterministic
+    summary: "GenerateSessionAuthor treats the empty string as a valid distinct seed and produces identical valid Author output on repeated calls."
+    illustrates:
+      - CORE-DET-002
+      - CORE-TYPE-002
+      - CORE-TYPE-010
+    given: {}
+    when:
+      operation: "GenerateSessionAuthor"
+      comparison_calls:
+        - call: "first"
+          input:
+            optional_seed: ""
+        - call: "second"
+          input:
+            optional_seed: ""
+    then:
+      result:
+        first_equals_second: true
+        valid_author:
+          satisfies_rfc9839_assignables: true
+          scalar_value_length_between: [1, 64]
+          contains_no_unicode_whitespace: true
+          contains_letter_or_number: true
+    because: "CORE-DET-002 explicitly defines the empty string as a valid distinct seed rather than absent, requiring deterministic identical valid Author output across repeated invocations within an implementation without prescribing a fixed cross-implementation value."
+
+  - id: det-session-author-unseeded-unpredictable
+    summary: "100 consecutive unseeded GenerateSessionAuthor invocations produce valid Author values with at least 50 distinct outputs."
+    illustrates:
+      - CORE-DET-002
+      - CORE-TYPE-010
+    given: {}
+    when:
+      operation: "GenerateSessionAuthor"
+      repeat_consecutive_calls: 100
+      input:
+        optional_seed: null
+      capture: "returned_authors"
+    then:
+      result:
+        returned_authors:
+          count: 100
+          every_item_satisfies_author_contract:
+            satisfies_rfc9839_assignables: true
+            scalar_value_length_between: [1, 64]
+            contains_no_unicode_whitespace: true
+            contains_letter_or_number: true
+          distinct_count_at_least: 50
+    because: "When optional_seed is absent, CORE-DET-002 requires unpredictable, non-reproducible output drawn from a randomness source such that every output satisfies CORE-TYPE-010 and any sample of 100 unseeded invocations yields at least 50 distinct valid Author values."
+    observation_note: "Unpredictability (non-reproducibility across independent runs) cannot be proved from a single 100-call sample alone; verification checks every output in the 100-call sample against CORE-TYPE-010 and the >= 50 distinct floor alongside non-reproducibility across fresh runs."
+
+  - id: det-session-author-invalid-seed-rejected
+    summary: "GenerateSessionAuthor rejects an optional_seed containing a disallowed RFC 9839 control code point (U+0000) with validation_error."
+    illustrates:
+      - CORE-DET-002
+      - CORE-TYPE-002
+      - CORE-ERR-001
+      - CORE-ERR-002
+    given: {}
+    when:
+      operation: "GenerateSessionAuthor"
+      input:
+        optional_seed: "seed\u0000suffix"
+    then:
+      error:
+        category: "validation_error"
+        message:
+          non_empty: true
+        structured_context:
+          identifies_offending_field: "seed (the optional_seed parameter)"
+    because: "CORE-DET-002 requires validating optional_seed against CORE-TYPE-002; U+0000 (NUL) is a C0 control outside RFC 9839 Unicode Assignables and must fail with validation_error."
+
+  - id: compat-unsupported-bundle-version-rejected
+    summary: "Restoring a bundle whose bundle_version exceeds the supported version (1) fails with storage_error before modifying workspace state."
+    illustrates:
+      - CORE-COMPAT-001
+      - CORE-CRDT-007
+      - CORE-ERR-001
+      - CORE-ERR-003
+    given:
+      workspace:
+        prefix: "APP"
+        handle_state: "open"
+        tickets:
+          - id: "APP-a1b2c"
+            title: "Existing ticket preserved"
+            priority: "P2"
+            state: "open"
+            author: "alice"
+            created_at: "2026-12-01T10:00:00.000Z"
+    when:
+      operation: "RestoreBundle"
+      input:
+        bundle:
+          bundle_version: 2
+          prefix: "OTHER"
+          operations: []
+    then:
+      error:
+        category: "storage_error"
+        message:
+          non_empty: true
+      observable_workspace:
+        prefix: "APP"
+        ticket_ids:
+          - "APP-a1b2c"
+    because: "CORE-COMPAT-001 and CORE-CRDT-007 Step 1 reject unsupported bundle_version values with storage_error before evaluating prefix matching or mutating existing workspace state."

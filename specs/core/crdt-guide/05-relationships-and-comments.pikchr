@@ -1,0 +1,57 @@
+# Diagram 5: Relationships (Add-Wins) and Comments (Grow-Only Set)
+scale = 0.84
+fontscale = 0.90
+arrowht = 0.085
+arrowwid = 0.06
+
+# ===== LEFT PANEL: Symmetric related_to Add-Wins Across Endpoints =====
+H1: text "A. Symmetric related_to Across Two Tickets" bold at (0in, 0in)
+
+TA: box "ticket_create" bold "PRJ-a1b2c" small fit rad 7px \
+    fill 0xe6f7ed color 0x15803d thick at (-1.35in, -0.70in)
+TB: box "ticket_create" bold "PRJ-d3e4f" small fit rad 7px \
+    fill 0xeaf4ff color 0x1d4ed8 thick at (1.35in, -0.70in)
+
+RelA: box "Replica A: rel_add" bold "related_to PRJ-d3e4f" small "(retired by rel_remove)" small fit rad 6px \
+    fill 0xf3f4f6 color 0x6b7280 dashed at (TA.x, TA.y - 1.15in)
+RelB: box "Replica B: rel_add" bold "related_to PRJ-a1b2c" small "★ SURVIVES (no child)" small fit rad 6px \
+    fill 0xeaf4ff color 0x1d4ed8 thick at (TB.x, TB.y - 1.15in)
+
+RemA: box "Replica A: rel_remove" bold "removes RelA only" small fit rad 6px \
+    fill 0xfce8ec color 0xbe123c thick at (RelA.x, RelA.y - 1.15in)
+
+arrow from RelA.n to TA.s color 0x6b7280
+arrow from RemA.n to RelA.s color 0xbe123c
+arrow from RelB.n to TB.s color 0x1d4ed8
+
+Sum1: box "Result: {PRJ-a1b2c, PRJ-d3e4f} is ACTIVE." bold \
+    "A later RemoveRelationship emits rel_remove on" small \
+    "whichever ticket subtree owns each surviving rel_add." small \
+    fit rad 6px fill 0xfefce8 color 0xa16207 dashed \
+    at (0in, RemA.y - 1.10in)
+
+# Vertical divider
+line from (2.95in, 0.2in) to (2.95in, Sum1.s.y) color 0x9ca3af dotted
+
+# ===== RIGHT PANEL: Comments (Grow-Only Set) =====
+H2: text "B. Comments (Immutable Grow-Only Set)" bold at (5.65in, 0in)
+
+TC: box "ticket_create" bold "PRJ-a1b2c" small fit rad 7px \
+    fill 0xe6f7ed color 0x15803d thick at (H2.x, -0.70in)
+
+M1: box "Replica A" small "comment_add" bold "id: cmt_1" small "10:01Z" small fit rad 6px \
+    fill 0xe6f7ed color 0x15803d thick at (TC.x - 1.25in, TC.y - 1.25in)
+M2: box "Replica B" small "comment_add" bold "id: cmt_2" small "10:02Z" small fit rad 6px \
+    fill 0xeaf4ff color 0x1d4ed8 thick at (TC.x, TC.y - 1.25in)
+M3: box "Replica A" small "comment_add" bold "id: cmt_3" small "10:05Z (close)" small fit rad 6px \
+    fill 0xfff4e0 color 0xb45309 thick at (TC.x + 1.25in, TC.y - 1.25in)
+
+arrow from M1.n up 0.25in then right until even with TC.sw then to TC.sw color 0x15803d
+arrow from M2.n to TC.s color 0x1d4ed8
+arrow from M3.n up 0.25in then left until even with TC.se then to TC.se color 0xb45309
+
+Sum2: box "Comments are never edited or deleted." bold \
+    "All comment_add nodes attach directly to" small \
+    "canonical ticket_create and sort by (wall_time, stamp)." small \
+    fit rad 6px fill 0xe6f7ed color 0x15803d \
+    at (H2.x, Sum1.y)

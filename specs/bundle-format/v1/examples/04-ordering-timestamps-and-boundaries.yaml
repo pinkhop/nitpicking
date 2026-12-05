@@ -1,0 +1,409 @@
+metadata:
+  version: "0.1.0"
+  version_date: "2026-12-03"
+  status: "Draft"
+  specification:
+    title: "Nitpicking Bundle v1 (`bundle-format/v1`) — File Format Specification"
+    location: "specs/bundle-format/v1/SPEC.md"
+    version: "0.1.0"
+    version_date: "2026-12-03"
+
+examples:
+  - id: order-encode-sorts-by-4-tuple-utf8-bytes
+    summary: "Encoding an unsorted five-operation bundle emits operations in strictly ascending 4-tuple stamp order using integer order on HLC fields and unsigned UTF-8 byte order on replica_id and op_id."
+    illustrates:
+      - NPB1-FRAME-001
+      - NPB1-FRAME-002
+      - NPB1-OP-003
+      - NPB1-CONF-001
+    direction: encode
+    input_bundle:
+      bundle_version: 1
+      prefix: "PRJ"
+      operations:
+        - op_id: "op-4"
+          causal_parent: "op-1"
+          replica_id: "R-A"
+          hlc:
+            physical_ms: 2000
+            logical_counter: 0
+          wall_time_ms: 2000
+          author: "alice"
+          ticket_id: "PRJ-00001"
+          op_type: "state_set"
+          payload:
+            state: "closed"
+        - op_id: "op-0"
+          causal_parent: "op-1"
+          replica_id: "r-a"
+          hlc:
+            physical_ms: 1000
+            logical_counter: 1
+          wall_time_ms: 1000
+          author: "alice"
+          ticket_id: "PRJ-00001"
+          op_type: "label_set"
+          payload:
+            key: "k"
+            value: "v3"
+        - op_id: "op-3"
+          causal_parent: "op-1"
+          replica_id: "R-B"
+          hlc:
+            physical_ms: 1000
+            logical_counter: 1
+          wall_time_ms: 1000
+          author: "alice"
+          ticket_id: "PRJ-00001"
+          op_type: "label_set"
+          payload:
+            key: "k"
+            value: "v2"
+        - op_id: "op-1"
+          causal_parent: null
+          replica_id: "r-a"
+          hlc:
+            physical_ms: 1000
+            logical_counter: 0
+          wall_time_ms: 1000
+          author: "alice"
+          ticket_id: "PRJ-00001"
+          op_type: "ticket_create"
+          payload:
+            title: "T"
+            description: ""
+            acceptance_criteria: ""
+            priority: "P2"
+            state: "open"
+            parent: null
+        - op_id: "op-2"
+          causal_parent: "op-1"
+          replica_id: "R-B"
+          hlc:
+            physical_ms: 1000
+            logical_counter: 1
+          wall_time_ms: 1000
+          author: "alice"
+          ticket_id: "PRJ-00001"
+          op_type: "label_set"
+          payload:
+            key: "k"
+            value: "v1"
+    output_binary_hex: |
+      D9 D9 F7 A4 00 44 4E 50 42 00 01 01 02 63 50 52 4A 03 05
+      A9 00 64 6F 70 2D 31 01 F6 02 63 72 2D 61 03 82 19 03 E8 00 04 19 03 E8 05 65 61 6C 69 63 65 06 69 50 52 4A 2D 30 30 30 30 31 07 00 08 A6 00 61 54 01 60 02 60 03 02 04 00 05 F6
+      A9 00 64 6F 70 2D 32 01 64 6F 70 2D 31 02 63 52 2D 42 03 82 19 03 E8 01 04 19 03 E8 05 65 61 6C 69 63 65 06 69 50 52 4A 2D 30 30 30 30 31 07 04 08 A2 00 61 6B 01 62 76 31
+      A9 00 64 6F 70 2D 33 01 64 6F 70 2D 31 02 63 52 2D 42 03 82 19 03 E8 01 04 19 03 E8 05 65 61 6C 69 63 65 06 69 50 52 4A 2D 30 30 30 30 31 07 04 08 A2 00 61 6B 01 62 76 32
+      A9 00 64 6F 70 2D 30 01 64 6F 70 2D 31 02 63 72 2D 61 03 82 19 03 E8 01 04 19 03 E8 05 65 61 6C 69 63 65 06 69 50 52 4A 2D 30 30 30 30 31 07 04 08 A2 00 61 6B 01 62 76 33
+      A9 00 64 6F 70 2D 34 01 64 6F 70 2D 31 02 63 52 2D 41 03 82 19 07 D0 00 04 19 07 D0 05 65 61 6C 69 63 65 06 69 50 52 4A 2D 30 30 30 30 31 07 02 08 A1 00 02
+    because: >
+      Under NPB1-OP-003 and NPB1-CONF-001 Step 3, writers sort operations into strictly ascending
+      order of (hlc.physical_ms, hlc.logical_counter, replica_id, op_id) before emitting Item 1.
+      Item 1 (1000, 0, "r-a", "op-1") precedes Item 2 (1000, 1, "R-B", "op-2") on logical_counter
+      (0 < 1). Item 2 precedes Item 3 (1000, 1, "R-B", "op-3") on op_id ("op-2" < "op-3", 0x32 <
+      0x33). Item 3 precedes Item 4 (1000, 1, "r-a", "op-0") on replica_id in unsigned UTF-8 byte
+      order ("R-B" starting with 0x52 < "r-a" starting with 0x72), taking precedence over op_id
+      even though "op-0" < "op-3". Item 4 precedes Item 5 (2000, 0, "R-A", "op-4") on physical_ms
+      (1000 = 19 03 E8 < 2000 = 19 07 D0), overriding lower logical_counter and replica_id.
+
+  - id: order-decode-decreasing-physical-ms
+    summary: "Decoding a bundle whose second operation has a smaller hlc.physical_ms than the first fails with invalid_bundle."
+    illustrates:
+      - NPB1-OP-003
+      - NPB1-CONF-002
+    direction: decode
+    input_binary_hex: |
+      D9 D9 F7 A4 00 44 4E 50 42 00 01 01 02 63 50 52 4A 03 02
+      A9 00 64 6F 70 2D 31 01 F6 02 63 72 2D 61 03 82 19 07 D0 00 04 19 07 D0 05 65 61 6C 69 63 65 06 69 50 52 4A 2D 30 30 30 30 31 07 00 08 A6 00 61 54 01 60 02 60 03 02 04 00 05 F6
+      A9 00 64 6F 70 2D 32 01 64 6F 70 2D 31 02 63 72 2D 61 03 82 19 03 E8 00 04 19 03 E8 05 65 61 6C 69 63 65 06 69 50 52 4A 2D 30 30 30 30 31 07 05 08 A1 00 61 6B
+    rejection: "invalid_bundle"
+    because: >
+      Both operation items are individually valid deterministic v1 CBOR maps, but Item 1 carries
+      hlc.physical_ms = 2000 (19 07 D0) and Item 2 carries hlc.physical_ms = 1000 (19 03 E8).
+      Because (1000, 0, "r-a", "op-2") is less than (2000, 0, "r-a", "op-1"), the sequence
+      violates strictly ascending 4-tuple stamp order under NPB1-OP-003 and MUST be rejected as
+      invalid_bundle under NPB1-CONF-002.
+
+  - id: order-decode-equal-consecutive-stamps
+    summary: "Decoding a bundle with two consecutive operations sharing an identical 4-tuple stamp fails with invalid_bundle."
+    illustrates:
+      - NPB1-OP-003
+      - NPB1-CONF-002
+    direction: decode
+    input_binary_hex: |
+      D9 D9 F7 A4 00 44 4E 50 42 00 01 01 02 63 50 52 4A 03 02
+      A9 00 64 6F 70 2D 31 01 F6 02 63 72 2D 61 03 82 19 03 E8 00 04 19 03 E8 05 65 61 6C 69 63 65 06 69 50 52 4A 2D 30 30 30 30 31 07 00 08 A6 00 61 54 01 60 02 60 03 02 04 00 05 F6
+      A9 00 64 6F 70 2D 31 01 64 6F 70 2D 31 02 63 72 2D 61 03 82 19 03 E8 00 04 19 03 E8 05 65 61 6C 69 63 65 06 69 50 52 4A 2D 30 30 30 30 31 07 05 08 A1 00 61 6B
+    rejection: "invalid_bundle"
+    because: >
+      Item 1 and Item 2 both carry the identical 4-tuple stamp (1000, 0, "r-a", "op-1"): key 0
+      is "op-1" (64 6F 70 2D 31), key 2 is "r-a" (63 72 2D 61), and key 3 is [1000, 0]
+      (82 19 03 E8 00). NPB1-OP-003 requires every subsequent stamp to be strictly greater than
+      the immediately preceding stamp; equal consecutive stamps MUST be rejected as
+      invalid_bundle under NPB1-CONF-002.
+
+  - id: order-decode-lowercase-before-uppercase-replica
+    summary: "Decoding a bundle that orders replica_id \"r-a\" before \"R-B\" at equal HLC values fails with invalid_bundle because stamp ordering uses unsigned UTF-8 byte order."
+    illustrates:
+      - NPB1-OP-003
+      - NPB1-CONF-002
+    direction: decode
+    input_binary_hex: |
+      D9 D9 F7 A4 00 44 4E 50 42 00 01 01 02 63 50 52 4A 03 02
+      A9 00 64 6F 70 2D 31 01 F6 02 63 72 2D 61 03 82 19 03 E8 00 04 19 03 E8 05 65 61 6C 69 63 65 06 69 50 52 4A 2D 30 30 30 30 31 07 00 08 A6 00 61 54 01 60 02 60 03 02 04 00 05 F6
+      A9 00 64 6F 70 2D 32 01 64 6F 70 2D 31 02 63 52 2D 42 03 82 19 03 E8 00 04 19 03 E8 05 65 61 6C 69 63 65 06 69 50 52 4A 2D 30 30 30 30 31 07 05 08 A1 00 61 6B
+    rejection: "invalid_bundle"
+    because: >
+      Both items share hlc = [1000, 0] (82 19 03 E8 00), so replica_id breaks the tie. Under
+      NPB1-OP-003, replica_id is compared by raw unsigned UTF-8 byte order rather than
+      case-insensitive or locale collation: Item 1's "r-a" (72 2D 61) is greater than Item 2's
+      "R-B" (52 2D 42) at the first byte (0x72 > 0x52). Placing "r-a" before "R-B" violates
+      strictly ascending order and MUST be rejected as invalid_bundle under NPB1-CONF-002.
+
+  - id: order-encode-duplicate-4-tuple-stamp
+    summary: "Encoding a logical bundle containing two operations with an identical 4-tuple stamp fails with invalid_bundle."
+    illustrates:
+      - NPB1-OP-003
+      - NPB1-CONF-001
+    direction: encode
+    input_bundle:
+      bundle_version: 1
+      prefix: "PRJ"
+      operations:
+        - op_id: "op-1"
+          causal_parent: null
+          replica_id: "r-a"
+          hlc:
+            physical_ms: 1000
+            logical_counter: 0
+          wall_time_ms: 1000
+          author: "alice"
+          ticket_id: "PRJ-00001"
+          op_type: "ticket_create"
+          payload:
+            title: "T"
+            description: ""
+            acceptance_criteria: ""
+            priority: "P2"
+            state: "open"
+            parent: null
+        - op_id: "op-1"
+          causal_parent: "op-1"
+          replica_id: "r-a"
+          hlc:
+            physical_ms: 1000
+            logical_counter: 0
+          wall_time_ms: 1000
+          author: "alice"
+          ticket_id: "PRJ-00001"
+          op_type: "label_remove"
+          payload:
+            key: "k"
+    rejection: "invalid_bundle"
+    because: >
+      Both operations have the exact same 4-tuple stamp (1000, 0, "r-a", "op-1"). Under
+      NPB1-OP-003 and NPB1-CONF-001 Step 2, a writer MUST reject any logical bundle containing
+      duplicate 4-tuple stamps with invalid_bundle rather than emitting duplicate stamps or
+      dropping an operation.
+
+  - id: time-encode-submillisecond-utc-floored
+    summary: "Encoding an operation with wall_time_utc \"2026-12-01T12:00:00.999999Z\" floors the sub-millisecond fraction toward 1970-01-01T00:00:00Z and emits wall_time_ms 1796126400999."
+    illustrates:
+      - NPB1-OP-001
+      - NPB1-OP-002
+      - NPB1-CONF-001
+    direction: encode
+    input_bundle:
+      bundle_version: 1
+      prefix: "PRJ"
+      operations:
+        - op_id: "op-1"
+          causal_parent: null
+          replica_id: "r-a"
+          hlc:
+            physical_ms: 1796126400999
+            logical_counter: 0
+          wall_time_utc: "2026-12-01T12:00:00.999999Z"
+          author: "alice"
+          ticket_id: "PRJ-00001"
+          op_type: "ticket_create"
+          payload:
+            title: "T"
+            description: ""
+            acceptance_criteria: ""
+            priority: "P2"
+            state: "open"
+            parent: null
+    output_binary_hex: |
+      D9 D9 F7 A4 00 44 4E 50 42 00 01 01 02 63 50 52 4A 03 01
+      A9 00 64 6F 70 2D 31 01 F6 02 63 72 2D 61 03 82 1B 00 00 01 A2 31 79 E1 E7 00 04 1B 00 00 01 A2 31 79 E1 E7 05 65 61 6C 69 63 65 06 69 50 52 4A 2D 30 30 30 30 31 07 00 08 A6 00 61 54 01 60 02 60 03 02 04 00 05 F6
+    because: >
+      The instant 2026-12-01T12:00:00.999999Z is 1796126400999999 microseconds after
+      1970-01-01T00:00:00Z. Under NPB1-OP-002 and NPB1-CONF-001 Step 2, non-negative
+      sub-millisecond timestamps are floored toward 1970-01-01T00:00:00Z (not rounded to nearest),
+      yielding 1796126400999 (0x000001A23179E1E7) rather than 1796126401000. Operation key 4
+      therefore encodes deterministically as 04 1B 00 00 01 A2 31 79 E1 E7.
+
+  - id: time-encode-pre-epoch-submillisecond-rejected
+    summary: "Encoding an operation with wall_time_utc \"1969-12-31T23:59:59.999500Z\" (-500 microseconds before epoch) fails with invalid_bundle because pre-1970 rejection precedes sub-millisecond flooring."
+    illustrates:
+      - NPB1-OP-002
+      - NPB1-CONF-001
+    direction: encode
+    input_bundle:
+      bundle_version: 1
+      prefix: "PRJ"
+      operations:
+        - op_id: "op-1"
+          causal_parent: null
+          replica_id: "r-a"
+          hlc:
+            physical_ms: 0
+            logical_counter: 0
+          wall_time_utc: "1969-12-31T23:59:59.999500Z"
+          author: "alice"
+          ticket_id: "PRJ-00001"
+          op_type: "ticket_create"
+          payload:
+            title: "T"
+            description: ""
+            acceptance_criteria: ""
+            priority: "P2"
+            state: "open"
+            parent: null
+    rejection: "invalid_bundle"
+    because: >
+      The instant 1969-12-31T23:59:59.999500Z is 500 microseconds prior to 1970-01-01T00:00:00Z.
+      Truncating toward zero before checking the epoch bound would erroneously collapse -500
+      microseconds to 0 ms. NPB1-OP-002 explicitly requires writers to reject any instant
+      strictly prior to 1970-01-01T00:00:00Z first, before flooring, so encoding MUST fail with
+      invalid_bundle under NPB1-CONF-001 Step 2.
+
+  - id: time-encode-pre-epoch-one-ms-rejected
+    summary: "Encoding an operation with wall_time_utc \"1969-12-31T23:59:59.999Z\" (-1 millisecond before epoch) fails with invalid_bundle."
+    illustrates:
+      - NPB1-FRAME-004
+      - NPB1-OP-002
+      - NPB1-CONF-001
+    direction: encode
+    input_bundle:
+      bundle_version: 1
+      prefix: "PRJ"
+      operations:
+        - op_id: "op-1"
+          causal_parent: null
+          replica_id: "r-a"
+          hlc:
+            physical_ms: 0
+            logical_counter: 0
+          wall_time_utc: "1969-12-31T23:59:59.999Z"
+          author: "alice"
+          ticket_id: "PRJ-00001"
+          op_type: "ticket_create"
+          payload:
+            title: "T"
+            description: ""
+            acceptance_criteria: ""
+            priority: "P2"
+            state: "open"
+            parent: null
+    rejection: "invalid_bundle"
+    because: >
+      The instant 1969-12-31T23:59:59.999Z is 1 millisecond prior to 1970-01-01T00:00:00Z
+      (-1 ms). Under NPB1-OP-002, NPB1-FRAME-004, and NPB1-CONF-001 Step 2, any instant strictly
+      prior to 1970-01-01T00:00:00Z is outside the non-negative millisecond range 0..9007199254740991
+      and MUST fail with invalid_bundle.
+
+  - id: time-encode-negative-wall-time-ms-rejected
+    summary: "Encoding an operation with negative wall_time_ms -1 fails with invalid_bundle."
+    illustrates:
+      - NPB1-FRAME-004
+      - NPB1-OP-001
+      - NPB1-OP-002
+      - NPB1-CONF-001
+    direction: encode
+    input_bundle:
+      bundle_version: 1
+      prefix: "PRJ"
+      operations:
+        - op_id: "op-1"
+          causal_parent: null
+          replica_id: "r-a"
+          hlc:
+            physical_ms: 0
+            logical_counter: 0
+          wall_time_ms: -1
+          author: "alice"
+          ticket_id: "PRJ-00001"
+          op_type: "ticket_create"
+          payload:
+            title: "T"
+            description: ""
+            acceptance_criteria: ""
+            priority: "P2"
+            state: "open"
+            parent: null
+    rejection: "invalid_bundle"
+    because: >
+      NPB1-FRAME-004, NPB1-OP-001, and NPB1-OP-002 require wall_time_ms to be a non-negative
+      unsigned integer in 0..9007199254740991 (Major Type 0); negative integers are forbidden in
+      version 1. Under NPB1-CONF-001 Step 2, wall_time_ms = -1 MUST fail with invalid_bundle.
+
+  - id: boundary-format-valid-non-core-values-roundtrip
+    summary: "A syntactically valid v1 bundle whose strings and structure violate core domain syntax and Causal Tree rules round-trips losslessly at the file-format layer."
+    illustrates:
+      - NPB1-FRAME-005
+      - NPB1-OP-003
+      - NPB1-OP-004
+      - NPB1-CONF-001
+      - NPB1-CONF-002
+      - NPB1-CONF-003
+    direction: bidirectional
+    bundle:
+      bundle_version: 1
+      prefix: "prj"
+      operations:
+        - op_id: "dup op"
+          causal_parent: "missing parent"
+          replica_id: "rep 1"
+          hlc:
+            physical_ms: 1000
+            logical_counter: 0
+          wall_time_ms: 1000
+          author: " alice "
+          ticket_id: "OTHER-99"
+          op_type: "label_set"
+          payload:
+            key: "np-reserved"
+            value: "v"
+        - op_id: "dup op"
+          causal_parent: "missing parent"
+          replica_id: "rep 1"
+          hlc:
+            physical_ms: 1000
+            logical_counter: 1
+          wall_time_ms: 1000
+          author: " bob "
+          ticket_id: "OTHER-99"
+          op_type: "ticket_delete"
+          payload:
+            observed_leaf_ops:
+              - "z"
+              - "a"
+              - "z"
+    binary_hex: |
+      D9 D9 F7 A4 00 44 4E 50 42 00 01 01 02 63 70 72 6A 03 02
+      A9 00 66 64 75 70 20 6F 70 01 6E 6D 69 73 73 69 6E 67 20 70 61 72 65 6E 74 02 65 72 65 70 20 31 03 82 19 03 E8 00 04 19 03 E8 05 67 20 61 6C 69 63 65 20 06 68 4F 54 48 45 52 2D 39 39 07 04 08 A2 00 6B 6E 70 2D 72 65 73 65 72 76 65 64 01 61 76
+      A9 00 66 64 75 70 20 6F 70 01 6E 6D 69 73 73 69 6E 67 20 70 61 72 65 6E 74 02 65 72 65 70 20 31 03 82 19 03 E8 01 04 19 03 E8 05 65 20 62 6F 62 20 06 68 4F 54 48 45 52 2D 39 39 07 03 08 A1 00 83 61 7A 61 61 61 7A
+    because: >
+      Format-layer validation stops at Section 7: domain syntax and Causal Tree integrity belong
+      to core rather than bundle-format/v1 (NPB1-CONF-002 Note). Every string here is valid
+      RFC 3629 UTF-8 within RFC 9839 Unicode Assignables and is preserved verbatim without
+      trimming, case folding, or normalization (NPB1-FRAME-005): lowercase prefix "prj"
+      (63 70 72 6A), whitespace in op_id "dup op", replica_id "rep 1", and authors " alice " /
+      " bob ", cross-prefix ticket_id "OTHER-99", non-existent causal_parent "missing parent",
+      reserved label key "np-reserved", and non-empty unsorted/duplicate observed_leaf_ops
+      ["z", "a", "z"] (83 61 7A 61 61 61 7A, preserved in exact element order per NPB1-CONF-001
+      and NPB1-CONF-002). Reusing op_id "dup op" across distinct 4-tuple stamps (1000, 0,
+      "rep 1", "dup op") < (1000, 1, "rep 1", "dup op") satisfies NPB1-OP-003, leaving same-op_id
+      conflict checks to core. Under NPB1-CONF-003, the bundle encodes and decodes losslessly.

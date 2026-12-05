@@ -1,0 +1,51 @@
+<svg xmlns='http://www.w3.org/2000/svg' style="font-size:initial;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif;" class="pikchr" width="1112" height="469" viewBox="0 0 1324.27 559.858" data-pikchr-date="20260102012653">
+<text x="254.776" y="30.96" text-anchor="middle" font-weight="bold" fill="rgb(255,255,255)" font-size="90%" dominant-baseline="central">Scenario 1: Sequential Delete (Synced First)</text>
+<text x="254.776" y="65.52" text-anchor="middle" font-style="italic" fill="rgb(255,255,255)" font-size="72%" dominant-baseline="central">A creates C -&gt; B adds L1 -&gt; synced to A -&gt; A deletes D</text>
+<path d="M194.173,180.36L315.38,180.36A10.5 10.5 0 0 0 325.88 169.86L325.88,145.5A10.5 10.5 0 0 0 315.38 135L194.173,135A10.5 10.5 0 0 0 183.673 145.5L183.673,169.86A10.5 10.5 0 0 0 194.173 180.36Z"  style="fill:rgb(9,10,12);stroke-width:3.24;stroke:rgb(156,166,180);" />
+<text x="254.776" y="148.608" text-anchor="middle" font-weight="bold" fill="rgb(156,166,180)" font-size="90%" dominant-baseline="central">C: ticket_create</text>
+<text x="254.776" y="164.938" text-anchor="middle" fill="rgb(156,166,180)" font-size="72%" dominant-baseline="central">PRJ-a1b2c</text>
+<path d="M12.66,368.683L108.093,368.683A10.5 10.5 0 0 0 118.593 358.183L118.593,322.937A10.5 10.5 0 0 0 108.093 312.437L12.66,312.437A10.5 10.5 0 0 0 2.16 322.937L2.16,358.183A10.5 10.5 0 0 0 12.66 368.683Z"  style="fill:rgb(0,10,21);stroke-width:3.24;stroke:rgb(127,160,255);" />
+<text x="60.3763" y="324.23" text-anchor="middle" fill="rgb(127,160,255)" font-size="72%" dominant-baseline="central">Replica B</text>
+<text x="60.3763" y="340.56" text-anchor="middle" font-weight="bold" fill="rgb(127,160,255)" font-size="90%" dominant-baseline="central">L1: label_set</text>
+<text x="60.3763" y="356.89" text-anchor="middle" fill="rgb(127,160,255)" font-size="72%" dominant-baseline="central">env:dev</text>
+<path d="M353.987,368.683L486.765,368.683A10.5 10.5 0 0 0 497.265 358.183L497.265,322.937A10.5 10.5 0 0 0 486.765 312.437L353.987,312.437A10.5 10.5 0 0 0 343.487 322.937L343.487,358.183A10.5 10.5 0 0 0 353.987 368.683Z"  style="fill:rgb(23,3,7);stroke-width:3.24;stroke:rgb(255,127,158);" />
+<text x="420.376" y="324.23" text-anchor="middle" fill="rgb(255,127,158)" font-size="72%" dominant-baseline="central">Replica A</text>
+<text x="420.376" y="340.56" text-anchor="middle" font-weight="bold" fill="rgb(255,127,158)" font-size="90%" dominant-baseline="central">D: ticket_delete</text>
+<text x="420.376" y="356.89" text-anchor="middle" fill="rgb(255,127,158)" font-size="72%" dominant-baseline="central">observed_leaf_ops: [L1]</text>
+<polygon points="186.748,177.285 191.068,189.525 182.428,189.525" style="fill:rgb(127,160,255)"/>
+<path d="M60.3763,312.437L60.3763,272.117L186.748,272.117L186.748,183.405"  style="fill:none;stroke-width:2.16;stroke-linejoin:round;stroke:rgb(127,160,255);" />
+<polygon points="322.805,177.285 327.125,189.525 318.485,189.525" style="fill:rgb(255,127,158)"/>
+<path d="M420.376,312.437L420.376,272.117L322.805,272.117L322.805,183.405"  style="fill:none;stroke-width:2.16;stroke-linejoin:round;stroke:rgb(255,127,158);" />
+<polygon points="118.593,340.56 130.833,336.24 130.833,344.88" style="fill:rgb(127,255,174)"/>
+<path d="M343.487,340.56L124.713,340.56"  style="fill:none;stroke-width:2.16;stroke:rgb(127,255,174);stroke-dasharray:7.2,7.2;" />
+<text x="231.04" y="331.682" text-anchor="middle" fill="rgb(127,255,174)" font-size="72%" dominant-baseline="central">observed</text>
+<path d="M104.57,557.698L404.982,557.698A9 9 0 0 0 413.982 548.698L413.982,506.822A9 9 0 0 0 404.982 497.822L104.57,497.822A9 9 0 0 0 95.5705 506.822L95.5705,548.698A9 9 0 0 0 104.57 557.698Z"  style="fill:rgb(8,25,15);stroke-width:2.16;stroke:rgb(127,255,174);" />
+<text x="254.776" y="511.43" text-anchor="middle" font-weight="bold" fill="rgb(127,255,174)" font-size="90%" dominant-baseline="central">L1 IS observed by D  -&gt;  NO conflict!</text>
+<text x="254.776" y="527.76" text-anchor="middle" fill="rgb(127,255,174)" font-size="72%" dominant-baseline="central">Zero false positive, while keeping</text>
+<text x="254.776" y="542.275" text-anchor="middle" fill="rgb(127,255,174)" font-size="72%" dominant-baseline="central">causal_parent strictly single-parent.</text>
+<path d="M665.176,2.16L665.176,557.698"  style="fill:none;stroke-width:2.16;stroke:rgb(127,174,255);stroke-dasharray:2.16,7.2;" />
+<text x="1082.78" y="30.96" text-anchor="middle" font-weight="bold" fill="rgb(255,255,255)" font-size="90%" dominant-baseline="central">Scenario 2: Concurrent Edit + Delete (Offline)</text>
+<text x="1082.78" y="65.52" text-anchor="middle" font-style="italic" fill="rgb(255,255,255)" font-size="72%" dominant-baseline="central">A creates C -&gt; synced to B -&gt; B adds L1 while A deletes D</text>
+<path d="M1022.17,180.36L1143.38,180.36A10.5 10.5 0 0 0 1153.88 169.86L1153.88,145.5A10.5 10.5 0 0 0 1143.38 135L1022.17,135A10.5 10.5 0 0 0 1011.67 145.5L1011.67,169.86A10.5 10.5 0 0 0 1022.17 180.36Z"  style="fill:rgb(9,10,12);stroke-width:3.24;stroke:rgb(156,166,180);" />
+<text x="1082.78" y="148.608" text-anchor="middle" font-weight="bold" fill="rgb(156,166,180)" font-size="90%" dominant-baseline="central">C: ticket_create</text>
+<text x="1082.78" y="164.938" text-anchor="middle" fill="rgb(156,166,180)" font-size="72%" dominant-baseline="central">PRJ-a1b2c</text>
+<path d="M839.281,368.683L937.472,368.683A10.5 10.5 0 0 0 947.972 358.183L947.972,322.937A10.5 10.5 0 0 0 937.472 312.437L839.281,312.437A10.5 10.5 0 0 0 828.781 322.937L828.781,358.183A10.5 10.5 0 0 0 839.281 368.683Z"  style="fill:rgb(0,10,21);stroke-width:3.24;stroke:rgb(127,160,255);" />
+<text x="888.376" y="324.23" text-anchor="middle" fill="rgb(127,160,255)" font-size="72%" dominant-baseline="central">Replica B (offline)</text>
+<text x="888.376" y="340.56" text-anchor="middle" font-weight="bold" fill="rgb(127,160,255)" font-size="90%" dominant-baseline="central">L1: label_set</text>
+<text x="888.376" y="356.89" text-anchor="middle" fill="rgb(127,160,255)" font-size="72%" dominant-baseline="central">env:dev</text>
+<path d="M1185.14,368.683L1311.61,368.683A10.5 10.5 0 0 0 1322.11 358.183L1322.11,322.937A10.5 10.5 0 0 0 1311.61 312.437L1185.14,312.437A10.5 10.5 0 0 0 1174.64 322.937L1174.64,358.183A10.5 10.5 0 0 0 1185.14 368.683Z"  style="fill:rgb(23,3,7);stroke-width:3.24;stroke:rgb(255,127,158);" />
+<text x="1248.38" y="324.23" text-anchor="middle" fill="rgb(255,127,158)" font-size="72%" dominant-baseline="central">Replica A (offline)</text>
+<text x="1248.38" y="340.56" text-anchor="middle" font-weight="bold" fill="rgb(255,127,158)" font-size="90%" dominant-baseline="central">D: ticket_delete</text>
+<text x="1248.38" y="356.89" text-anchor="middle" fill="rgb(255,127,158)" font-size="72%" dominant-baseline="central">observed_leaf_ops: [C]</text>
+<polygon points="1014.75,177.285 1019.07,189.525 1010.43,189.525" style="fill:rgb(127,160,255)"/>
+<path d="M888.376,312.437L888.376,272.117L1014.75,272.117L1014.75,183.405"  style="fill:none;stroke-width:2.16;stroke-linejoin:round;stroke:rgb(127,160,255);" />
+<polygon points="1150.8,177.285 1155.12,189.525 1146.48,189.525" style="fill:rgb(255,127,158)"/>
+<path d="M1248.38,312.437L1248.38,272.117L1150.8,272.117L1150.8,183.405"  style="fill:none;stroke-width:2.16;stroke-linejoin:round;stroke:rgb(255,127,158);" />
+<path d="M1174.64,340.56L947.972,340.56"  style="fill:none;stroke-width:2.16;stroke:rgb(255,127,158);stroke-dasharray:2.16,7.2;" />
+<text x="1061.31" y="331.682" text-anchor="middle" fill="rgb(255,127,158)" font-size="72%" dominant-baseline="central">NOT observed</text>
+<path d="M867.905,557.698L1297.65,557.698A9 9 0 0 0 1306.65 548.698L1306.65,506.822A9 9 0 0 0 1297.65 497.822L867.905,497.822A9 9 0 0 0 858.905 506.822L858.905,548.698A9 9 0 0 0 867.905 557.698Z"  style="fill:rgb(23,3,7);stroke-width:2.16;stroke:rgb(255,127,158);" />
+<text x="1082.78" y="511.43" text-anchor="middle" font-weight="bold" fill="rgb(255,127,158)" font-size="90%" dominant-baseline="central">L1 is NOT observed by D  -&gt;  superseded_by_delete!</text>
+<text x="1082.78" y="527.76" text-anchor="middle" fill="rgb(255,127,158)" font-size="72%" dominant-baseline="central">Fires symmetrically in both A.Merge(B) and B.Merge(A).</text>
+<text x="1082.78" y="542.275" text-anchor="middle" fill="rgb(255,127,158)" font-size="72%" dominant-baseline="central">Prior merged forks list all leaves, e.g., [F1, L1].</text>
+</svg>
+

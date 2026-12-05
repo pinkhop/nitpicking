@@ -1,0 +1,683 @@
+metadata:
+  version: "0.1.0"
+  version_date: "2026-12-04"
+  status: "Draft"
+  specification:
+    title: "Nitpicking Human-Oriented CLI (nitpicking) — Behavioral Specification"
+    location: "specs/nitpicking/SPEC.md"
+    version: "0.1.0"
+    version_date: "2026-12-04"
+
+examples:
+  - id: claim-list-all-states-default-order-and-token-omission
+    summary: "claim list displays all actively claimed tickets across open, deferred, and closed states in default ticket order with non-secret claim metadata while excluding unclaimed and deleted tickets and omitting secret claim tokens."
+    illustrates:
+      - NTPK-CLAIM-001
+      - NTPK-IO-002
+      - NTPK-IO-007
+      - NTPK-IO-008
+      - NTPK-IO-009
+    given:
+      cwd: "/work/repo"
+      workspaces:
+        - path: "/work/repo/.np"
+          prefix: "APP"
+          tickets:
+            - id: "APP-p2001"
+              title: "Closed release audit"
+              state: "closed"
+              priority: "P2"
+              author: "alice"
+              created_at: "2026-12-01T07:00:00.000Z"
+              claim:
+                author: "agent-close"
+                token: "tok-secret-p2001"
+                claimed_at: "2026-12-01T08:00:00.000Z"
+            - id: "APP-z0001"
+              title: "Deferred schema migration"
+              state: "deferred"
+              priority: "P1"
+              author: "alice"
+              created_at: "2026-12-01T09:00:00.000Z"
+              claim:
+                author: "agent-zeta"
+                token: "tok-secret-z0001"
+                claimed_at: "2026-12-01T09:10:00.000Z"
+            - id: "APP-a0001"
+              title: "Same-timestamp earlier ID"
+              state: "open"
+              priority: "P1"
+              author: "alice"
+              created_at: "2026-12-01T09:00:00.000Z"
+              claim:
+                author: "agent-alpha"
+                token: "tok-secret-a0001"
+                claimed_at: "2026-12-01T09:30:00.125Z"
+            - id: "APP-e0001"
+              title: "Older P1 claimed later"
+              state: "open"
+              priority: "P1"
+              author: "alice"
+              created_at: "2026-12-01T08:30:00.000Z"
+              claim:
+                author: "agent-early"
+                token: "tok-secret-e0001"
+                claimed_at: "2026-12-01T11:00:00.000Z"
+            - id: "APP-p0001"
+              title: "Critical outage hotfix"
+              state: "open"
+              priority: "P0"
+              author: "alice"
+              created_at: "2026-12-01T12:00:00.000Z"
+              claim:
+                author: "agent-p0"
+                token: "tok-secret-p0001"
+                claimed_at: "2026-12-01T12:05:00.000Z"
+            - id: "APP-n0001"
+              title: "Unclaimed P0 excluded"
+              state: "open"
+              priority: "P0"
+              author: "alice"
+              created_at: "2026-12-01T06:00:00.000Z"
+              claim: null
+          deleted_tickets:
+            - id: "APP-x0001"
+      env: {}
+    when:
+      invocation:
+        argv:
+          - "nitpicking"
+          - "claim"
+          - "list"
+    then:
+      exit_status: 0
+      stderr_empty: true
+      stdout_text:
+        non_empty: true
+        valid_utf8: true
+        must_contain_substrings:
+          - "APP-p0001"
+          - "P0"
+          - "open"
+          - "Critical outage hotfix"
+          - "agent-p0"
+          - "APP-e0001"
+          - "P1"
+          - "Older P1 claimed later"
+          - "agent-early"
+          - "APP-a0001"
+          - "Same-timestamp earlier ID"
+          - "agent-alpha"
+          - "APP-z0001"
+          - "deferred"
+          - "Deferred schema migration"
+          - "agent-zeta"
+          - "APP-p2001"
+          - "P2"
+          - "closed"
+          - "Closed release audit"
+          - "agent-close"
+        ordered_substrings:
+          - "APP-p0001"
+          - "APP-e0001"
+          - "APP-a0001"
+          - "APP-z0001"
+          - "APP-p2001"
+        must_cover_topics:
+          - "displays the stored claimed_at instant for every listed ticket (APP-p0001, APP-e0001, APP-a0001, APP-z0001, and APP-p2001), with display format implementation-defined"
+        must_not_contain_substrings:
+          - "APP-n0001"
+          - "Unclaimed P0 excluded"
+          - "APP-x0001"
+          - "tok-secret-p0001"
+          - "tok-secret-e0001"
+          - "tok-secret-a0001"
+          - "tok-secret-z0001"
+          - "tok-secret-p2001"
+    because: "NTPK-CLAIM-001 queries core.ListTickets with claimed: true across open, deferred, and closed states, excluding unclaimed APP-n0001 and deleted APP-x0001; NTPK-IO-009 orders results by priority (P0, P1, P2), ticket created_at ascending (APP-e0001 at 08:30 precedes APP-a0001 and APP-z0001 at 09:00 even though APP-e0001 was claimed later), and canonical ticket_id ascending (APP-a0001 before APP-z0001); NTPK-IO-007 requires displayed claimed_at timestamps to reflect the stored whole-millisecond UTC instant while leaving human-readable display format implementation-defined; and NTPK-IO-008 omits all secret claim_token values."
+
+  - id: claim-list-composable-state-priority-and-label-filters
+    summary: "claim list combines repeatable --state (OR), repeatable --priority (OR, accepting p1 and 2), and repeatable --label (AND, case-insensitive key and case-sensitive value) filters while ignoring NP_AUTHOR."
+    illustrates:
+      - NTPK-CLAIM-001
+      - NTPK-CLI-006
+      - NTPK-CLI-011
+      - NTPK-IO-002
+      - NTPK-IO-007
+      - NTPK-IO-008
+      - NTPK-IO-009
+    given:
+      cwd: "/work/repo"
+      workspaces:
+        - path: "/work/repo/.np"
+          prefix: "APP"
+          tickets:
+            - id: "APP-a1001"
+              title: "Match P1 open"
+              state: "open"
+              priority: "P1"
+              author: "alice"
+              labels:
+                area: "auth"
+                kind: "bug"
+              created_at: "2026-12-01T09:00:00.000Z"
+              claim:
+                author: "agent-1"
+                token: "tok-a1001"
+                claimed_at: "2026-12-01T09:05:00.000Z"
+            - id: "APP-d2001"
+              title: "Match P2 deferred"
+              state: "deferred"
+              priority: "P2"
+              author: "alice"
+              labels:
+                Area: "auth"
+                kind: "chore"
+              created_at: "2026-12-01T08:00:00.000Z"
+              claim:
+                author: "agent-2"
+                token: "tok-d2001"
+                claimed_at: "2026-12-01T08:15:00.000Z"
+            - id: "APP-c1001"
+              title: "Excluded closed state"
+              state: "closed"
+              priority: "P1"
+              author: "alice"
+              labels:
+                area: "auth"
+                kind: "bug"
+              created_at: "2026-12-01T07:00:00.000Z"
+              claim:
+                author: "agent-3"
+                token: "tok-c1001"
+                claimed_at: "2026-12-01T07:05:00.000Z"
+            - id: "APP-p0002"
+              title: "Excluded P0 priority"
+              state: "open"
+              priority: "P0"
+              author: "alice"
+              labels:
+                area: "auth"
+                kind: "bug"
+              created_at: "2026-12-01T07:30:00.000Z"
+              claim:
+                author: "agent-4"
+                token: "tok-p0002"
+                claimed_at: "2026-12-01T07:35:00.000Z"
+            - id: "APP-m1001"
+              title: "Excluded missing kind label"
+              state: "open"
+              priority: "P1"
+              author: "alice"
+              labels:
+                area: "auth"
+              created_at: "2026-12-01T07:45:00.000Z"
+              claim:
+                author: "agent-5"
+                token: "tok-m1001"
+                claimed_at: "2026-12-01T07:50:00.000Z"
+            - id: "APP-v1001"
+              title: "Excluded label value casing"
+              state: "open"
+              priority: "P1"
+              author: "alice"
+              labels:
+                area: "Auth"
+                kind: "bug"
+              created_at: "2026-12-01T07:55:00.000Z"
+              claim:
+                author: "agent-6"
+                token: "tok-v1001"
+                claimed_at: "2026-12-01T07:58:00.000Z"
+            - id: "APP-f1001"
+              title: "Excluded unclaimed ticket"
+              state: "open"
+              priority: "P1"
+              author: "alice"
+              labels:
+                area: "auth"
+                kind: "bug"
+              created_at: "2026-12-01T06:00:00.000Z"
+              claim: null
+      env:
+        NP_AUTHOR: "unrelated-operator"
+    when:
+      invocation:
+        argv:
+          - "nitpicking"
+          - "claim"
+          - "list"
+          - "--state"
+          - "open"
+          - "--state"
+          - "deferred"
+          - "--priority"
+          - "p1"
+          - "--priority"
+          - "2"
+          - "--label"
+          - "area:auth"
+          - "--label"
+          - "kind:*"
+    then:
+      exit_status: 0
+      stderr_empty: true
+      stdout_text:
+        non_empty: true
+        valid_utf8: true
+        must_contain_substrings:
+          - "APP-a1001"
+          - "P1"
+          - "open"
+          - "Match P1 open"
+          - "agent-1"
+          - "APP-d2001"
+          - "P2"
+          - "deferred"
+          - "Match P2 deferred"
+          - "agent-2"
+        ordered_substrings:
+          - "APP-a1001"
+          - "APP-d2001"
+        must_cover_topics:
+          - "displays the stored claimed_at instant for APP-a1001 and APP-d2001 (format implementation-defined)"
+        must_not_contain_substrings:
+          - "APP-c1001"
+          - "APP-p0002"
+          - "APP-m1001"
+          - "APP-v1001"
+          - "APP-f1001"
+          - "tok-a1001"
+          - "tok-d2001"
+          - "tok-c1001"
+          - "tok-p0002"
+          - "tok-m1001"
+          - "tok-v1001"
+    because: "NTPK-CLAIM-001 combines --state {open, deferred} (OR), --priority {P1, P2} (OR, canonicalizing p1 and 2 per CORE-TYPE-006), and both --label filters under AND semantics (matching Area:auth ASCII case-insensitively on key per CORE-TYPE-015 while rejecting area:Auth case-sensitively on value per CORE-TYPE-016), enforces claimed: true (excluding APP-f1001), ignores NP_AUTHOR as a filter (NTPK-CLI-006), and emits APP-a1001 (P1) before APP-d2001 (P2) per NTPK-IO-009."
+
+  - id: claim-list-empty-matches-exits-zero
+    summary: "claim list exits 0 with empty stderr and displays zero ticket IDs when no actively claimed tickets match."
+    illustrates:
+      - NTPK-CLAIM-001
+      - NTPK-IO-002
+      - NTPK-IO-004
+      - NTPK-IO-008
+    given:
+      cwd: "/work/repo"
+      workspaces:
+        - path: "/work/repo/.np"
+          prefix: "APP"
+          tickets:
+            - id: "APP-a1001"
+              title: "Unclaimed open leaf"
+              state: "open"
+              priority: "P1"
+              author: "alice"
+              created_at: "2026-12-01T09:00:00.000Z"
+              claim: null
+            - id: "APP-c2001"
+              title: "Claimed closed ticket"
+              state: "closed"
+              priority: "P2"
+              author: "alice"
+              created_at: "2026-12-01T08:00:00.000Z"
+              claim:
+                author: "agent-closed"
+                token: "tok-closed-secret"
+                claimed_at: "2026-12-01T08:10:00.000Z"
+      env: {}
+    when:
+      invocation:
+        argv:
+          - "nitpicking"
+          - "claim"
+          - "list"
+          - "--state"
+          - "open"
+    then:
+      exit_status: 0
+      stderr_empty: true
+      stdout_text:
+        valid_utf8: true
+        must_not_contain_substrings:
+          - "APP-a1001"
+          - "APP-c2001"
+          - "Unclaimed open leaf"
+          - "Claimed closed ticket"
+          - "agent-closed"
+          - "tok-closed-secret"
+    because: "NTPK-CLAIM-001 item 2 matches neither unclaimed open ticket APP-a1001 nor claimed closed ticket APP-c2001, exits 0 with empty stderr, emits zero ticket IDs (never leaking tok-closed-secret per NTPK-IO-008), and recommends a brief human-readable indication that no active claims matched without mandating specific wording."
+
+  - id: claim-break-releases-active-claim-without-token-or-author
+    summary: "claim break force-releases an active local claim without --claim-token or --author (ignoring invalid NP_AUTHOR), reports canonical ID and prior claim metadata while omitting claim_token, and adds no audit history entry."
+    illustrates:
+      - NTPK-CLAIM-002
+      - NTPK-CLI-006
+      - NTPK-IO-002
+      - NTPK-IO-007
+      - NTPK-IO-008
+    given:
+      cwd: "/work/repo"
+      workspaces:
+        - path: "/work/repo/.np"
+          prefix: "APP"
+          replica_id: "rep-local"
+          hlc: [1796115600000, 0]
+          operations:
+            - op_id: "op-create-1"
+              causal_parent: null
+              replica_id: "rep-local"
+              hlc: [1796115600000, 0]
+              wall_time: "2026-12-01T09:00:00.000Z"
+              author: "alice"
+              ticket_id: "APP-a1b2c"
+              op_type: "ticket_create"
+              payload:
+                title: "Stuck worker task"
+                description: ""
+                acceptance_criteria: ""
+                priority: "P1"
+                state: "open"
+                parent: null
+          claims:
+            - ticket_id: "APP-a1b2c"
+              author: "agent-stuck"
+              token: "tok-stuck-secret-999"
+              claimed_at: "2026-12-01T09:15:30.000Z"
+      env:
+        NP_AUTHOR: "   "
+    when:
+      invocation:
+        argv:
+          - "nitpicking"
+          - "claim"
+          - "break"
+          - "--ticket"
+          - "APP-a1b2c"
+    then:
+      exit_status: 0
+      stderr_empty: true
+      stdout_text:
+        non_empty: true
+        valid_utf8: true
+        must_contain_substrings:
+          - "APP-a1b2c"
+          - "agent-stuck"
+        must_cover_topics:
+          - "clearly reports that the active local claim on APP-a1b2c was broken"
+          - "displays the stored prior claimed_at instant (format implementation-defined)"
+        must_not_contain_substrings:
+          - "tok-stuck-secret-999"
+      observable_workspace:
+        path: "/work/repo/.np"
+        operation_ids: ["op-create-1"]
+        hlc: [1796115600000, 0]
+        tickets:
+          - id: "APP-a1b2c"
+            state: "open"
+            claimed: false
+            claim_author: null
+            claimed_at: null
+            ready: true
+            reasons_not_ready: []
+            history_length: 1
+    because: "NTPK-CLAIM-002 and NTPK-CLI-006 allow claim break to run without --claim-token or --author and ignore invalid NP_AUTHOR without validation; core.BreakClaim (CORE-CLAIM-006) atomically removes the local claim, restores APP-a1b2c to ready, prints canonical ID, prior claim_author, and prior claimed_at while omitting tok-stuck-secret-999 (NTPK-IO-008), and emits zero durable CRDT operations or audit history entries (CORE-CLAIM-002, CORE-TICKET-024)."
+
+  - id: claim-break-closed-ticket-normalizes-id-and-ignores-author-flag
+    summary: "claim break accepts non-canonical Crockford Base32 input on a claimed closed ticket, ignores an invalid --author flag, reports the canonical ticket_id and prior claim metadata, and preserves closed state."
+    illustrates:
+      - NTPK-CLAIM-002
+      - NTPK-CLI-005
+      - NTPK-CLI-006
+      - NTPK-IO-002
+      - NTPK-IO-007
+      - NTPK-IO-008
+    given:
+      cwd: "/work/repo"
+      workspaces:
+        - path: "/work/repo/.np"
+          prefix: "APP"
+          tickets:
+            - id: "APP-0112c"
+              title: "Closed postmortem review"
+              state: "closed"
+              priority: "P2"
+              author: "alice"
+              created_at: "2026-12-01T08:00:00.000Z"
+              history_length: 3
+              claim:
+                author: "reviewer-bot"
+                token: "tok-closed-claim-42"
+                claimed_at: "2026-12-01T11:22:33.125Z"
+      env: {}
+    when:
+      invocation:
+        argv:
+          - "nitpicking"
+          - "claim"
+          - "break"
+          - "--ticket"
+          - "APP-O1L2C"
+          - "--author"
+          - "invalid author"
+    then:
+      exit_status: 0
+      stderr_empty: true
+      stdout_text:
+        non_empty: true
+        valid_utf8: true
+        must_contain_substrings:
+          - "APP-0112c"
+          - "reviewer-bot"
+        must_cover_topics:
+          - "clearly reports that the active local claim on APP-0112c was broken"
+          - "displays the stored prior claimed_at instant (format implementation-defined)"
+        must_not_contain_substrings:
+          - "tok-closed-claim-42"
+      observable_workspace:
+        path: "/work/repo/.np"
+        tickets:
+          - id: "APP-0112c"
+            state: "closed"
+            claimed: false
+            claim_author: null
+            claimed_at: null
+            ready: false
+            reasons_not_ready: ["closed"]
+            history_length: 3
+    because: "CORE-TYPE-005 normalizes APP-O1L2C (O->0, L->1, ASCII lowercase) to canonical APP-0112c; NTPK-CLI-006 accepts and ignores --author without validation on claim break; breaking a claim on a closed ticket removes only the local claim without altering closed state or audit history and reports canonical APP-0112c, reviewer-bot, and the stored prior claimed_at instant (NTPK-IO-007, format implementation-defined) while omitting tok-closed-claim-42."
+
+  - id: claim-break-unclaimed-ticket-succeeds-idempotently
+    summary: "claim break on an existing unclaimed ticket succeeds idempotently with exit 0 and clearly reports that the ticket had no active claim."
+    illustrates:
+      - NTPK-CLAIM-002
+      - NTPK-IO-002
+      - NTPK-IO-004
+    given:
+      cwd: "/work/repo"
+      workspaces:
+        - path: "/work/repo/.np"
+          prefix: "APP"
+          tickets:
+            - id: "APP-d4e5f"
+              title: "Already unclaimed ticket"
+              state: "deferred"
+              priority: "P3"
+              author: "alice"
+              created_at: "2026-12-01T09:00:00.000Z"
+              history_length: 1
+              claim: null
+      env: {}
+    when:
+      invocation:
+        argv:
+          - "nitpicking"
+          - "claim"
+          - "break"
+          - "--ticket"
+          - "APP-d4e5f"
+    then:
+      exit_status: 0
+      stderr_empty: true
+      stdout_text:
+        non_empty: true
+        valid_utf8: true
+        must_contain_substrings:
+          - "APP-d4e5f"
+        must_cover_topics:
+          - "clearly reports that APP-d4e5f had no active local claim"
+      observable_workspace:
+        path: "/work/repo/.np"
+        tickets:
+          - id: "APP-d4e5f"
+            state: "deferred"
+            claimed: false
+            history_length: 1
+    because: "NTPK-CLAIM-002 item 3 requires claim break on an existing unclaimed ticket to succeed idempotently with exit 0, empty stderr, and clear stdout confirmation that APP-d4e5f had no active claim, leaving durable state and audit history unchanged."
+
+  - id: claim-break-missing-ticket-fails-not-found
+    summary: "claim break targeting a non-existent ticket ID fails with not_found (exit 3) without modifying existing workspace claims."
+    illustrates:
+      - NTPK-CLAIM-002
+      - NTPK-IO-003
+      - NTPK-IO-004
+      - NTPK-IO-005
+      - NTPK-IO-008
+    given:
+      cwd: "/work/repo"
+      workspaces:
+        - path: "/work/repo/.np"
+          prefix: "APP"
+          tickets:
+            - id: "APP-a1b2c"
+              title: "Existing claimed ticket"
+              state: "open"
+              priority: "P2"
+              author: "alice"
+              created_at: "2026-12-01T09:00:00.000Z"
+              claim:
+                author: "agent-1"
+                token: "tok-keep-me"
+                claimed_at: "2026-12-01T09:05:00.000Z"
+      env: {}
+    when:
+      invocation:
+        argv:
+          - "nitpicking"
+          - "claim"
+          - "break"
+          - "--ticket"
+          - "APP-99999"
+    then:
+      exit_status: 3
+      stdout_empty: true
+      stderr_text:
+        non_empty: true
+        valid_utf8: true
+        must_cover_topics:
+          - "reports that ticket APP-99999 was not found"
+        must_not_contain_substrings:
+          - "tok-keep-me"
+      observable_workspace:
+        path: "/work/repo/.np"
+        tickets:
+          - id: "APP-a1b2c"
+            claimed: true
+            claim_author: "agent-1"
+    because: "NTPK-CLAIM-002 item 1 delegates to core.BreakClaim (CORE-CLAIM-006), which fails with not_found (exit 3) when APP-99999 does not exist, writing nothing to stdout and leaving unrelated active claims untouched."
+
+  - id: claim-break-deleted-ticket-fails-not-found
+    summary: "claim break targeting a permanently deleted (tombstoned) ticket fails with not_found (exit 3) and leaves workspace state untouched."
+    illustrates:
+      - NTPK-CLAIM-002
+      - NTPK-IO-003
+      - NTPK-IO-004
+      - NTPK-IO-005
+    given:
+      cwd: "/work/repo"
+      workspaces:
+        - path: "/work/repo/.np"
+          prefix: "APP"
+          tickets: []
+          deleted_tickets:
+            - id: "APP-d7e8f"
+      env: {}
+    when:
+      invocation:
+        argv:
+          - "nitpicking"
+          - "claim"
+          - "break"
+          - "--ticket"
+          - "APP-d7e8f"
+    then:
+      exit_status: 3
+      stdout_empty: true
+      stderr_text:
+        non_empty: true
+        valid_utf8: true
+        must_cover_topics:
+          - "reports that ticket APP-d7e8f was not found"
+      observable_workspace:
+        path: "/work/repo/.np"
+        tickets: []
+        absent_ticket_ids: ["APP-d7e8f"]
+        tombstone_ticket_ids: ["APP-d7e8f"]
+    because: "Under CORE-TICKET-017 and NTPK-CLAIM-002 item 1, permanently deleted tickets are invisible to all user-visible operations even though internal CRDT tombstones remain behind the scenes, so claim break fails with not_found (exit 3)."
+
+  - id: claim-break-rejects-claim-token-as-unknown-flag
+    summary: "Passing --claim-token to claim break is rejected as an unknown flag (validation_error, exit 2) without modifying the active claim and without emitting the token."
+    illustrates:
+      - NTPK-CLAIM-002
+      - NTPK-CLI-003
+      - NTPK-CLI-008
+      - NTPK-IO-003
+      - NTPK-IO-004
+      - NTPK-IO-005
+      - NTPK-IO-008
+      - NTPK-OPS-001
+    given:
+      cwd: "/work/repo"
+      workspaces:
+        - path: "/work/repo/.np"
+          prefix: "APP"
+          tickets:
+            - id: "APP-a1b2c"
+              title: "Protected claimed ticket"
+              state: "open"
+              priority: "P1"
+              author: "alice"
+              created_at: "2026-12-01T09:00:00.000Z"
+              claim:
+                author: "agent-1"
+                token: "tok-active-secret-555"
+                claimed_at: "2026-12-01T09:05:00.000Z"
+      env: {}
+    when:
+      invocation:
+        argv:
+          - "nitpicking"
+          - "claim"
+          - "break"
+          - "--ticket"
+          - "APP-a1b2c"
+          - "--claim-token"
+          - "tok-active-secret-555"
+    then:
+      exit_status: 2
+      stdout_empty: true
+      stderr_text:
+        non_empty: true
+        valid_utf8: true
+        must_cover_topics:
+          - "rejects --claim-token as an unknown flag on claim break"
+        must_not_contain_substrings:
+          - "tok-active-secret-555"
+      observable_workspace:
+        path: "/work/repo/.np"
+        tickets:
+          - id: "APP-a1b2c"
+            claimed: true
+            claim_author: "agent-1"
+            claimed_at: "2026-12-01T09:05:00.000Z"
+    because: "NTPK-CLI-008 restricts --claim-token exclusively to ticket delete and requires claim break to reject it as an unknown flag during workspace-independent CLI validation (NTPK-CLI-003, NTPK-IO-005 step 1, exit 2), omitting the secret token from stderr (NTPK-IO-008) and leaving the active local claim unmodified (NTPK-OPS-001)."

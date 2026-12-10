@@ -1,0 +1,2082 @@
+metadata:
+  version: "0.8.0"
+  version_date: "2026-12-08"
+  status: "Draft"
+  specification:
+    title: "Nitpicking Core Library (core) — Behavioral Specification"
+    location: "specs/core/SPEC.md"
+    version: "0.8.0"
+    version_date: "2026-12-08"
+
+examples:
+  # ============================================================================
+  # CreateTicket
+  # ============================================================================
+
+  - id: ticket-create-minimal-defaults
+    summary: Creating a ticket with only title and author applies all canonical field defaults and omits any claim token.
+    illustrates:
+      - CORE-TICKET-001
+      - CORE-TICKET-002
+      - CORE-TYPE-004
+      - CORE-TYPE-006
+      - CORE-READY-001
+      - CORE-READY-004
+    given:
+      workspace:
+        prefix: "NP"
+        clock: "2026-12-01T12:00:00.000Z"
+        tickets: []
+    when:
+      operation: CreateTicket
+      input:
+        title: "Add retry backoff"
+        author: "alice"
+    then:
+      result:
+        optional_claim_token:
+          present: false
+        ticket:
+          id_matches_regex: "^NP-[0-9a-hjkmnp-tv-z]{5}$"
+          title: "Add retry backoff"
+          description: ""
+          acceptance_criteria: ""
+          priority: "P2"
+          state: "open"
+          author: "alice"
+          parent: null
+          labels: []
+          created_at: "2026-12-01T12:00:00.000Z"
+          ready: true
+          reasons_not_ready: []
+          claimed: false
+          claim_author: null
+          claimed_at: null
+          blocked_by: []
+          blocks: []
+          related_to: []
+          comments: []
+          child_count: 0
+      observable_workspace:
+        ticket_count: 1
+    because: >-
+      CORE-TICKET-001 and CORE-TYPE-006 default description and acceptance_criteria
+      to empty strings, priority to P2, initial_state to open, parent to null, and
+      claim to false (leaving optional_claim_token absent). With no parent, children,
+      blockers, or claim, CORE-READY-004 yields ready true and reasons_not_ready [].
+
+  - id: ticket-create-deferred-with-atomic-claim
+    summary: Creating a deferred ticket with claim true atomically returns a secret claim token and reports only deferred in reasons_not_ready.
+    illustrates:
+      - CORE-TICKET-001
+      - CORE-TICKET-003
+      - CORE-READY-002
+      - CORE-CLAIM-002
+      - CORE-CLAIM-007
+      - CORE-DET-003
+      - CORE-CONC-003
+    given:
+      workspace:
+        prefix: "NP"
+        clock: "2026-12-01T12:05:00.000Z"
+        tickets: []
+    when:
+      operation: CreateTicket
+      input:
+        title: "Draft quarterly migration plan"
+        author: "agent-a"
+        initial_state: "deferred"
+        claim: true
+    then:
+      result:
+        optional_claim_token:
+          present: true
+          non_empty_printable_ascii_no_whitespace: true
+        ticket:
+          id_matches_regex: "^NP-[0-9a-hjkmnp-tv-z]{5}$"
+          title: "Draft quarterly migration plan"
+          priority: "P2"
+          state: "deferred"
+          author: "agent-a"
+          created_at: "2026-12-01T12:05:00.000Z"
+          ready: false
+          reasons_not_ready:
+            - "deferred"
+          claimed: true
+          claim_author: "agent-a"
+          claimed_at: "2026-12-01T12:05:00.000Z"
+      observable_ticket:
+        id: "<created_ticket_id>"
+        claimed: true
+        claim_author: "agent-a"
+        claimed_at: "2026-12-01T12:05:00.000Z"
+        claim_token_redacted: true
+      observable_history:
+        ticket_id: "<created_ticket_id>"
+        op_types:
+          - "ticket_create"
+        contains_claim_events: false
+    because: >-
+      CORE-TICKET-003 atomically creates the ticket and local claim in one step,
+      issuing a claim_token drawn from an unpredictable cryptographic randomness
+      source carrying at least 128 bits of entropy formatted as non-empty printable
+      non-whitespace ASCII (CORE-DET-003). Even though claimed is true,
+      CORE-READY-002 mandates that a deferred ticket reports
+      reasons_not_ready: ["deferred"] exclusively rather than open-state tokens
+      such as "claimed". Per CORE-CLAIM-002 and CORE-CLAIM-007, claims stay out
+      of GetHistory and the claim_token is redacted from GetTicket.
+
+  - id: ticket-create-rejects-closed-initial-state
+    summary: Creating a ticket with initial_state closed fails with validation_error without mutating the workspace.
+    illustrates:
+      - CORE-TICKET-001
+      - CORE-ERR-001
+      - CORE-ERR-003
+    given:
+      workspace:
+        prefix: "NP"
+        clock: "2026-12-01T12:10:00.000Z"
+        tickets: []
+    when:
+      operation: CreateTicket
+      input:
+        title: "Already finished work"
+        author: "alice"
+        initial_state: "closed"
+    then:
+      error:
+        category: "validation_error"
+        message_non_empty: true
+      observable_workspace:
+        ticket_count: 0
+        bundle_operation_count: 0
+    because: >-
+      CORE-TICKET-001 restricts initial_state to open or deferred and explicitly
+      rejects closed with validation_error before any workspace state is mutated
+      (CORE-ERR-003).
+
+  - id: ticket-create-rejects-duplicate-case-folded-label-keys
+    summary: Creating a ticket with labels whose keys collide under ASCII case folding fails with validation_error.
+    illustrates:
+      - CORE-TICKET-001
+      - CORE-TYPE-015
+      - CORE-ERR-001
+      - CORE-ERR-003
+    given:
+      workspace:
+        prefix: "NP"
+        clock: "2026-12-01T12:15:00.000Z"
+        tickets: []
+    when:
+      operation: CreateTicket
+      input:
+        title: "Configure staging alerts"
+        author: "alice"
+        labels:
+          - key: "env"
+            value: "dev"
+          - key: "ENV"
+            value: "prod"
+    then:
+      error:
+        category: "validation_error"
+        message_non_empty: true
+      observable_workspace:
+        ticket_count: 0
+        bundle_operation_count: 0
+    because: >-
+      CORE-TYPE-015 defines LabelKey comparison as ASCII case-insensitive, so
+      "env" and "ENV" are duplicate keys. CORE-TICKET-001 requires rejecting
+      duplicate case-folded keys in input.labels with validation_error.
+
+  # ============================================================================
+  # Hierarchy Depth and Preconditions
+  # ============================================================================
+
+  - id: hier-create-child-at-depth-five-succeeds
+    summary: Creating a child ticket under a depth-4 parent succeeds at the maximum local depth of 5.
+    illustrates:
+      - CORE-TICKET-006
+      - CORE-HIER-003
+      - CORE-READY-003
+      - CORE-READY-004
+    given:
+      workspace:
+        prefix: "NP"
+        clock: "2026-12-01T12:20:00.000Z"
+        tickets:
+          - id: "NP-00001"
+            title: "Level 1 root"
+            state: "open"
+            parent: null
+          - id: "NP-00002"
+            title: "Level 2 child"
+            state: "open"
+            parent: "NP-00001"
+          - id: "NP-00003"
+            title: "Level 3 child"
+            state: "open"
+            parent: "NP-00002"
+          - id: "NP-00004"
+            title: "Level 4 child"
+            state: "open"
+            parent: "NP-00003"
+    when:
+      operation: CreateTicket
+      input:
+        title: "Level 5 leaf"
+        author: "alice"
+        parent: "NP-00004"
+    then:
+      result:
+        ticket:
+          id_matches_regex: "^NP-[0-9a-hjkmnp-tv-z]{5}$"
+          parent: "NP-00004"
+          state: "open"
+          ready: true
+          reasons_not_ready: []
+      observable_ticket:
+        id: "NP-00004"
+        child_count: 1
+        ready: false
+        reasons_not_ready:
+          - "descendants_open"
+    because: >-
+      Under CORE-HIER-003, NP-00004 has defined depth 4. A new leaf has
+      subtree_height 1, and depth(NP-00004) + 1 = 5 <= 5 satisfies CORE-TICKET-006.
+
+  - id: hier-create-child-at-depth-six-rejected
+    summary: Creating a child ticket under a depth-5 parent fails with validation_error because resulting depth 6 exceeds 5.
+    illustrates:
+      - CORE-TICKET-006
+      - CORE-HIER-003
+      - CORE-ERR-001
+      - CORE-ERR-003
+    given:
+      workspace:
+        prefix: "NP"
+        clock: "2026-12-01T12:25:00.000Z"
+        tickets:
+          - id: "NP-00001"
+            title: "Level 1 root"
+            state: "open"
+            parent: null
+          - id: "NP-00002"
+            title: "Level 2 child"
+            state: "open"
+            parent: "NP-00001"
+          - id: "NP-00003"
+            title: "Level 3 child"
+            state: "open"
+            parent: "NP-00002"
+          - id: "NP-00004"
+            title: "Level 4 child"
+            state: "open"
+            parent: "NP-00003"
+          - id: "NP-00005"
+            title: "Level 5 leaf"
+            state: "open"
+            parent: "NP-00004"
+    when:
+      operation: CreateTicket
+      input:
+        title: "Disallowed level 6 child"
+        author: "alice"
+        parent: "NP-00005"
+    then:
+      error:
+        category: "validation_error"
+        message_non_empty: true
+      observable_workspace:
+        ticket_count: 5
+      observable_ticket:
+        id: "NP-00005"
+        child_count: 0
+        ready: true
+        reasons_not_ready: []
+    because: >-
+      NP-00005 has depth 5 (CORE-HIER-003), so attaching a leaf child produces
+      depth(NP-00005) + 1 = 6 > 5, which CORE-TICKET-006 rejects with
+      validation_error without mutating the workspace.
+
+  - id: hier-undefined-depth-parent-rejected
+    summary: Reparenting under a ticket whose upward chain reaches a deleted ancestor fails with validation_error because its depth is undefined.
+    illustrates:
+      - CORE-TICKET-006
+      - CORE-HIER-001
+      - CORE-HIER-003
+      - CORE-ERR-001
+      - CORE-ERR-003
+    given:
+      workspace:
+        prefix: "NP"
+        clock: "2026-12-01T12:30:00.000Z"
+        deleted_ticket_ids:
+          - "NP-00001"
+        tickets:
+          - id: "NP-00002"
+            title: "Dangling child of deleted root"
+            state: "open"
+            parent: "NP-00001"
+          - id: "NP-00003"
+            title: "Grandchild under dangling chain"
+            state: "open"
+            parent: "NP-00002"
+          - id: "NP-00004"
+            title: "Healthy standalone root"
+            state: "open"
+            parent: null
+    when:
+      operation: UpdateTicket
+      input:
+        ticket_id: "NP-00004"
+        patch:
+          parent: "NP-00003"
+        author: "alice"
+    then:
+      error:
+        category: "validation_error"
+        message_non_empty: true
+      observable_ticket:
+        id: "NP-00004"
+        parent: null
+        ready: true
+    because: >-
+      Even though NP-00003 itself exists and its direct parent NP-00002 exists,
+      walking parent links upward encounters deleted ticket NP-00001. Under
+      CORE-HIER-003, NP-00003 has undefined depth, so CORE-TICKET-006 rejects
+      setting parent to NP-00003 with validation_error.
+
+  # ============================================================================
+  # UpdateTicket
+  # ============================================================================
+
+  - id: ticket-update-partial-clears-nullable-fields-while-claimed
+    summary: UpdateTicket preserves omitted fields, clears explicit null nullable fields, and succeeds on a claimed ticket without a claim_token.
+    illustrates:
+      - CORE-TICKET-004
+      - CORE-TICKET-005
+      - CORE-READY-004
+    given:
+      workspace:
+        prefix: "NP"
+        clock: "2026-12-01T12:35:00.000Z"
+        tickets:
+          - id: "NP-00001"
+            title: "Parent ticket"
+            state: "open"
+            parent: null
+          - id: "NP-00002"
+            title: "Original child title"
+            description: "Old details"
+            acceptance_criteria: "Old criteria"
+            priority: "P1"
+            state: "open"
+            parent: "NP-00001"
+            claim:
+              author: "agent-a"
+              claimed_at: "2026-12-01T12:00:00.000Z"
+              claim_token: "tok_active_claim_np00002_0001"
+    when:
+      operation: UpdateTicket
+      input:
+        ticket_id: "NP-00002"
+        patch:
+          description: null
+          acceptance_criteria: null
+          parent: null
+        author: "agent-b"
+    then:
+      result:
+        ticket:
+          id: "NP-00002"
+          title: "Original child title"
+          description: ""
+          acceptance_criteria: ""
+          priority: "P1"
+          state: "open"
+          parent: null
+          claimed: true
+          claim_author: "agent-a"
+          claimed_at: "2026-12-01T12:00:00.000Z"
+          ready: false
+          reasons_not_ready:
+            - "claimed"
+      observable_ticket:
+        id: "NP-00001"
+        child_count: 0
+        ready: true
+        reasons_not_ready: []
+    because: >-
+      CORE-TICKET-005 permits field and parent updates on claimed tickets without
+      a claim_token and leaves the active local claim intact. CORE-TICKET-004
+      keeps omitted fields (title, priority) unchanged and clears explicit null
+      description, acceptance_criteria, and parent to empty strings and null
+      respectively. Detaching NP-00002 leaves NP-00001 with zero children, making
+      NP-00001 ready per CORE-READY-004.
+
+  - id: ticket-update-rejects-empty-patch
+    summary: UpdateTicket rejects an empty patch containing zero fields with validation_error.
+    illustrates:
+      - CORE-TICKET-004
+      - CORE-ERR-001
+      - CORE-ERR-003
+    given:
+      workspace:
+        prefix: "NP"
+        clock: "2026-12-01T12:40:00.000Z"
+        tickets:
+          - id: "NP-00001"
+            title: "Existing ticket"
+            priority: "P2"
+            state: "open"
+            parent: null
+    when:
+      operation: UpdateTicket
+      input:
+        ticket_id: "NP-00001"
+        patch: {}
+        author: "alice"
+    then:
+      error:
+        category: "validation_error"
+        message_non_empty: true
+      observable_history:
+        ticket_id: "NP-00001"
+        entries_added: 0
+    because: >-
+      CORE-TICKET-004 item 1 mandates that an empty patch containing zero fields
+      to update fails with validation_error before mutating state.
+
+  - id: ticket-update-rejects-null-on-non-nullable-field
+    summary: UpdateTicket rejects explicit null on non-nullable fields such as priority or title with validation_error.
+    illustrates:
+      - CORE-TICKET-004
+      - CORE-ERR-001
+      - CORE-ERR-003
+    given:
+      workspace:
+        prefix: "NP"
+        clock: "2026-12-01T12:45:00.000Z"
+        tickets:
+          - id: "NP-00001"
+            title: "Existing ticket"
+            priority: "P1"
+            state: "open"
+            parent: null
+    when:
+      operation: UpdateTicket
+      input:
+        ticket_id: "NP-00001"
+        patch:
+          priority: null
+        author: "alice"
+    then:
+      error:
+        category: "validation_error"
+        message_non_empty: true
+      observable_ticket:
+        id: "NP-00001"
+        title: "Existing ticket"
+        priority: "P1"
+    because: >-
+      CORE-TICKET-004 item 4 requires rejecting explicit clear/null attempts on
+      non-nullable fields (title and priority) with validation_error rather than
+      resetting priority to its creation default P2.
+
+  - id: hier-update-reparent-subtree-depth-exceeded-rejected
+    summary: Reparenting a height-2 subtree under a depth-4 parent fails with validation_error because its child would reach depth 6.
+    illustrates:
+      - CORE-TICKET-006
+      - CORE-HIER-003
+      - CORE-ERR-001
+      - CORE-ERR-003
+    given:
+      workspace:
+        prefix: "NP"
+        clock: "2026-12-01T12:50:00.000Z"
+        tickets:
+          - id: "NP-00001"
+            title: "Chain depth 1"
+            state: "open"
+            parent: null
+          - id: "NP-00002"
+            title: "Chain depth 2"
+            state: "open"
+            parent: "NP-00001"
+          - id: "NP-00003"
+            title: "Chain depth 3"
+            state: "open"
+            parent: "NP-00002"
+          - id: "NP-00004"
+            title: "Chain depth 4"
+            state: "open"
+            parent: "NP-00003"
+          - id: "NP-00010"
+            title: "Subtree root"
+            state: "open"
+            parent: null
+          - id: "NP-00011"
+            title: "Subtree leaf child"
+            state: "open"
+            parent: "NP-00010"
+    when:
+      operation: UpdateTicket
+      input:
+        ticket_id: "NP-00010"
+        patch:
+          parent: "NP-00004"
+        author: "alice"
+    then:
+      error:
+        category: "validation_error"
+        message_non_empty: true
+      observable_ticket:
+        id: "NP-00010"
+        parent: null
+    because: >-
+      NP-00004 has depth 4 and NP-00010 has subtree_height 2 because of its
+      non-deleted child NP-00011. Even though NP-00010 itself would sit at depth
+      5, depth(NP-00004) + subtree_height(NP-00010) = 4 + 2 = 6 > 5, which
+      violates CORE-TICKET-006 item 4.
+
+  - id: hier-update-reparent-cycle-rejected
+    summary: Reparenting a ticket under its own descendant fails with validation_error to prevent a parent cycle.
+    illustrates:
+      - CORE-TICKET-006
+      - CORE-ERR-001
+      - CORE-ERR-003
+    given:
+      workspace:
+        prefix: "NP"
+        clock: "2026-12-01T12:55:00.000Z"
+        tickets:
+          - id: "NP-00001"
+            title: "Root ancestor"
+            state: "open"
+            parent: null
+          - id: "NP-00002"
+            title: "Middle child"
+            state: "open"
+            parent: "NP-00001"
+          - id: "NP-00003"
+            title: "Grandchild"
+            state: "open"
+            parent: "NP-00002"
+    when:
+      operation: UpdateTicket
+      input:
+        ticket_id: "NP-00001"
+        patch:
+          parent: "NP-00003"
+        author: "alice"
+    then:
+      error:
+        category: "validation_error"
+        message_non_empty: true
+      observable_ticket:
+        id: "NP-00001"
+        parent: null
+    because: >-
+      NP-00003 is a descendant of NP-00001. CORE-TICKET-006 item 3 rejects
+      reparenting a ticket under itself or any of its descendants with
+      validation_error.
+
+  - id: ticket-update-idempotent-noop-emits-no-operation
+    summary: UpdateTicket where every supplied field already matches the exact stored value succeeds without emitting durable operations, history entries, or advancing HLC.
+    illustrates:
+      - CORE-TICKET-025
+      - CORE-TICKET-004
+      - CORE-CRDT-003
+    given:
+      workspace:
+        prefix: "NP"
+        clock: "2026-12-01T13:00:00.000Z"
+        tickets:
+          - id: "NP-00001"
+            title: "Fix retry loop"
+            description: "Backoff stalls after 3 attempts"
+            acceptance_criteria: ""
+            priority: "P1"
+            state: "open"
+            parent: null
+            created_at: "2026-12-01T12:00:00.000Z"
+            history_count_before: 1
+        bundle_operation_count_before: 1
+    when:
+      operation: UpdateTicket
+      input:
+        ticket_id: "NP-00001"
+        patch:
+          title: "Fix retry loop"
+          description: "Backoff stalls after 3 attempts"
+          priority: "P1"
+        author: "bob"
+    then:
+      result:
+        ticket:
+          id: "NP-00001"
+          title: "Fix retry loop"
+          description: "Backoff stalls after 3 attempts"
+          priority: "P1"
+          state: "open"
+      observable_history:
+        ticket_id: "NP-00001"
+        entry_count: 1
+      observable_workspace:
+        hlc_unchanged: true
+      observable_bundle:
+        operation_count: 1
+    because: >-
+      All validation and domain preconditions pass, and every field in patch
+      already equals the exact stored value on NP-00001. Per CORE-TICKET-025,
+      the call succeeds as an idempotent no-op emitting zero durable operations,
+      zero new history entries, and no Hybrid Logical Clock advancement.
+
+  - id: ticket-update-noop-after-hierarchy-check-rejected
+    summary: UpdateTicket supplying a ticket's existing parent whose upward chain is dangling fails with validation_error rather than succeeding as an idempotent no-op.
+    illustrates:
+      - CORE-TICKET-025
+      - CORE-TICKET-006
+      - CORE-ERR-004
+      - CORE-HIER-001
+      - CORE-HIER-003
+      - CORE-ERR-001
+      - CORE-ERR-003
+    given:
+      workspace:
+        prefix: "NP"
+        clock: "2026-12-01T13:05:00.000Z"
+        deleted_ticket_ids:
+          - "NP-00001"
+        tickets:
+          - id: "NP-00002"
+            title: "Dangling child of deleted root"
+            state: "open"
+            parent: "NP-00001"
+          - id: "NP-00003"
+            title: "Grandchild beneath dangling parent"
+            state: "open"
+            parent: "NP-00002"
+    when:
+      operation: UpdateTicket
+      input:
+        ticket_id: "NP-00003"
+        patch:
+          parent: "NP-00002"
+        author: "alice"
+    then:
+      error:
+        category: "validation_error"
+        message_non_empty: true
+      observable_ticket:
+        id: "NP-00003"
+        parent: "NP-00002"
+        ready: false
+        reasons_not_ready:
+          - "ancestor_missing"
+      observable_history:
+        ticket_id: "NP-00003"
+        entries_added: 0
+      observable_workspace:
+        hlc_unchanged: true
+    because: >-
+      Even though patch.parent ("NP-00002") already equals NP-00003's current
+      stored parent value, CORE-TICKET-025 requires evaluating all CORE-ERR-004
+      Steps 1-5 validation and domain preconditions before treating UpdateTicket
+      as an idempotent no-op. Because NP-00002's upward chain reaches deleted
+      ticket NP-00001, NP-00002 has undefined depth under CORE-HIER-003, so
+      CORE-TICKET-006 item 2 rejects the call with validation_error without
+      mutating workspace state or advancing the HLC.
+
+  # ============================================================================
+  # TransitionState
+  # ============================================================================
+
+  - id: ticket-transition-close-appends-atomic-comment
+    summary: Closing an open ticket atomically sets state to closed and appends a closing-reason comment with matching author and timestamp.
+    illustrates:
+      - CORE-TICKET-008
+      - CORE-TICKET-009
+      - CORE-TICKET-011
+      - CORE-TICKET-024
+      - CORE-CRDT-002
+      - CORE-READY-002
+      - CORE-CONC-003
+    given:
+      workspace:
+        prefix: "NP"
+        clock: "2026-12-01T14:00:00.000Z"
+        tickets:
+          - id: "NP-00001"
+            title: "Fix parser timeout"
+            state: "open"
+            parent: null
+            created_at: "2026-12-01T12:00:00.000Z"
+            comments: []
+    when:
+      operation: TransitionState
+      input:
+        ticket_id: "NP-00001"
+        target_state: "closed"
+        author: "alice"
+        options:
+          closing_reason: "Fixed timeout in streaming parser"
+    then:
+      result:
+        transitioned_ids:
+          - "NP-00001"
+        skipped_claimed_ids: []
+      observable_ticket:
+        id: "NP-00001"
+        state: "closed"
+        ready: false
+        reasons_not_ready:
+          - "closed"
+        comments:
+          - matches_canonical_comment_id_for_ticket: "NP-00001"
+            author: "alice"
+            body: "Fixed timeout in streaming parser"
+            created_at: "2026-12-01T14:00:00.000Z"
+      observable_history:
+        ticket_id: "NP-00001"
+        appended_entries:
+          - op_type: "state_set"
+            author: "alice"
+            wall_time: "2026-12-01T14:00:00.000Z"
+            payload:
+              state: "closed"
+          - op_type: "comment_add"
+            author: "alice"
+            wall_time: "2026-12-01T14:00:00.000Z"
+            payload:
+              body: "Fixed timeout in streaming parser"
+    because: >-
+      CORE-TICKET-008 and CORE-TICKET-009 require a non-whitespace closing_reason
+      when closing and mandate atomically setting state to closed and appending a
+      comment whose body, author, and timestamp match the closure operation.
+
+  - id: ticket-transition-reopen-closed-rejected
+    summary: Transitioning a closed ticket back to open fails with validation_error because closure is irreversible.
+    illustrates:
+      - CORE-TICKET-008
+      - CORE-ERR-001
+      - CORE-ERR-003
+    given:
+      workspace:
+        prefix: "NP"
+        clock: "2026-12-01T14:05:00.000Z"
+        tickets:
+          - id: "NP-00001"
+            title: "Completed work"
+            state: "closed"
+            parent: null
+    when:
+      operation: TransitionState
+      input:
+        ticket_id: "NP-00001"
+        target_state: "open"
+        author: "alice"
+        options: {}
+    then:
+      error:
+        category: "validation_error"
+        message_non_empty: true
+      observable_ticket:
+        id: "NP-00001"
+        state: "closed"
+      observable_history:
+        ticket_id: "NP-00001"
+        entries_added: 0
+    because: >-
+      CORE-TICKET-008 allows zero target states from closed and requires any
+      transition away from closed to fail with validation_error.
+
+  - id: ticket-transition-same-state-rejected
+    summary: Transitioning a ticket to its own current state fails with validation_error.
+    illustrates:
+      - CORE-TICKET-008
+      - CORE-ERR-001
+      - CORE-ERR-003
+    given:
+      workspace:
+        prefix: "NP"
+        clock: "2026-12-01T14:10:00.000Z"
+        tickets:
+          - id: "NP-00001"
+            title: "Open work item"
+            state: "open"
+            parent: null
+    when:
+      operation: TransitionState
+      input:
+        ticket_id: "NP-00001"
+        target_state: "open"
+        author: "alice"
+        options: {}
+    then:
+      error:
+        category: "validation_error"
+        message_non_empty: true
+      observable_ticket:
+        id: "NP-00001"
+        state: "open"
+      observable_history:
+        ticket_id: "NP-00001"
+        entries_added: 0
+    because: >-
+      CORE-TICKET-008 explicitly requires failing same-state transitions with
+      validation_error rather than treating them as no-ops.
+
+  - id: ticket-transition-closing-reason-on-non-close-rejected
+    summary: Supplying a non-empty closing_reason when transitioning from open to deferred fails with validation_error.
+    illustrates:
+      - CORE-TICKET-008
+      - CORE-ERR-001
+      - CORE-ERR-003
+    given:
+      workspace:
+        prefix: "NP"
+        clock: "2026-12-01T14:15:00.000Z"
+        tickets:
+          - id: "NP-00001"
+            title: "Postponable feature"
+            state: "open"
+            parent: null
+            comments: []
+    when:
+      operation: TransitionState
+      input:
+        ticket_id: "NP-00001"
+        target_state: "deferred"
+        author: "alice"
+        options:
+          closing_reason: "Postponing until next quarter"
+    then:
+      error:
+        category: "validation_error"
+        message_non_empty: true
+      observable_ticket:
+        id: "NP-00001"
+        state: "open"
+        comments: []
+    because: >-
+      CORE-TICKET-008 prohibits supplying a non-empty closing_reason when
+      target_state is not closed, rejecting the call with validation_error
+      before mutating state or comments.
+
+  - id: ticket-transition-independent-parent-state
+    summary: Closing an open parent that has an open child succeeds without cascade, leaving the child open with ancestor_closed.
+    illustrates:
+      - CORE-TICKET-007
+      - CORE-TICKET-008
+      - CORE-TICKET-009
+      - CORE-TICKET-011
+      - CORE-READY-003
+    given:
+      workspace:
+        prefix: "NP"
+        clock: "2026-12-01T14:20:00.000Z"
+        tickets:
+          - id: "NP-00001"
+            title: "Parent workstream"
+            state: "open"
+            parent: null
+          - id: "NP-00002"
+            title: "Remaining open child"
+            state: "open"
+            parent: "NP-00001"
+    when:
+      operation: TransitionState
+      input:
+        ticket_id: "NP-00001"
+        target_state: "closed"
+        author: "alice"
+        options:
+          closing_reason: "Parent scope superseded"
+    then:
+      result:
+        transitioned_ids:
+          - "NP-00001"
+        skipped_claimed_ids: []
+      observable_workspace:
+        tickets:
+          - id: "NP-00001"
+            state: "closed"
+            ready: false
+            reasons_not_ready:
+              - "closed"
+          - id: "NP-00002"
+            state: "open"
+            ready: false
+            reasons_not_ready:
+              - "ancestor_closed"
+    because: >-
+      CORE-TICKET-007 keeps ticket states independent by default, so closing a
+      parent with open children succeeds without requiring cascade. The child
+      remains open and reports ancestor_closed under CORE-READY-003.
+
+  - id: ticket-transition-claimed-releases-claim-by-default
+    summary: Transitioning a claimed ticket with its valid claim_token releases the active local claim by default.
+    illustrates:
+      - CORE-TICKET-010
+      - CORE-TICKET-008
+      - CORE-TICKET-011
+      - CORE-CONC-003
+    given:
+      workspace:
+        prefix: "NP"
+        clock: "2026-12-01T14:25:00.000Z"
+        tickets:
+          - id: "NP-00001"
+            title: "Claimed open ticket"
+            state: "open"
+            parent: null
+            claim:
+              author: "agent-a"
+              claimed_at: "2026-12-01T13:00:00.000Z"
+              claim_token: "tok_active_claim_np00001_0001"
+    when:
+      operation: TransitionState
+      input:
+        ticket_id: "NP-00001"
+        target_state: "deferred"
+        author: "agent-a"
+        options:
+          claim_token: "tok_active_claim_np00001_0001"
+    then:
+      result:
+        transitioned_ids:
+          - "NP-00001"
+        skipped_claimed_ids: []
+      observable_ticket:
+        id: "NP-00001"
+        state: "deferred"
+        claimed: false
+        claim_author: null
+        claimed_at: null
+        ready: false
+        reasons_not_ready:
+          - "deferred"
+    because: >-
+      CORE-TICKET-010 requires presenting the active claim_token on a claimed
+      ticket and releases the local claim automatically upon transition unless
+      retain_claim is explicitly set to true.
+
+  - id: ticket-transition-claimed-retains-claim-when-requested
+    summary: Transitioning a claimed ticket with its valid claim_token and retain_claim true keeps the claim active with the same token.
+    illustrates:
+      - CORE-TICKET-010
+      - CORE-TICKET-008
+      - CORE-TICKET-011
+      - CORE-READY-003
+    given:
+      workspace:
+        prefix: "NP"
+        clock: "2026-12-01T14:30:00.000Z"
+        tickets:
+          - id: "NP-00001"
+            title: "Claimed deferred ticket"
+            state: "deferred"
+            parent: null
+            claim:
+              author: "agent-a"
+              claimed_at: "2026-12-01T13:00:00.000Z"
+              claim_token: "tok_active_claim_np00001_0002"
+    when:
+      operation: TransitionState
+      input:
+        ticket_id: "NP-00001"
+        target_state: "open"
+        author: "agent-a"
+        options:
+          claim_token: "tok_active_claim_np00001_0002"
+          retain_claim: true
+    then:
+      result:
+        transitioned_ids:
+          - "NP-00001"
+        skipped_claimed_ids: []
+      observable_ticket:
+        id: "NP-00001"
+        state: "open"
+        claimed: true
+        claim_author: "agent-a"
+        claimed_at: "2026-12-01T13:00:00.000Z"
+        active_claim_token_unchanged: true
+        ready: false
+        reasons_not_ready:
+          - "claimed"
+    because: >-
+      CORE-TICKET-010 retains the active local claim with the exact same
+      claim_token when retain_claim is true, so the newly open ticket remains
+      claimed and reports reasons_not_ready: ["claimed"].
+
+  - id: ticket-transition-unclaimed-retain-claim-rejected
+    summary: Passing retain_claim true when transitioning an unclaimed ticket fails with validation_error.
+    illustrates:
+      - CORE-TICKET-010
+      - CORE-ERR-001
+      - CORE-ERR-003
+    given:
+      workspace:
+        prefix: "NP"
+        clock: "2026-12-01T14:35:00.000Z"
+        tickets:
+          - id: "NP-00001"
+            title: "Unclaimed open ticket"
+            state: "open"
+            parent: null
+            claimed: false
+    when:
+      operation: TransitionState
+      input:
+        ticket_id: "NP-00001"
+        target_state: "deferred"
+        author: "alice"
+        options:
+          retain_claim: true
+    then:
+      error:
+        category: "validation_error"
+        message_non_empty: true
+      observable_ticket:
+        id: "NP-00001"
+        state: "open"
+        claimed: false
+    because: >-
+      CORE-TICKET-010 specifies that passing retain_claim: true on an unclaimed
+      ticket fails with validation_error without mutating state.
+
+  - id: ticket-transition-unclaimed-with-claim-token-rejected
+    summary: Passing a claim_token when transitioning an unclaimed ticket fails with claim_conflict without exposing the token.
+    illustrates:
+      - CORE-TICKET-010
+      - CORE-ERR-001
+      - CORE-ERR-002
+      - CORE-ERR-003
+    given:
+      workspace:
+        prefix: "NP"
+        clock: "2026-12-01T14:40:00.000Z"
+        tickets:
+          - id: "NP-00001"
+            title: "Unclaimed open ticket"
+            state: "open"
+            parent: null
+            claimed: false
+    when:
+      operation: TransitionState
+      input:
+        ticket_id: "NP-00001"
+        target_state: "deferred"
+        author: "alice"
+        options:
+          claim_token: "tok_unexpected_caller_token_01"
+    then:
+      error:
+        category: "claim_conflict"
+        message_non_empty: true
+        does_not_contain_secret: "tok_unexpected_caller_token_01"
+      observable_ticket:
+        id: "NP-00001"
+        state: "open"
+        claimed: false
+    because: >-
+      CORE-TICKET-010 requires failing with claim_conflict when a claim_token is
+      supplied on an unclaimed ticket, and CORE-ERR-002 prohibits including any
+      claim_token in error values.
+
+  - id: ticket-transition-cascade-stops-at-different-state
+    summary: Cascading open to deferred transitions open descendants, stops descending at any child whose current state is not open, and returns transitioned_ids sorted by canonical ticket_id.
+    illustrates:
+      - CORE-TICKET-011
+    given:
+      workspace:
+        prefix: "NP"
+        clock: "2026-12-01T14:45:00.000Z"
+        tickets:
+          - id: "NP-m0001"
+            title: "Open root"
+            state: "open"
+            parent: null
+          - id: "NP-20001"
+            title: "Open child"
+            state: "open"
+            parent: "NP-m0001"
+          - id: "NP-10001"
+            title: "Open grandchild under open child"
+            state: "open"
+            parent: "NP-20001"
+          - id: "NP-30001"
+            title: "Already deferred child"
+            state: "deferred"
+            parent: "NP-m0001"
+          - id: "NP-40001"
+            title: "Open grandchild under deferred child"
+            state: "open"
+            parent: "NP-30001"
+          - id: "NP-50001"
+            title: "Closed child"
+            state: "closed"
+            parent: "NP-m0001"
+          - id: "NP-60001"
+            title: "Open grandchild under closed child"
+            state: "open"
+            parent: "NP-50001"
+    when:
+      operation: TransitionState
+      input:
+        ticket_id: "NP-m0001"
+        target_state: "deferred"
+        author: "alice"
+        options:
+          cascade: true
+    then:
+      result:
+        transitioned_ids:
+          - "NP-10001"
+          - "NP-20001"
+          - "NP-m0001"
+        skipped_claimed_ids: []
+      observable_workspace:
+        tickets:
+          - id: "NP-10001"
+            state: "deferred"
+          - id: "NP-20001"
+            state: "deferred"
+          - id: "NP-30001"
+            state: "deferred"
+          - id: "NP-40001"
+            state: "open"
+          - id: "NP-50001"
+            state: "closed"
+          - id: "NP-60001"
+            state: "open"
+          - id: "NP-m0001"
+            state: "deferred"
+    because: >-
+      CORE-TICKET-011 defines uniform same-state cascading from pre-transition
+      state S (open) to T (deferred): traversal transitions open children and
+      continues into their open children (NP-20001, NP-10001), stops descent
+      at deferred child NP-30001 and closed child NP-50001 (leaving their open
+      grandchildren NP-40001 and NP-60001 untouched), and returns
+      transitioned_ids sorted by canonical ticket_id ascending
+      (NP-10001, NP-20001, NP-m0001) rather than tree-traversal order.
+
+  - id: ticket-transition-cascade-fail-on-claimed-atomic-rollback
+    summary: Cascading with default claim_mode fail_on_claimed rolls back atomically with claim_conflict listing sorted claimed descendant IDs.
+    illustrates:
+      - CORE-TICKET-012
+      - CORE-TICKET-011
+      - CORE-CONC-003
+      - CORE-ERR-001
+      - CORE-ERR-002
+      - CORE-ERR-003
+    given:
+      workspace:
+        prefix: "NP"
+        clock: "2026-12-01T14:50:00.000Z"
+        tickets:
+          - id: "NP-00001"
+            title: "Unclaimed open root"
+            state: "open"
+            parent: null
+          - id: "NP-00002"
+            title: "Claimed open child"
+            state: "open"
+            parent: "NP-00001"
+            claim:
+              author: "agent-a"
+              claimed_at: "2026-12-01T13:00:00.000Z"
+              claim_token: "tok_active_claim_np00002_0002"
+          - id: "NP-00003"
+            title: "Unclaimed open child"
+            state: "open"
+            parent: "NP-00001"
+          - id: "NP-00004"
+            title: "Claimed open grandchild"
+            state: "open"
+            parent: "NP-00003"
+            claim:
+              author: "agent-b"
+              claimed_at: "2026-12-01T13:10:00.000Z"
+              claim_token: "tok_active_claim_np00004_0002"
+          - id: "NP-00005"
+            title: "Unclaimed open sibling"
+            state: "open"
+            parent: "NP-00001"
+    when:
+      operation: TransitionState
+      input:
+        ticket_id: "NP-00001"
+        target_state: "deferred"
+        author: "alice"
+        options:
+          cascade: true
+    then:
+      error:
+        category: "claim_conflict"
+        message_non_empty: true
+        conflicting_ticket_ids:
+          - "NP-00002"
+          - "NP-00004"
+        does_not_contain_any_secret_token: true
+      observable_workspace:
+        tickets:
+          - id: "NP-00001"
+            state: "open"
+          - id: "NP-00002"
+            state: "open"
+            claimed: true
+          - id: "NP-00003"
+            state: "open"
+          - id: "NP-00004"
+            state: "open"
+            claimed: true
+          - id: "NP-00005"
+            state: "open"
+    because: >-
+      CORE-TICKET-012 defaults cascade claim_mode to fail_on_claimed. Encountering
+      claimed targeted descendants NP-00002 and NP-00004 aborts the entire cascade
+      atomically (CORE-CONC-003), reporting the sorted conflicting descendant IDs
+      without modifying any ticket or claim.
+
+  - id: ticket-transition-cascade-skip-claimed-stops-descent
+    summary: Cascading with claim_mode skip_claimed skips a claimed descendant and stops descending beneath it while transitioning remaining unclaimed branches.
+    illustrates:
+      - CORE-TICKET-012
+      - CORE-TICKET-011
+      - CORE-CONC-003
+    given:
+      workspace:
+        prefix: "NP"
+        clock: "2026-12-01T14:55:00.000Z"
+        tickets:
+          - id: "NP-00001"
+            title: "Unclaimed open root"
+            state: "open"
+            parent: null
+          - id: "NP-00002"
+            title: "Claimed open child"
+            state: "open"
+            parent: "NP-00001"
+            claim:
+              author: "agent-a"
+              claimed_at: "2026-12-01T13:00:00.000Z"
+              claim_token: "tok_active_claim_np00002_0003"
+          - id: "NP-00003"
+            title: "Unclaimed open grandchild beneath claimed child"
+            state: "open"
+            parent: "NP-00002"
+          - id: "NP-00004"
+            title: "Unclaimed open sibling"
+            state: "open"
+            parent: "NP-00001"
+          - id: "NP-00005"
+            title: "Unclaimed open grandchild beneath unclaimed sibling"
+            state: "open"
+            parent: "NP-00004"
+    when:
+      operation: TransitionState
+      input:
+        ticket_id: "NP-00001"
+        target_state: "deferred"
+        author: "alice"
+        options:
+          cascade: true
+          claim_mode: "skip_claimed"
+    then:
+      result:
+        transitioned_ids:
+          - "NP-00001"
+          - "NP-00004"
+          - "NP-00005"
+        skipped_claimed_ids:
+          - "NP-00002"
+      observable_workspace:
+        tickets:
+          - id: "NP-00001"
+            state: "deferred"
+          - id: "NP-00002"
+            state: "open"
+            claimed: true
+          - id: "NP-00003"
+            state: "open"
+          - id: "NP-00004"
+            state: "deferred"
+          - id: "NP-00005"
+            state: "deferred"
+    because: >-
+      Under CORE-TICKET-012 item 2, skip_claimed skips claimed descendant NP-00002,
+      records it in skipped_claimed_ids, and stops descending into its unclaimed
+      child NP-00003, while transitioning the root NP-00001 and the unclaimed
+      sibling branch NP-00004 -> NP-00005.
+
+  # ============================================================================
+  # CloseCompleted
+  # ============================================================================
+
+  - id: ticket-close-completed-single-pass-semantics
+    summary: CloseCompleted closes only open parents that already had descendants_closed before the call, leaving a grandparent open in one pass.
+    illustrates:
+      - CORE-TICKET-013
+      - CORE-READY-003
+      - CORE-TICKET-009
+      - CORE-CONC-003
+    given:
+      workspace:
+        prefix: "NP"
+        clock: "2026-12-01T15:00:00.000Z"
+        tickets:
+          - id: "NP-00001"
+            title: "Open grandparent"
+            state: "open"
+            parent: null
+          - id: "NP-00002"
+            title: "Open parent whose children are all closed"
+            state: "open"
+            parent: "NP-00001"
+          - id: "NP-00003"
+            title: "Closed leaf grandchild"
+            state: "closed"
+            parent: "NP-00002"
+          - id: "NP-00004"
+            title: "Unrelated open leaf"
+            state: "open"
+            parent: null
+    when:
+      operation: CloseCompleted
+      input:
+        author: "alice"
+        closing_reason: "All child tickets complete"
+        optional_label_filters: []
+        claim_mode: "fail_on_claimed"
+        dry_run: false
+    then:
+      result:
+        closed_ids:
+          - "NP-00002"
+        skipped_claimed_ids: []
+      observable_workspace:
+        tickets:
+          - id: "NP-00001"
+            state: "open"
+            ready: false
+            reasons_not_ready:
+              - "descendants_closed"
+          - id: "NP-00002"
+            state: "closed"
+            ready: false
+            reasons_not_ready:
+              - "closed"
+            latest_comment:
+              author: "alice"
+              body: "All child tickets complete"
+              created_at: "2026-12-01T15:00:00.000Z"
+          - id: "NP-00003"
+            state: "closed"
+          - id: "NP-00004"
+            state: "open"
+            ready: true
+            reasons_not_ready: []
+    because: >-
+      Prior to the call, only NP-00002 had descendants_closed in reasons_not_ready;
+      NP-00001 had descendants_open because NP-00002 was still open, and leaf
+      NP-00004 has zero descendants. CORE-TICKET-013 mandates single-pass
+      selection, so only NP-00002 closes and NP-00001 remains open (gaining
+      descendants_closed only after this pass completes).
+
+  - id: ticket-close-completed-dry-run-preview-with-claims
+    summary: CloseCompleted with dry_run true previews matching unclaimed and claimed parents without failing on claims or mutating workspace state.
+    illustrates:
+      - CORE-TICKET-013
+    given:
+      workspace:
+        prefix: "NP"
+        clock: "2026-12-01T15:05:00.000Z"
+        tickets:
+          - id: "NP-00001"
+            title: "Unclaimed completed parent"
+            state: "open"
+            parent: null
+          - id: "NP-00011"
+            title: "Closed child of NP-00001"
+            state: "closed"
+            parent: "NP-00001"
+          - id: "NP-00002"
+            title: "Claimed completed parent"
+            state: "open"
+            parent: null
+            claim:
+              author: "agent-a"
+              claimed_at: "2026-12-01T13:00:00.000Z"
+              claim_token: "tok_active_claim_np00002_0004"
+          - id: "NP-00012"
+            title: "Closed child of NP-00002"
+            state: "closed"
+            parent: "NP-00002"
+          - id: "NP-00003"
+            title: "Unmatched open leaf"
+            state: "open"
+            parent: null
+    when:
+      operation: CloseCompleted
+      input:
+        author: "alice"
+        closing_reason: "Preview closing completed parents"
+        optional_label_filters: []
+        claim_mode: "fail_on_claimed"
+        dry_run: true
+    then:
+      result:
+        candidate_ids:
+          - "NP-00001"
+          - "NP-00002"
+        claimed_ids:
+          - "NP-00002"
+      observable_workspace:
+        tickets:
+          - id: "NP-00001"
+            state: "open"
+          - id: "NP-00002"
+            state: "open"
+            claimed: true
+          - id: "NP-00003"
+            state: "open"
+        bundle_operations_added: 0
+    because: >-
+      CORE-TICKET-013 specifies that dry_run: true ignores claim_mode and returns
+      {candidate_ids, claimed_ids} sorted by canonical ticket_id where
+      candidate_ids contains all matched completed parents (NP-00001 and
+      NP-00002) and claimed_ids is its claimed subset (NP-00002), without
+      failing on active claims or mutating any ticket state, comments, or
+      claims.
+
+  - id: ticket-close-completed-dry-run-validates-closing-reason
+    summary: CloseCompleted with dry_run true still validates author and closing_reason, rejecting a whitespace-only closing_reason even with zero candidates.
+    illustrates:
+      - CORE-TICKET-013
+      - CORE-TYPE-013
+      - CORE-ERR-001
+    given:
+      workspace:
+        prefix: "NP"
+        clock: "2026-12-01T15:10:00.000Z"
+        tickets: []
+    when:
+      operation: CloseCompleted
+      input:
+        author: "alice"
+        closing_reason: "   \t\n  "
+        optional_label_filters: []
+        claim_mode: "fail_on_claimed"
+        dry_run: true
+    then:
+      error:
+        category: "validation_error"
+        message_non_empty: true
+    because: >-
+      CORE-TICKET-013 explicitly mandates validating author and closing_reason
+      (CORE-TYPE-013) even when dry_run is true and zero candidates match.
+
+  # ============================================================================
+  # BatchUndefer
+  # ============================================================================
+
+  - id: ticket-batch-undefer-rejects-both-selectors
+    summary: BatchUndefer fails with validation_error when both explicit ticket_ids and label filters are supplied.
+    illustrates:
+      - CORE-TICKET-014
+      - CORE-ERR-001
+      - CORE-ERR-003
+    given:
+      workspace:
+        prefix: "NP"
+        clock: "2026-12-01T15:15:00.000Z"
+        tickets:
+          - id: "NP-00001"
+            title: "Deferred ticket"
+            state: "deferred"
+            parent: null
+            labels:
+              - key: "wave"
+                value: "1"
+    when:
+      operation: BatchUndefer
+      input:
+        author: "alice"
+        target_selector:
+          ticket_ids:
+            - "NP-00001"
+          labels:
+            - "wave:1"
+        optional_cascade: false
+        claim_mode: "fail_on_claimed"
+    then:
+      error:
+        category: "validation_error"
+        message_non_empty: true
+      observable_ticket:
+        id: "NP-00001"
+        state: "deferred"
+    because: >-
+      CORE-TICKET-014 requires an exclusive non-empty target_selector (either
+      ticket_ids or labels, never both, neither, or an empty list), failing with
+      validation_error before mutating state.
+
+  - id: ticket-batch-undefer-rejects-non-deferred-explicit-target
+    summary: BatchUndefer with explicit ticket_ids fails atomically with validation_error if any targeted ticket is not currently deferred.
+    illustrates:
+      - CORE-TICKET-014
+      - CORE-CONC-003
+      - CORE-ERR-001
+      - CORE-ERR-003
+    given:
+      workspace:
+        prefix: "NP"
+        clock: "2026-12-01T15:20:00.000Z"
+        tickets:
+          - id: "NP-00001"
+            title: "Deferred target"
+            state: "deferred"
+            parent: null
+          - id: "NP-00002"
+            title: "Already open target"
+            state: "open"
+            parent: null
+    when:
+      operation: BatchUndefer
+      input:
+        author: "alice"
+        target_selector:
+          ticket_ids:
+            - "NP-00001"
+            - "NP-00002"
+        optional_cascade: false
+        claim_mode: "fail_on_claimed"
+    then:
+      error:
+        category: "validation_error"
+        message_non_empty: true
+      observable_workspace:
+        tickets:
+          - id: "NP-00001"
+            state: "deferred"
+          - id: "NP-00002"
+            state: "open"
+    because: >-
+      CORE-TICKET-014 mandates rejecting explicit ticket_ids whenever any
+      selected ticket is not in state deferred. Per CORE-CONC-003, NP-00001
+      remains deferred on failure.
+
+  - id: ticket-batch-undefer-cascade-skip-claimed-direct-descendant
+    summary: Under cascade true and skip_claimed, a directly selected unclaimed deferred descendant still undefers and cascades even when its claimed ancestor is skipped.
+    illustrates:
+      - CORE-TICKET-014
+      - CORE-TICKET-011
+      - CORE-TICKET-012
+      - CORE-READY-003
+      - CORE-CONC-003
+    given:
+      workspace:
+        prefix: "NP"
+        clock: "2026-12-01T15:25:00.000Z"
+        tickets:
+          - id: "NP-00001"
+            title: "Claimed deferred root matching selector"
+            state: "deferred"
+            parent: null
+            labels:
+              - key: "wave"
+                value: "1"
+            claim:
+              author: "agent-a"
+              claimed_at: "2026-12-01T13:00:00.000Z"
+              claim_token: "tok_active_claim_np00001_0005"
+          - id: "NP-00002"
+            title: "Unselected deferred child of claimed root"
+            state: "deferred"
+            parent: "NP-00001"
+            labels: []
+          - id: "NP-00003"
+            title: "Directly selected unclaimed deferred child of claimed root"
+            state: "deferred"
+            parent: "NP-00001"
+            labels:
+              - key: "wave"
+                value: "1"
+          - id: "NP-00004"
+            title: "Unclaimed deferred grandchild beneath NP-00003"
+            state: "deferred"
+            parent: "NP-00003"
+            labels: []
+    when:
+      operation: BatchUndefer
+      input:
+        author: "alice"
+        target_selector:
+          labels:
+            - "wave:1"
+        optional_cascade: true
+        claim_mode: "skip_claimed"
+    then:
+      result:
+        undeferred_ids:
+          - "NP-00003"
+          - "NP-00004"
+        skipped_claimed_ids:
+          - "NP-00001"
+      observable_workspace:
+        tickets:
+          - id: "NP-00001"
+            state: "deferred"
+            claimed: true
+          - id: "NP-00002"
+            state: "deferred"
+          - id: "NP-00003"
+            state: "open"
+            ready: false
+            reasons_not_ready:
+              - "ancestor_deferred"
+              - "descendants_open"
+          - id: "NP-00004"
+            state: "open"
+            ready: false
+            reasons_not_ready:
+              - "ancestor_deferred"
+    because: >-
+      Claimed root NP-00001 is skipped under skip_claimed, stopping cascade from
+      NP-00001 so unselected child NP-00002 stays deferred. However, CORE-TICKET-014
+      explicitly mandates that directly selected unclaimed ticket NP-00003 still
+      undefers and cascades independently to its deferred child NP-00004.
+
+  # ============================================================================
+  # DeleteTicket
+  # ============================================================================
+
+  - id: ticket-delete-leaf-ignores-valid-child-mode
+    summary: Deleting a leaf ticket cleanly ignores a valid optional_child_mode value.
+    illustrates:
+      - CORE-TICKET-015
+      - CORE-TICKET-017
+    given:
+      workspace:
+        prefix: "NP"
+        clock: "2026-12-01T15:30:00.000Z"
+        tickets:
+          - id: "NP-00001"
+            title: "Standalone leaf ticket"
+            state: "open"
+            parent: null
+    when:
+      operation: DeleteTicket
+      input:
+        ticket_id: "NP-00001"
+        author: "alice"
+        optional_claim_token: null
+        optional_child_mode: "detach"
+    then:
+      result:
+        ticket_id: "NP-00001"
+        deleted_ids:
+          - "NP-00001"
+        detached_ids: []
+        dangling_ids: []
+        applied_child_mode: null
+      observable_workspace:
+        ticket_count: 0
+        get_ticket_error:
+          ticket_id: "NP-00001"
+          category: "not_found"
+    because: >-
+      CORE-TICKET-015 states that when the target ticket is a leaf (zero
+      non-deleted children), any valid optional_child_mode may be supplied and
+      must be ignored cleanly.
+
+  - id: ticket-delete-leaf-rejects-invalid-child-mode
+    summary: Deleting a leaf ticket with an invalid optional_child_mode token fails with validation_error.
+    illustrates:
+      - CORE-TICKET-015
+      - CORE-ERR-001
+      - CORE-ERR-003
+    given:
+      workspace:
+        prefix: "NP"
+        clock: "2026-12-01T15:35:00.000Z"
+        tickets:
+          - id: "NP-00001"
+            title: "Standalone leaf ticket"
+            state: "open"
+            parent: null
+    when:
+      operation: DeleteTicket
+      input:
+        ticket_id: "NP-00001"
+        author: "alice"
+        optional_claim_token: null
+        optional_child_mode: "orphan"
+    then:
+      error:
+        category: "validation_error"
+        message_non_empty: true
+      observable_ticket:
+        id: "NP-00001"
+        state: "open"
+    because: >-
+      CORE-TICKET-015 explicitly requires rejecting an invalid optional_child_mode
+      token with validation_error even when the target ticket is a leaf.
+
+  - id: ticket-delete-parent-requires-child-mode
+    summary: Deleting a ticket that has non-deleted children fails with validation_error when optional_child_mode is omitted.
+    illustrates:
+      - CORE-TICKET-016
+      - CORE-ERR-001
+      - CORE-ERR-003
+    given:
+      workspace:
+        prefix: "NP"
+        clock: "2026-12-01T15:40:00.000Z"
+        tickets:
+          - id: "NP-00001"
+            title: "Parent ticket"
+            state: "open"
+            parent: null
+          - id: "NP-00002"
+            title: "Direct child ticket"
+            state: "open"
+            parent: "NP-00001"
+    when:
+      operation: DeleteTicket
+      input:
+        ticket_id: "NP-00001"
+        author: "alice"
+        optional_claim_token: null
+        optional_child_mode: null
+    then:
+      error:
+        category: "validation_error"
+        message_non_empty: true
+      observable_workspace:
+        ticket_count: 2
+        tickets:
+          - id: "NP-00001"
+            state: "open"
+          - id: "NP-00002"
+            parent: "NP-00001"
+    because: >-
+      CORE-TICKET-016 requires an explicit child_mode (delete, detach, or
+      dangling) whenever the target ticket has one or more non-deleted children,
+      failing with validation_error if omitted.
+
+  - id: ticket-delete-parent-mode-delete-subtree
+    summary: Deleting a parent with child_mode delete atomically tombstones the parent and all non-deleted descendants.
+    illustrates:
+      - CORE-TICKET-016
+      - CORE-TICKET-017
+      - CORE-CONC-003
+    given:
+      workspace:
+        prefix: "NP"
+        clock: "2026-12-01T15:45:00.000Z"
+        tickets:
+          - id: "NP-00001"
+            title: "Parent"
+            state: "open"
+            parent: null
+          - id: "NP-00002"
+            title: "Direct child"
+            state: "deferred"
+            parent: "NP-00001"
+          - id: "NP-00003"
+            title: "Grandchild"
+            state: "closed"
+            parent: "NP-00002"
+          - id: "NP-00004"
+            title: "Unrelated ticket"
+            state: "open"
+            parent: null
+    when:
+      operation: DeleteTicket
+      input:
+        ticket_id: "NP-00001"
+        author: "alice"
+        optional_claim_token: null
+        optional_child_mode: "delete"
+    then:
+      result:
+        ticket_id: "NP-00001"
+        deleted_ids:
+          - "NP-00001"
+          - "NP-00002"
+          - "NP-00003"
+        detached_ids: []
+        dangling_ids: []
+        applied_child_mode: "delete"
+      observable_workspace:
+        visible_ticket_ids:
+          - "NP-00004"
+        not_found_ticket_ids:
+          - "NP-00001"
+          - "NP-00002"
+          - "NP-00003"
+      observable_bundle:
+        ticket_delete_ops_for:
+          - "NP-00001"
+          - "NP-00002"
+          - "NP-00003"
+    because: >-
+      CORE-TICKET-016 item 1 atomically deletes the target ticket and every
+      non-deleted descendant across all states, recording one independent
+      ticket_delete tombstone operation per deleted ticket.
+
+  - id: ticket-delete-parent-mode-delete-claimed-descendant-rollback
+    summary: Deleting a parent with child_mode delete fails atomically with claim_conflict listing sorted claimed descendant IDs when any descendant is claimed.
+    illustrates:
+      - CORE-TICKET-016
+      - CORE-CONC-003
+      - CORE-ERR-001
+      - CORE-ERR-002
+      - CORE-ERR-003
+    given:
+      workspace:
+        prefix: "NP"
+        clock: "2026-12-01T15:50:00.000Z"
+        tickets:
+          - id: "NP-00001"
+            title: "Unclaimed parent"
+            state: "open"
+            parent: null
+          - id: "NP-00002"
+            title: "Claimed direct child"
+            state: "open"
+            parent: "NP-00001"
+            claim:
+              author: "agent-a"
+              claimed_at: "2026-12-01T13:00:00.000Z"
+              claim_token: "tok_active_claim_np00002_0005"
+          - id: "NP-00003"
+            title: "Unclaimed direct child"
+            state: "open"
+            parent: "NP-00001"
+          - id: "NP-00004"
+            title: "Claimed grandchild"
+            state: "closed"
+            parent: "NP-00003"
+            claim:
+              author: "agent-b"
+              claimed_at: "2026-12-01T13:05:00.000Z"
+              claim_token: "tok_active_claim_np00004_0005"
+    when:
+      operation: DeleteTicket
+      input:
+        ticket_id: "NP-00001"
+        author: "alice"
+        optional_claim_token: null
+        optional_child_mode: "delete"
+    then:
+      error:
+        category: "claim_conflict"
+        message_non_empty: true
+        conflicting_ticket_ids:
+          - "NP-00002"
+          - "NP-00004"
+        does_not_contain_any_secret_token: true
+      observable_workspace:
+        ticket_count: 4
+        tickets:
+          - id: "NP-00001"
+            state: "open"
+          - id: "NP-00002"
+            state: "open"
+            claimed: true
+          - id: "NP-00003"
+            state: "open"
+          - id: "NP-00004"
+            state: "closed"
+            claimed: true
+    because: >-
+      CORE-TICKET-016 item 1 checks all non-deleted descendants (regardless of
+      state) for active claims and fails atomically (CORE-CONC-003) with
+      claim_conflict reporting sorted claimed descendant IDs, leaving every
+      ticket and local claim intact.
+
+  - id: ticket-delete-parent-mode-detach-succeeds-with-claimed-child
+    summary: Deleting a parent with child_mode detach clears parent on direct children even when a direct child is claimed, leaving grandchildren attached to that child.
+    illustrates:
+      - CORE-TICKET-016
+      - CORE-TICKET-005
+      - CORE-TICKET-017
+      - CORE-CONC-003
+    given:
+      workspace:
+        prefix: "NP"
+        clock: "2026-12-01T15:55:00.000Z"
+        tickets:
+          - id: "NP-00001"
+            title: "Parent to delete"
+            state: "open"
+            parent: null
+          - id: "NP-00002"
+            title: "Claimed direct child"
+            state: "open"
+            parent: "NP-00001"
+            claim:
+              author: "agent-a"
+              claimed_at: "2026-12-01T13:00:00.000Z"
+              claim_token: "tok_active_claim_np00002_0006"
+          - id: "NP-00003"
+            title: "Grandchild beneath NP-00002"
+            state: "open"
+            parent: "NP-00002"
+    when:
+      operation: DeleteTicket
+      input:
+        ticket_id: "NP-00001"
+        author: "alice"
+        optional_claim_token: null
+        optional_child_mode: "detach"
+    then:
+      result:
+        ticket_id: "NP-00001"
+        deleted_ids:
+          - "NP-00001"
+        detached_ids:
+          - "NP-00002"
+        dangling_ids: []
+        applied_child_mode: "detach"
+      observable_workspace:
+        not_found_ticket_ids:
+          - "NP-00001"
+        tickets:
+          - id: "NP-00002"
+            parent: null
+            claimed: true
+            claim_author: "agent-a"
+            ready: false
+            reasons_not_ready:
+              - "claimed"
+              - "descendants_open"
+          - id: "NP-00003"
+            parent: "NP-00002"
+            ready: true
+            reasons_not_ready: []
+    because: >-
+      CORE-TICKET-016 item 2 clears parent on every direct non-deleted child
+      without requiring a child's claim_token (consistent with CORE-TICKET-005),
+      preserves the child's active claim and its grandchild's parent link, and
+      tombstones the deleted parent.
+
+  - id: ticket-delete-parent-mode-dangling-leaves-ancestor-missing
+    summary: Deleting a parent with child_mode dangling tombstones only the parent, leaving direct children pointing to the deleted ID with ancestor_missing.
+    illustrates:
+      - CORE-TICKET-016
+      - CORE-TICKET-017
+      - CORE-READY-003
+      - CORE-CONC-003
+    given:
+      workspace:
+        prefix: "NP"
+        clock: "2026-12-01T16:00:00.000Z"
+        tickets:
+          - id: "NP-00001"
+            title: "Parent to tombstone"
+            state: "open"
+            parent: null
+          - id: "NP-00002"
+            title: "Direct child left dangling"
+            state: "open"
+            parent: "NP-00001"
+          - id: "NP-00003"
+            title: "Open grandchild under dangling child"
+            state: "open"
+            parent: "NP-00002"
+    when:
+      operation: DeleteTicket
+      input:
+        ticket_id: "NP-00001"
+        author: "alice"
+        optional_claim_token: null
+        optional_child_mode: "dangling"
+    then:
+      result:
+        ticket_id: "NP-00001"
+        deleted_ids:
+          - "NP-00001"
+        detached_ids: []
+        dangling_ids:
+          - "NP-00002"
+        applied_child_mode: "dangling"
+      observable_workspace:
+        not_found_ticket_ids:
+          - "NP-00001"
+        tickets:
+          - id: "NP-00002"
+            parent: "NP-00001"
+            ready: false
+            reasons_not_ready:
+              - "ancestor_missing"
+              - "descendants_open"
+          - id: "NP-00003"
+            parent: "NP-00002"
+            ready: false
+            reasons_not_ready:
+              - "ancestor_missing"
+    because: >-
+      CORE-TICKET-016 item 3 tombstones only NP-00001 without mutating NP-00002.
+      CORE-TICKET-017 allows the deleted ID to remain visible solely as a
+      dangling parent reference, causing both NP-00002 and its open child
+      NP-00003 to report ancestor_missing under CORE-READY-003.
+
+  - id: ticket-delete-claimed-ticket-removes-claim-and-hides-ticket
+    summary: Deleting a claimed ticket with its valid claim_token atomically removes its local claim, renders it not_found, and preserves its CRDT tombstone.
+    illustrates:
+      - CORE-TICKET-015
+      - CORE-TICKET-017
+      - CORE-CRDT-006
+      - CORE-CONC-003
+    given:
+      workspace:
+        prefix: "NP"
+        clock: "2026-12-01T16:05:00.000Z"
+        tickets:
+          - id: "NP-00001"
+            title: "Claimed closed ticket to delete"
+            state: "closed"
+            parent: null
+            claim:
+              author: "agent-a"
+              claimed_at: "2026-12-01T13:00:00.000Z"
+              claim_token: "tok_active_claim_np00001_0006"
+    when:
+      operation: DeleteTicket
+      input:
+        ticket_id: "NP-00001"
+        author: "agent-a"
+        optional_claim_token: "tok_active_claim_np00001_0006"
+        optional_child_mode: null
+    then:
+      result:
+        ticket_id: "NP-00001"
+        deleted_ids:
+          - "NP-00001"
+        detached_ids: []
+        dangling_ids: []
+        applied_child_mode: null
+      observable_workspace:
+        ticket_count: 0
+        tally:
+          total: 0
+          claimed: 0
+        get_ticket_error:
+          ticket_id: "NP-00001"
+          category: "not_found"
+      observable_bundle:
+        contains_ticket_delete_op_for: "NP-00001"
+        contains_claim_records: false
+    because: >-
+      CORE-TICKET-015 permits deleting a ticket in any state (including closed)
+      when its valid claim_token is presented. CORE-TICKET-017 atomically
+      removes the local claim, hides the ticket from all user-visible views and
+      tallies (returning not_found on GetTicket), and retains the internal
+      ticket_delete tombstone inside CreateBundle() (CORE-CRDT-006).

@@ -1,0 +1,55 @@
+<svg xmlns='http://www.w3.org/2000/svg' style="font-size:initial;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif;" class="pikchr" width="1134" height="413" viewBox="0 0 1351.21 492.204" data-pikchr-date="20260102012653">
+<path d="M864.254,294.336L1337.05,294.336A12 12 0 0 0 1349.05 282.336L1349.05,155.136A12 12 0 0 0 1337.05 143.136L864.254,143.136A12 12 0 0 0 852.254 155.136L852.254,282.336A12 12 0 0 0 864.254 294.336Z"  style="fill:rgb(23,3,7);stroke-width:2.16;stroke:rgb(255,127,158);stroke-dasharray:7.2,7.2;" />
+<path d="M480.002,46.512L662.905,46.512A22.176 22.176 0 0 0 685.081 24.336A22.176 22.176 0 0 0 662.905 2.16L480.002,2.16A22.176 22.176 0 0 0 457.826 24.336A22.176 22.176 0 0 0 480.002 46.512Z"  style="fill:rgb(5,0,19);stroke-width:3.24;stroke:rgb(176,127,255);" />
+<text x="571.454" y="15.4656" text-anchor="middle" font-weight="bold" fill="rgb(176,127,255)" font-size="88%" dominant-baseline="central">Shared Workspace Root  ∅</text>
+<text x="571.454" y="31.4323" text-anchor="middle" fill="rgb(176,127,255)" font-size="70.4%" dominant-baseline="central">(implicit, prefix: PRJ)</text>
+<path d="M12.66,248.008L107.847,248.008A10.5 10.5 0 0 0 118.347 237.508L118.347,199.964A10.5 10.5 0 0 0 107.847 189.464L12.66,189.464A10.5 10.5 0 0 0 2.16 199.964L2.16,237.508A10.5 10.5 0 0 0 12.66 248.008Z"  style="fill:rgb(8,25,15);stroke-width:3.24;stroke:rgb(127,255,174);" />
+<text x="60.2535" y="202.769" text-anchor="middle" font-weight="bold" fill="rgb(127,255,174)" font-size="88%" dominant-baseline="central">ticket_create</text>
+<text x="60.2535" y="218.736" text-anchor="middle" fill="rgb(127,255,174)" font-size="70.4%" dominant-baseline="central">PRJ-11111</text>
+<text x="60.2535" y="232.929" text-anchor="middle" fill="rgb(127,255,174)" font-size="70.4%" dominant-baseline="central">(Replica A only)</text>
+<path d="M329.46,248.008L424.647,248.008A10.5 10.5 0 0 0 435.147 237.508L435.147,199.964A10.5 10.5 0 0 0 424.647 189.464L329.46,189.464A10.5 10.5 0 0 0 318.96 199.964L318.96,237.508A10.5 10.5 0 0 0 329.46 248.008Z"  style="fill:rgb(9,10,12);stroke-width:3.24;stroke:rgb(156,166,180);" />
+<text x="377.054" y="202.769" text-anchor="middle" font-weight="bold" fill="rgb(156,166,180)" font-size="88%" dominant-baseline="central">ticket_create</text>
+<text x="377.054" y="218.736" text-anchor="middle" fill="rgb(156,166,180)" font-size="70.4%" dominant-baseline="central">PRJ-a1b2c</text>
+<text x="377.054" y="232.929" text-anchor="middle" fill="rgb(156,166,180)" font-size="70.4%" dominant-baseline="central">(shared ticket)</text>
+<path d="M204.564,406.512L319.143,406.512A9 9 0 0 0 328.143 397.512L328.143,371.16A9 9 0 0 0 319.143 362.16L204.564,362.16A9 9 0 0 0 195.564 371.16L195.564,397.512A9 9 0 0 0 204.564 406.512Z"  style="fill:rgb(8,25,15);stroke-width:2.16;stroke:rgb(127,255,174);" />
+<text x="261.854" y="375.466" text-anchor="middle" font-weight="bold" fill="rgb(127,255,174)" font-size="88%" dominant-baseline="central">A: field_update</text>
+<text x="261.854" y="391.432" text-anchor="middle" fill="rgb(127,255,174)" font-size="70.4%" dominant-baseline="central">priority: P1</text>
+<path d="M445.967,406.512L532.78,406.512A9 9 0 0 0 541.78 397.512L541.78,371.16A9 9 0 0 0 532.78 362.16L445.967,362.16A9 9 0 0 0 436.967 371.16L436.967,397.512A9 9 0 0 0 445.967 406.512Z"  style="fill:rgb(0,10,21);stroke-width:2.16;stroke:rgb(127,160,255);" />
+<text x="489.374" y="375.466" text-anchor="middle" font-weight="bold" fill="rgb(127,160,255)" font-size="88%" dominant-baseline="central">B: label_set</text>
+<text x="489.374" y="391.432" text-anchor="middle" fill="rgb(127,160,255)" font-size="70.4%" dominant-baseline="central">team:core</text>
+<path d="M646.26,248.008L741.447,248.008A10.5 10.5 0 0 0 751.947 237.508L751.947,199.964A10.5 10.5 0 0 0 741.447 189.464L646.26,189.464A10.5 10.5 0 0 0 635.76 199.964L635.76,237.508A10.5 10.5 0 0 0 646.26 248.008Z"  style="fill:rgb(0,10,21);stroke-width:3.24;stroke:rgb(127,160,255);" />
+<text x="693.854" y="202.769" text-anchor="middle" font-weight="bold" fill="rgb(127,160,255)" font-size="88%" dominant-baseline="central">ticket_create</text>
+<text x="693.854" y="218.736" text-anchor="middle" fill="rgb(127,160,255)" font-size="70.4%" dominant-baseline="central">PRJ-22222</text>
+<text x="693.854" y="232.929" text-anchor="middle" fill="rgb(127,160,255)" font-size="70.4%" dominant-baseline="central">(Replica B only)</text>
+<path d="M912.731,248.008L1036.58,248.008A10.5 10.5 0 0 0 1047.08 237.508L1047.08,199.964A10.5 10.5 0 0 0 1036.58 189.464L912.731,189.464A10.5 10.5 0 0 0 902.231 199.964L902.231,237.508A10.5 10.5 0 0 0 912.731 248.008Z"  style="fill:rgb(8,25,15);stroke-width:3.24;stroke:rgb(255,127,158);" />
+<text x="974.654" y="202.769" text-anchor="middle" font-weight="bold" fill="rgb(255,127,158)" font-size="88%" dominant-baseline="central">ticket_create (A)</text>
+<text x="974.654" y="218.736" text-anchor="middle" fill="rgb(255,127,158)" font-size="70.4%" dominant-baseline="central">PRJ-99999</text>
+<text x="974.654" y="232.929" text-anchor="middle" fill="rgb(255,127,158)" font-size="70.4%" dominant-baseline="central">title: "Fix API"</text>
+<path d="M1164.56,248.008L1288.74,248.008A10.5 10.5 0 0 0 1299.24 237.508L1299.24,199.964A10.5 10.5 0 0 0 1288.74 189.464L1164.56,189.464A10.5 10.5 0 0 0 1154.06 199.964L1154.06,237.508A10.5 10.5 0 0 0 1164.56 248.008Z"  style="fill:rgb(0,10,21);stroke-width:3.24;stroke:rgb(255,127,158);" />
+<text x="1226.65" y="202.769" text-anchor="middle" font-weight="bold" fill="rgb(255,127,158)" font-size="88%" dominant-baseline="central">ticket_create (B)</text>
+<text x="1226.65" y="218.736" text-anchor="middle" fill="rgb(255,127,158)" font-size="70.4%" dominant-baseline="central">PRJ-99999</text>
+<text x="1226.65" y="232.929" text-anchor="middle" fill="rgb(255,127,158)" font-size="70.4%" dominant-baseline="central">title: "Dark UI"</text>
+<polygon points="464.321,40.0168 467.739,52.5389 459.122,51.9098" style="fill:rgb(127,255,174)"/>
+<path d="M60.2535,189.464L60.2535,128.984L457.826,128.984L463.876,46.1206"  style="fill:none;stroke-width:2.16;stroke-linejoin:round;stroke:rgb(127,255,174);" />
+<polygon points="521.054,46.512 525.374,58.752 516.734,58.752" style="fill:rgb(156,166,180)"/>
+<path d="M377.054,189.464L377.054,153.464L521.054,153.464L521.054,52.632"  style="fill:none;stroke-width:2.16;stroke-linejoin:round;stroke:rgb(156,166,180);" />
+<polygon points="621.854,46.512 626.174,58.752 617.534,58.752" style="fill:rgb(127,160,255)"/>
+<path d="M693.854,189.464L693.854,153.464L621.854,153.464L621.854,52.632"  style="fill:none;stroke-width:2.16;stroke-linejoin:round;stroke:rgb(127,160,255);" />
+<polygon points="678.586,40.0168 682.906,52.2568 674.266,52.2568" style="fill:rgb(255,127,158)"/>
+<path d="M974.654,189.464L974.654,128.984L678.586,128.984L678.586,46.1368"  style="fill:none;stroke-width:2.16;stroke-linejoin:round;stroke:rgb(255,127,158);" />
+<polygon points="685.081,24.336 689.401,36.576 680.761,36.576" style="fill:rgb(255,127,158)"/>
+<path d="M1226.65,189.464L1226.65,108.824L685.081,108.824L685.081,30.456"  style="fill:none;stroke-width:2.16;stroke-linejoin:round;stroke:rgb(255,127,158);" />
+<polygon points="322.035,244.933 326.355,257.173 317.715,257.173" style="fill:rgb(127,255,174)"/>
+<path d="M261.854,362.16L261.854,327.6L322.035,327.6L322.035,251.053"  style="fill:none;stroke-width:2.16;stroke-linejoin:round;stroke:rgb(127,255,174);" />
+<polygon points="432.072,244.933 436.392,257.173 427.752,257.173" style="fill:rgb(127,160,255)"/>
+<path d="M489.374,362.16L489.374,327.6L432.072,327.6L432.072,251.053"  style="fill:none;stroke-width:2.16;stroke-linejoin:round;stroke:rgb(127,160,255);" />
+<path d="M902.834,445.081L1255.27,445.081A9 9 0 0 0 1264.27 436.081L1264.27,367.151A9 9 0 0 0 1255.27 358.151L902.834,358.151A9 9 0 0 0 893.834 367.151L893.834,436.081A9 9 0 0 0 902.834 445.081Z"  style="fill:rgb(23,21,1);stroke-width:2.16;stroke:rgb(255,202,127);stroke-dasharray:7.2,7.2;" />
+<text x="1079.05" y="371.457" text-anchor="middle" font-weight="bold" fill="rgb(255,202,127)" font-size="88%" dominant-baseline="central">1-in-33,554,432 Collision: ticket_id_collision</text>
+<text x="1079.05" y="387.423" text-anchor="middle" fill="rgb(255,202,127)" font-size="70.4%" dominant-baseline="central">Both ticket_create ops sit as siblings under ∅,</text>
+<text x="1079.05" y="401.616" text-anchor="middle" fill="rgb(255,202,127)" font-size="70.4%" dominant-baseline="central">so the workspace stays ONE single rooted tree.</text>
+<text x="1079.05" y="415.809" text-anchor="middle" fill="rgb(255,202,127)" font-size="70.4%" dominant-baseline="central">Earliest stamp sets created_at/author; LWW picks fields;</text>
+<text x="1079.05" y="430.001" text-anchor="middle" fill="rgb(255,202,127)" font-size="70.4%" dominant-baseline="central">MergeReport flags ticket_id_collision explicitly.</text>
+<path d="M9.66,490.044L418.006,490.044A7.5 7.5 0 0 0 425.506 482.544L425.506,474.48A7.5 7.5 0 0 0 418.006 466.98L9.66,466.98A7.5 7.5 0 0 0 2.16 474.48L2.16,482.544A7.5 7.5 0 0 0 9.66 490.044Z"  style="fill:rgb(9,10,12);stroke-width:2.16;stroke:rgb(127,169,255);" />
+<text x="213.833" y="478.512" text-anchor="middle" fill="rgb(127,169,255)" font-size="70.4%" dominant-baseline="central">Green = Replica A   |   Blue = Replica B   |   Gray = Shared prior state</text>
+</svg>
+

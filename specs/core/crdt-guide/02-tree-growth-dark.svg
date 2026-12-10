@@ -1,0 +1,57 @@
+<svg xmlns='http://www.w3.org/2000/svg' style="font-size:initial;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif;" class="pikchr" width="1115" height="384" viewBox="0 0 1328.38 458.323" data-pikchr-date="20260102012653">
+<text x="93.3932" y="15.768" text-anchor="middle" font-weight="bold" fill="rgb(255,255,255)" font-size="90%" dominant-baseline="central">Step 1: CreateTicket</text>
+<path d="M20.2442,146.506L166.542,146.506A10.5 10.5 0 0 0 177.042 136.006L177.042,97.1304A10.5 10.5 0 0 0 166.542 86.6304L20.2442,86.6304A10.5 10.5 0 0 0 9.74419 97.1304L9.74419,136.006A10.5 10.5 0 0 0 20.2442 146.506Z"  style="fill:rgb(8,25,15);stroke-width:3.24;stroke:rgb(127,255,174);" />
+<text x="93.3932" y="100.238" text-anchor="middle" font-weight="bold" fill="rgb(127,255,174)" font-size="90%" dominant-baseline="central">A@1  ticket_create</text>
+<text x="93.3932" y="116.568" text-anchor="middle" fill="rgb(127,255,174)" font-size="72%" dominant-baseline="central">title: "Login bug"</text>
+<text x="93.3932" y="131.083" text-anchor="middle" fill="rgb(127,255,174)" font-size="72%" dominant-baseline="central">state: open</text>
+<text x="496.593" y="15.768" text-anchor="middle" font-weight="bold" fill="rgb(255,255,255)" font-size="90%" dominant-baseline="central">Step 2: Update title + SetLabel</text>
+<path d="M423.444,146.506L569.742,146.506A10.5 10.5 0 0 0 580.242 136.006L580.242,97.1304A10.5 10.5 0 0 0 569.742 86.6304L423.444,86.6304A10.5 10.5 0 0 0 412.944 97.1304L412.944,136.006A10.5 10.5 0 0 0 423.444 146.506Z"  style="fill:rgb(8,25,15);stroke-width:2.16;stroke:rgb(127,255,174);" />
+<text x="496.593" y="100.238" text-anchor="middle" font-weight="bold" fill="rgb(127,255,174)" font-size="90%" dominant-baseline="central">A@1  ticket_create</text>
+<text x="496.593" y="116.568" text-anchor="middle" fill="rgb(127,255,174)" font-size="72%" dominant-baseline="central">title: "Login bug"</text>
+<text x="496.593" y="131.083" text-anchor="middle" fill="rgb(127,255,174)" font-size="72%" dominant-baseline="central">state: open</text>
+<path d="M302.395,304.848L445.991,304.848A9 9 0 0 0 454.991 295.848L454.991,268.488A9 9 0 0 0 445.991 259.488L302.395,259.488A9 9 0 0 0 293.395 268.488L293.395,295.848A9 9 0 0 0 302.395 304.848Z"  style="fill:rgb(8,25,15);stroke-width:3.24;stroke:rgb(127,255,174);" />
+<text x="374.193" y="273.096" text-anchor="middle" font-weight="bold" fill="rgb(127,255,174)" font-size="90%" dominant-baseline="central">A@2  field_update</text>
+<text x="374.193" y="289.426" text-anchor="middle" fill="rgb(127,255,174)" font-size="72%" dominant-baseline="central">title: "OAuth bug"</text>
+<path d="M561.565,304.848L676.421,304.848A9 9 0 0 0 685.421 295.848L685.421,268.488A9 9 0 0 0 676.421 259.488L561.565,259.488A9 9 0 0 0 552.565 268.488L552.565,295.848A9 9 0 0 0 561.565 304.848Z"  style="fill:rgb(8,25,15);stroke-width:3.24;stroke:rgb(127,255,174);" />
+<text x="618.993" y="273.096" text-anchor="middle" font-weight="bold" fill="rgb(127,255,174)" font-size="90%" dominant-baseline="central">A@3  label_set</text>
+<text x="618.993" y="289.426" text-anchor="middle" fill="rgb(127,255,174)" font-size="72%" dominant-baseline="central">env:dev</text>
+<polygon points="416.02,143.43 420.34,155.67 411.7,155.67" style="fill:rgb(127,255,174)"/>
+<path d="M374.193,259.488L374.193,223.488L416.02,223.488L416.02,149.55"  style="fill:none;stroke-width:2.16;stroke-linejoin:round;stroke:rgb(127,255,174);" />
+<polygon points="577.167,143.43 581.487,155.67 572.847,155.67" style="fill:rgb(127,255,174)"/>
+<path d="M618.993,259.488L618.993,223.488L577.167,223.488L577.167,149.55"  style="fill:none;stroke-width:2.16;stroke-linejoin:round;stroke:rgb(127,255,174);" />
+<text x="1065.39" y="15.768" text-anchor="middle" font-weight="bold" fill="rgb(255,255,255)" font-size="90%" dominant-baseline="central">Step 3: Second title edit + Defer</text>
+<path d="M992.244,146.506L1138.54,146.506A10.5 10.5 0 0 0 1149.04 136.006L1149.04,97.1304A10.5 10.5 0 0 0 1138.54 86.6304L992.244,86.6304A10.5 10.5 0 0 0 981.744 97.1304L981.744,136.006A10.5 10.5 0 0 0 992.244 146.506Z"  style="fill:rgb(8,25,15);stroke-width:2.16;stroke:rgb(127,255,174);" />
+<text x="1065.39" y="100.238" text-anchor="middle" font-weight="bold" fill="rgb(127,255,174)" font-size="90%" dominant-baseline="central">A@1  ticket_create</text>
+<text x="1065.39" y="116.568" text-anchor="middle" fill="rgb(127,255,174)" font-size="72%" dominant-baseline="central">title: "Login bug"</text>
+<text x="1065.39" y="131.083" text-anchor="middle" fill="rgb(127,255,174)" font-size="72%" dominant-baseline="central">state: open</text>
+<path d="M799.195,304.848L942.791,304.848A9 9 0 0 0 951.791 295.848L951.791,268.488A9 9 0 0 0 942.791 259.488L799.195,259.488A9 9 0 0 0 790.195 268.488L790.195,295.848A9 9 0 0 0 799.195 304.848Z"  style="fill:rgb(8,25,15);stroke-width:2.16;stroke:rgb(127,255,174);" />
+<text x="870.993" y="273.096" text-anchor="middle" font-weight="bold" fill="rgb(127,255,174)" font-size="90%" dominant-baseline="central">A@2  field_update</text>
+<text x="870.993" y="289.426" text-anchor="middle" fill="rgb(127,255,174)" font-size="72%" dominant-baseline="central">title: "OAuth bug"</text>
+<path d="M1007.79,304.848L1122.99,304.848A9 9 0 0 0 1131.99 295.848L1131.99,268.488A9 9 0 0 0 1122.99 259.488L1007.79,259.488A9 9 0 0 0 998.794 268.488L998.794,295.848A9 9 0 0 0 1007.79 304.848Z"  style="fill:rgb(31,20,0);stroke-width:3.24;stroke:rgb(255,182,127);" />
+<text x="1065.39" y="273.096" text-anchor="middle" font-weight="bold" fill="rgb(255,182,127)" font-size="90%" dominant-baseline="central">A@5  state_set</text>
+<text x="1065.39" y="289.426" text-anchor="middle" fill="rgb(255,182,127)" font-size="72%" dominant-baseline="central">state: deferred</text>
+<path d="M1202.37,304.848L1317.22,304.848A9 9 0 0 0 1326.22 295.848L1326.22,268.488A9 9 0 0 0 1317.22 259.488L1202.37,259.488A9 9 0 0 0 1193.37 268.488L1193.37,295.848A9 9 0 0 0 1202.37 304.848Z"  style="fill:rgb(8,25,15);stroke-width:2.16;stroke:rgb(127,255,174);" />
+<text x="1259.79" y="273.096" text-anchor="middle" font-weight="bold" fill="rgb(127,255,174)" font-size="90%" dominant-baseline="central">A@3  label_set</text>
+<text x="1259.79" y="289.426" text-anchor="middle" fill="rgb(127,255,174)" font-size="72%" dominant-baseline="central">env:dev</text>
+<path d="M799.195,441.648L942.791,441.648A9 9 0 0 0 951.791 432.648L951.791,405.288A9 9 0 0 0 942.791 396.288L799.195,396.288A9 9 0 0 0 790.195 405.288L790.195,432.648A9 9 0 0 0 799.195 441.648Z"  style="fill:rgb(8,25,15);stroke-width:3.24;stroke:rgb(127,255,174);" />
+<text x="870.993" y="409.896" text-anchor="middle" font-weight="bold" fill="rgb(127,255,174)" font-size="90%" dominant-baseline="central">A@4  field_update</text>
+<text x="870.993" y="426.226" text-anchor="middle" fill="rgb(127,255,174)" font-size="72%" dominant-baseline="central">title: "OAuth 2"</text>
+<polygon points="984.82,143.43 989.14,155.67 980.5,155.67" style="fill:rgb(127,255,174)"/>
+<path d="M870.993,259.488L870.993,223.488L984.82,223.488L984.82,149.55"  style="fill:none;stroke-width:2.16;stroke-linejoin:round;stroke:rgb(127,255,174);" />
+<polygon points="1065.39,146.506 1069.71,158.746 1061.07,158.746" style="fill:rgb(255,182,127)"/>
+<path d="M1065.39,259.488L1065.39,152.626"  style="fill:none;stroke-width:2.16;stroke:rgb(255,182,127);" />
+<polygon points="1145.97,143.43 1150.29,155.67 1141.65,155.67" style="fill:rgb(127,255,174)"/>
+<path d="M1259.79,259.488L1259.79,223.488L1145.97,223.488L1145.97,149.55"  style="fill:none;stroke-width:2.16;stroke-linejoin:round;stroke:rgb(127,255,174);" />
+<polygon points="870.993,304.848 875.313,317.088 866.673,317.088" style="fill:rgb(127,255,174)"/>
+<path d="M870.993,396.288L870.993,310.968"  style="fill:none;stroke-width:2.16;stroke:rgb(127,255,174);" />
+<polygon points="345.393,116.568 327.033,123.048 327.033,110.088" style="fill:rgb(127,169,255)"/>
+<path d="M273.393,116.568L336.213,116.568"  style="fill:none;stroke-width:3.24;stroke:rgb(127,169,255);" />
+<polygon points="791.793,116.568 773.433,123.048 773.433,110.088" style="fill:rgb(127,169,255)"/>
+<path d="M705.393,116.568L782.613,116.568"  style="fill:none;stroke-width:3.24;stroke:rgb(127,169,255);" />
+<path d="M201.961,456.163L546.426,456.163A9 9 0 0 0 555.426 447.163L555.426,390.773A9 9 0 0 0 546.426 381.773L201.961,381.773A9 9 0 0 0 192.961 390.773L192.961,447.163A9 9 0 0 0 201.961 456.163Z"  style="fill:rgb(23,21,1);stroke-width:2.16;stroke:rgb(255,202,127);stroke-dasharray:7.2,7.2;" />
+<text x="374.193" y="395.381" text-anchor="middle" font-weight="bold" fill="rgb(255,202,127)" font-size="90%" dominant-baseline="central">Why A@5 points to A@1 (not A@4):</text>
+<text x="374.193" y="411.71" text-anchor="middle" fill="rgb(255,202,127)" font-size="72%" dominant-baseline="central">causal_parent points to the previous operation on the</text>
+<text x="374.193" y="426.226" text-anchor="middle" fill="rgb(255,202,127)" font-size="72%" dominant-baseline="central">SAME aspect (state -&gt; A@1, title -&gt; A@2, env -&gt; A@1),</text>
+<text x="374.193" y="440.741" text-anchor="middle" fill="rgb(255,202,127)" font-size="72%" dominant-baseline="central">not merely the most recent chronological op on the ticket.</text>
+</svg>
+

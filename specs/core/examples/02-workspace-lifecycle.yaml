@@ -1,0 +1,875 @@
+metadata:
+  version: "0.8.0"
+  version_date: "2026-12-08"
+  status: "Draft"
+  specification:
+    title: "Nitpicking Core Library (core) — Behavioral Specification"
+    location: "specs/core/SPEC.md"
+    version: "0.8.0"
+    version_date: "2026-12-08"
+
+examples:
+  - id: env-init-fresh-directory
+    summary: "Init creates a new .np/ workspace in an existing directory with permanent prefix, unpredictable replica_id, empty tickets, and zero claims."
+    illustrates:
+      - CORE-ENV-001
+      - CORE-TYPE-003
+      - CORE-DET-003
+    given:
+      filesystem:
+        directories:
+          - path: "/work/project"
+            entries: []
+    when:
+      operation: Init
+      input:
+        root_dir: "/work/project"
+        prefix: "APP"
+    then:
+      outcome: "success"
+      observable_filesystem:
+        directories_present:
+          - "/work/project/.np"
+      observable_workspace:
+        path: "/work/project/.np"
+        workspace_info:
+          path: "/work/project/.np"
+          prefix: "APP"
+          replica_id:
+            format: "non-empty printable non-whitespace ASCII (0x21-0x7E)"
+            entropy: "unpredictable cryptographic randomness carrying at least 128 bits of entropy (satisfying CORE-DET-003 minimum length when base64url-, base32-, or hex-encoded)"
+          bundle_version: 1
+        tickets: []
+        tally:
+          total: 0
+          claimed: 0
+        bundle:
+          bundle_version: 1
+          prefix: "APP"
+          operations: []
+    because: "Init configures a permanent uppercase ASCII prefix, generates an unpredictable replica_id, and initializes an empty workspace with zero tickets and zero active local claims."
+
+  - id: env-init-validates-prefix-before-filesystem-io
+    summary: "Init validates prefix syntax before performing filesystem I/O, rejecting a lowercase prefix with validation_error even when root_dir does not exist."
+    illustrates:
+      - CORE-ENV-001
+      - CORE-TYPE-003
+      - CORE-ERR-001
+      - CORE-ERR-002
+    given:
+      filesystem:
+        absent_paths:
+          - "/work/does-not-exist"
+    when:
+      operation: Init
+      input:
+        root_dir: "/work/does-not-exist"
+        prefix: "app"
+    then:
+      error:
+        category: "validation_error"
+        message: "non-empty descriptive string (exact wording unconstrained)"
+        context:
+          identifies_offending_parameter: "prefix parameter (idiomatic to the host binding)"
+      observable_filesystem:
+        absent_paths:
+          - "/work/does-not-exist"
+          - "/work/does-not-exist/.np"
+    because: "CORE-ENV-001 requires Init to validate prefix syntax (1-10 uppercase ASCII letters) before filesystem I/O, so lowercase 'app' fails with validation_error rather than storage_error for the missing root_dir."
+
+  - id: env-init-already-initialized-fails-unchanged
+    summary: "Init on a directory containing an already-initialized workspace fails with already_exists and leaves existing tickets and claims untouched."
+    illustrates:
+      - CORE-ENV-002
+      - CORE-ERR-001
+      - CORE-ERR-002
+      - CORE-ERR-003
+    given:
+      workspace:
+        path: "/work/project/.np"
+        prefix: "APP"
+        replica_id: "rep-existing-workspace-000000001"
+        tickets:
+          - id: "APP-a1b2c"
+            title: "Preserve existing data"
+            priority: "P2"
+            state: "open"
+            author: "agent-alpha"
+            created_at: "2026-12-01T12:00:00.000Z"
+        claims:
+          - ticket_id: "APP-a1b2c"
+            author: "agent-alpha"
+            claimed_at: "2026-12-01T12:01:00.000Z"
+    when:
+      operation: Init
+      input:
+        root_dir: "/work/project"
+        prefix: "OTHER"
+    then:
+      error:
+        category: "already_exists"
+        message: "non-empty descriptive string (exact wording unconstrained)"
+        redaction:
+          forbids_tokens:
+            - "active claim_token for APP-a1b2c"
+      observable_workspace:
+        path: "/work/project/.np"
+        workspace_info:
+          prefix: "APP"
+          replica_id: "rep-existing-workspace-000000001"
+        tickets:
+          - id: "APP-a1b2c"
+            title: "Preserve existing data"
+            state: "open"
+            claimed: true
+            claim_author: "agent-alpha"
+            claimed_at: "2026-12-01T12:01:00.000Z"
+    because: "Prefix 'OTHER' is syntactically valid, so Init inspects /work/project/.np/, detects an initialized workspace, fails with already_exists, and preserves all durable and local state."
+
+  - id: env-init-fails-when-dot-np-is-regular-file
+    summary: "Init fails with storage_error when <root_dir>/.np is an existing regular file and leaves that file unmodified."
+    illustrates:
+      - CORE-ENV-001
+      - CORE-ERR-001
+      - CORE-ERR-002
+      - CORE-ERR-003
+    given:
+      filesystem:
+        directories:
+          - path: "/work/project"
+        regular_files:
+          - path: "/work/project/.np"
+            content_utf8: "not-a-workspace\n"
+    when:
+      operation: Init
+      input:
+        root_dir: "/work/project"
+        prefix: "APP"
+    then:
+      error:
+        category: "storage_error"
+        message: "non-empty descriptive string (exact wording unconstrained)"
+      observable_filesystem:
+        regular_files:
+          - path: "/work/project/.np"
+            content_utf8: "not-a-workspace\n"
+    because: "CORE-ENV-001 forbids initializing when <root_dir>/.np is an existing non-directory file and classifies the failure as storage_error without modifying the file."
+
+  - id: env-init-fails-on-non-empty-uninitialized-dot-np-dir
+    summary: "Init fails with storage_error when <root_dir>/.np/ is a non-empty uninitialized directory and leaves its existing entries intact."
+    illustrates:
+      - CORE-ENV-001
+      - CORE-ERR-001
+      - CORE-ERR-002
+      - CORE-ERR-003
+    given:
+      filesystem:
+        directories:
+          - path: "/work/project"
+          - path: "/work/project/.np"
+            initialized_workspace: false
+        regular_files:
+          - path: "/work/project/.np/notes.txt"
+            content_utf8: "keep me\n"
+    when:
+      operation: Init
+      input:
+        root_dir: "/work/project"
+        prefix: "APP"
+    then:
+      error:
+        category: "storage_error"
+        message: "non-empty descriptive string (exact wording unconstrained)"
+      observable_filesystem:
+        regular_files:
+          - path: "/work/project/.np/notes.txt"
+            content_utf8: "keep me\n"
+        initialized_workspace_at:
+          path: "/work/project/.np"
+          exists: false
+    because: "Only an absent or empty <root_dir>/.np/ directory may be initialized; a non-empty uninitialized .np/ directory must fail with storage_error rather than overwriting unrelated files."
+
+  - id: env-discover-override-path-parent-directory
+    summary: "DiscoverWorkspace with optional_override_path pointing to a project parent directory resolves its canonical .np path without walking upward."
+    illustrates:
+      - CORE-ENV-003
+    given:
+      filesystem:
+        workspaces:
+          - path: "/work/outer/.np"
+            prefix: "OUTER"
+          - path: "/work/explicit-proj/.np"
+            prefix: "EXPLICIT"
+        directories:
+          - path: "/work/outer/subdir"
+    when:
+      operation: DiscoverWorkspace
+      input:
+        start_dir: "/work/outer/subdir"
+        optional_prefix: null
+        optional_override_path: "/work/explicit-proj"
+    then:
+      result: "/work/explicit-proj/.np"
+    because: "When optional_override_path is supplied, DiscoverWorkspace inspects only that explicit path (accepting either .np/ or its immediate parent project directory) and ignores workspaces above start_dir."
+
+  - id: env-discover-override-path-prefix-mismatch
+    summary: "DiscoverWorkspace with optional_override_path and a mismatched optional_prefix fails with prefix_mismatch instead of walking upward."
+    illustrates:
+      - CORE-ENV-003
+      - CORE-ERR-001
+      - CORE-ERR-002
+    given:
+      filesystem:
+        workspaces:
+          - path: "/work/outer/.np"
+            prefix: "WANTED"
+          - path: "/work/outer/inner/.np"
+            prefix: "ACTUAL"
+    when:
+      operation: DiscoverWorkspace
+      input:
+        start_dir: "/work/outer/inner"
+        optional_prefix: "WANTED"
+        optional_override_path: "/work/outer/inner/.np"
+    then:
+      error:
+        category: "prefix_mismatch"
+        message: "non-empty descriptive string (exact wording unconstrained)"
+        context:
+          expected_prefix: "WANTED"
+          actual_prefix: "ACTUAL"
+    because: "Even though /work/outer/.np matches 'WANTED', optional_override_path restricts inspection strictly to /work/outer/inner/.np, whose prefix 'ACTUAL' triggers prefix_mismatch."
+
+  - id: env-discover-upward-without-prefix-nearest-ancestor
+    summary: "DiscoverWorkspace without optional_prefix walks upward from start_dir and stops at the nearest ancestor .np/ workspace."
+    illustrates:
+      - CORE-ENV-003
+    given:
+      filesystem:
+        workspaces:
+          - path: "/work/repo/.np"
+            prefix: "MAIN"
+          - path: "/work/repo/packages/sub/.np"
+            prefix: "SUB"
+        directories:
+          - path: "/work/repo/packages/sub/src/lib"
+    when:
+      operation: DiscoverWorkspace
+      input:
+        start_dir: "/work/repo/packages/sub/src/lib"
+        optional_prefix: null
+        optional_override_path: null
+    then:
+      result: "/work/repo/packages/sub/.np"
+    because: "When both optional_override_path and optional_prefix are absent, upward traversal returns the canonical absolute path of the first initialized .np/ workspace encountered."
+
+  - id: env-discover-upward-prefix-skips-inner-mismatch
+    summary: "DiscoverWorkspace with optional_prefix skips an inner workspace having a different prefix and finds the matching outer ancestor workspace."
+    illustrates:
+      - CORE-ENV-003
+    given:
+      filesystem:
+        workspaces:
+          - path: "/work/repo/.np"
+            prefix: "MAIN"
+          - path: "/work/repo/packages/sub/.np"
+            prefix: "SUB"
+        directories:
+          - path: "/work/repo/packages/sub/src/lib"
+    when:
+      operation: DiscoverWorkspace
+      input:
+        start_dir: "/work/repo/packages/sub/src/lib"
+        optional_prefix: "MAIN"
+        optional_override_path: null
+    then:
+      result: "/work/repo/.np"
+    because: "Prefix-aware upward traversal skips readable initialized workspaces whose prefix differs from 'MAIN' and returns the first ancestor workspace whose prefix matches."
+
+  - id: env-discover-upward-fails-immediately-on-corrupted-dot-np
+    summary: "DiscoverWorkspace upward traversal fails immediately with storage_error on a corrupted .np/ directory even when a valid matching workspace exists higher up."
+    illustrates:
+      - CORE-ENV-003
+      - CORE-ERR-001
+      - CORE-ERR-002
+    given:
+      filesystem:
+        workspaces:
+          - path: "/work/repo/.np"
+            prefix: "MAIN"
+        corrupted_dot_np_directories:
+          - path: "/work/repo/sub/.np"
+            condition: "unreadable or damaged persisted workspace metadata"
+        directories:
+          - path: "/work/repo/sub/deep"
+    when:
+      operation: DiscoverWorkspace
+      input:
+        start_dir: "/work/repo/sub/deep"
+        optional_prefix: "MAIN"
+        optional_override_path: null
+    then:
+      error:
+        category: "storage_error"
+        message: "non-empty descriptive string (exact wording unconstrained)"
+    because: "CORE-ENV-003 requires upward traversal to fail immediately with storage_error upon encountering a corrupted .np/ directory rather than skipping it to reach /work/repo/.np."
+
+  - id: env-discover-fails-not-found-at-filesystem-root
+    summary: "DiscoverWorkspace fails with not_found after traversing upward to the filesystem root without finding a matching workspace."
+    illustrates:
+      - CORE-ENV-003
+      - CORE-ERR-001
+      - CORE-ERR-002
+    given:
+      filesystem:
+        directories:
+          - path: "/isolated/a/b/c"
+        workspaces: []
+        dot_np_entries_on_ancestor_chain: []
+    when:
+      operation: DiscoverWorkspace
+      input:
+        start_dir: "/isolated/a/b/c"
+        optional_prefix: null
+        optional_override_path: null
+    then:
+      error:
+        category: "not_found"
+        message: "non-empty descriptive string (exact wording unconstrained)"
+    because: "No .np entry exists at /isolated/a/b/c or any ancestor up to the filesystem root, so discovery terminates with not_found."
+
+  - id: env-open-parent-directory-succeeds
+    summary: "Open accepts an immediate parent project directory with optional clock and positive lock timeout and returns an open handle targeting <project>/.np."
+    illustrates:
+      - CORE-ENV-004
+      - CORE-ENV-006
+    given:
+      workspace:
+        path: "/work/project/.np"
+        prefix: "APP"
+        replica_id: "rep-open-parent-0000000000000001"
+        tickets: []
+    when:
+      operation: Open
+      input:
+        workspace_path: "/work/project"
+        optional_options:
+          clock: "2026-12-01T12:00:00.000Z"
+          lock_timeout_ms: 5000
+    then:
+      outcome: "success"
+      observable_via_returned_handle:
+        workspace_info:
+          path: "/work/project/.np"
+          prefix: "APP"
+          replica_id: "rep-open-parent-0000000000000001"
+          bundle_version: 1
+    because: "CORE-ENV-004 accepts either the .np/ directory itself or its immediate parent project directory and opens a usable handle configured with the supplied UTC clock and positive lock timeout."
+
+  - id: env-open-uninitialized-directory-not-found
+    summary: "Open fails with not_found when given an existing directory that contains no initialized .np/ workspace."
+    illustrates:
+      - CORE-ENV-004
+      - CORE-ERR-001
+      - CORE-ERR-002
+    given:
+      filesystem:
+        directories:
+          - path: "/work/uninitialized"
+            entries: []
+    when:
+      operation: Open
+      input:
+        workspace_path: "/work/uninitialized"
+        optional_options: null
+    then:
+      error:
+        category: "not_found"
+        message: "non-empty descriptive string (exact wording unconstrained)"
+      observable_filesystem:
+        directories:
+          - path: "/work/uninitialized"
+            entries: []
+    because: "Open does not implicitly initialize a workspace; when no initialized workspace exists at workspace_path, it fails with not_found."
+
+  - id: env-open-unsupported-format-version-storage-error
+    summary: "Open fails with storage_error when opening a workspace whose persisted format version exceeds the supported version, leaving files untouched."
+    illustrates:
+      - CORE-ENV-004
+      - CORE-COMPAT-001
+      - CORE-ERR-001
+      - CORE-ERR-002
+      - CORE-ERR-003
+    given:
+      filesystem:
+        workspaces_with_unsupported_version:
+          - path: "/work/future/.np"
+            condition: "persisted workspace format version exceeds the highest version supported by the implementation"
+    when:
+      operation: Open
+      input:
+        workspace_path: "/work/future/.np"
+        optional_options: null
+    then:
+      error:
+        category: "storage_error"
+        message: "non-empty descriptive string (exact wording unconstrained)"
+      observable_filesystem:
+        workspace_files_unmodified_at: "/work/future/.np"
+    because: "CORE-COMPAT-001 and CORE-ENV-004 require rejecting unsupported newer workspace format versions with storage_error rather than silently dropping fields or misinterpreting persisted data."
+
+  - id: env-open-rejects-non-positive-lock-timeout
+    summary: "Open rejects a non-positive lock-contention timeout (0 ms) with validation_error without modifying workspace state."
+    illustrates:
+      - CORE-CONC-004
+      - CORE-ENV-004
+      - CORE-ERR-001
+      - CORE-ERR-002
+      - CORE-ERR-003
+    given:
+      workspace:
+        path: "/work/project/.np"
+        prefix: "APP"
+        replica_id: "rep-timeout-check-00000000000001"
+        tickets: []
+    when:
+      operation: Open
+      input:
+        workspace_path: "/work/project/.np"
+        optional_options:
+          lock_timeout_ms: 0
+    then:
+      error:
+        category: "validation_error"
+        message: "non-empty descriptive string (exact wording unconstrained)"
+        context:
+          identifies_offending_parameter: "lock-contention timeout option (idiomatic to the host binding)"
+      observable_workspace:
+        path: "/work/project/.np"
+        unchanged: true
+        unlocked_for_other_handles: true
+    because: "CORE-CONC-004 requires Open to reject any non-positive lock-contention timeout (<= 0, including 0 and negative durations) with validation_error."
+
+  - id: env-close-idempotent-on-already-closed-handle
+    summary: "Close invoked on an already-closed workspace handle succeeds idempotently without error."
+    illustrates:
+      - CORE-ENV-005
+      - CORE-CONC-005
+    given:
+      workspace:
+        path: "/work/project/.np"
+        prefix: "APP"
+        replica_id: "rep-close-idemp-0000000000000001"
+        tickets:
+          - id: "APP-a1b2c"
+            title: "Unchanged ticket"
+            priority: "P2"
+            state: "open"
+            author: "agent-alpha"
+            created_at: "2026-12-01T12:00:00.000Z"
+      handle:
+        name: "H1"
+        target_workspace: "/work/project/.np"
+        status: "closed"
+    when:
+      operation: Close
+      handle: "H1"
+      input: {}
+    then:
+      outcome: "success"
+      observable_workspace:
+        path: "/work/project/.np"
+        unlocked_for_other_handles: true
+        tickets:
+          - id: "APP-a1b2c"
+            title: "Unchanged ticket"
+            state: "open"
+    because: "CORE-ENV-005 specifies that Close is idempotent when invoked more than once on the same handle and leaves all resources and locks released."
+
+  - id: env-operation-on-closed-handle-fails-storage-error
+    summary: "Invoking WorkspaceInfo on a closed handle fails with storage_error without affecting workspace state."
+    illustrates:
+      - CORE-ENV-005
+      - CORE-ERR-001
+      - CORE-ERR-002
+      - CORE-ERR-004
+    given:
+      workspace:
+        path: "/work/project/.np"
+        prefix: "APP"
+        replica_id: "rep-closed-op-000000000000000001"
+        tickets:
+          - id: "APP-a1b2c"
+            title: "Existing ticket"
+            priority: "P2"
+            state: "open"
+            author: "agent-alpha"
+            created_at: "2026-12-01T12:00:00.000Z"
+      handle:
+        name: "H1"
+        target_workspace: "/work/project/.np"
+        status: "closed"
+    when:
+      operation: WorkspaceInfo
+      handle: "H1"
+      input: {}
+    then:
+      error:
+        category: "storage_error"
+        message: "non-empty descriptive string (exact wording unconstrained)"
+      observable_workspace:
+        path: "/work/project/.np"
+        accessible_via_new_handle: true
+        tickets:
+          - id: "APP-a1b2c"
+            title: "Existing ticket"
+            state: "open"
+    because: "CORE-ENV-005 and CORE-ERR-004 Step 1 require any workspace operation invoked on a closed handle to fail with storage_error."
+
+  - id: env-workspace-info-returns-metadata-without-mutation
+    summary: "WorkspaceInfo returns the canonical .np path, permanent prefix, replica_id, SemVer contract version, and bundle_version 1 without mutating workspace state."
+    illustrates:
+      - CORE-ENV-006
+      - CORE-COMPAT-001
+    given:
+      workspace:
+        path: "/work/project/.np"
+        prefix: "APP"
+        replica_id: "rep-workspace-info-0000000000001"
+        hlc:
+          physical_ms: 1796126400000
+          logical_counter: 2
+        tickets:
+          - id: "APP-a1b2c"
+            title: "Read-only inspection"
+            priority: "P2"
+            state: "open"
+            author: "agent-alpha"
+            created_at: "2026-12-01T12:00:00.000Z"
+      handle:
+        name: "H1"
+        opened_with_path: "/work/project/.np"
+        status: "open"
+    when:
+      operation: WorkspaceInfo
+      handle: "H1"
+      input: {}
+    then:
+      result:
+        path: "/work/project/.np"
+        prefix: "APP"
+        replica_id: "rep-workspace-info-0000000000001"
+        contract_version:
+          format: "valid Semantic Versioning 2.0.0 string"
+        bundle_version: 1
+      observable_workspace:
+        hlc:
+          physical_ms: 1796126400000
+          logical_counter: 2
+        operations_added: 0
+        tickets_unchanged: true
+    because: "WorkspaceInfo is strictly read-only, returns workspace metadata including bundle_version 1 and a SemVer 2.0.0 contract version, and leaves durable operations and HLC unchanged."
+
+  - id: conc-returned-workspace-info-caller-owned
+    summary: "Mutating a caller-received WorkspaceInfo structure in caller memory does not alter internal workspace state or a subsequent WorkspaceInfo snapshot."
+    illustrates:
+      - CORE-CONC-005
+      - CORE-ENV-006
+    given:
+      workspace:
+        path: "/work/project/.np"
+        prefix: "APP"
+        replica_id: "rep-caller-owned-000000000000001"
+        tickets: []
+      handle:
+        name: "H1"
+        opened_with_path: "/work/project/.np"
+        status: "open"
+    when:
+      operation: WorkspaceInfo
+      mode: "fetch_mutate_and_refetch"
+      handle: "H1"
+      steps:
+        - action: "call WorkspaceInfo and capture returned WorkspaceInfo record/value as first_copy"
+        - action: "mutate first_copy fields (path, prefix, replica_id) in caller memory (bindings returning statically immutable values satisfy CORE-CONC-005 by construction)"
+        - action: "call WorkspaceInfo again on H1 and capture returned WorkspaceInfo record/value as second_copy"
+    then:
+      second_copy:
+        path: "/work/project/.np"
+        prefix: "APP"
+        replica_id: "rep-caller-owned-000000000000001"
+        contract_version:
+          format: "valid Semantic Versioning 2.0.0 string"
+        bundle_version: 1
+      observable_workspace:
+        unchanged: true
+    because: "CORE-CONC-005 requires all data structures returned by core to be owned independently by the caller so caller mutations to returned objects cannot corrupt internal workspace state."
+
+  - id: env-begin-reset-replaces-prior-unused-token
+    status: "Retired"
+
+  - id: env-confirm-reset-rejects-replaced-token
+    status: "Retired"
+
+  - id: env-confirm-reset-clears-state-resets-hlc-preserves-prefix
+    status: "Retired"
+
+  - id: env-confirm-reset-resets-hlc-for-subsequent-write
+    status: "Retired"
+
+  - id: env-confirm-reset-consumed-token-rejected
+    status: "Retired"
+
+  - id: env-confirm-reset-wrong-token-preserves-active-token
+    status: "Retired"
+
+  - id: env-confirm-reset-succeeds-after-prior-wrong-token
+    status: "Retired"
+
+  - id: conc-cross-handle-visibility-after-confirm-reset
+    status: "Retired"
+
+  - id: conc-cross-handle-consumed-reset-token-rejected
+    status: "Retired"
+
+  - id: env-reset-clears-state-resets-hlc-preserves-prefix
+    summary: "Reset atomically clears all tickets, tombstones, comments, relationships, history, and claims, generates a fresh replica_id, resets HLC to (0, 0), and preserves prefix."
+    illustrates:
+      - CORE-ENV-009
+      - CORE-CONC-003
+      - CORE-CRDT-003
+      - CORE-DET-003
+    given:
+      workspace:
+        path: "/work/project/.np"
+        prefix: "APP"
+        replica_id: "rep-before-reset-000000000000001"
+        hlc:
+          physical_ms: 1796126400000
+          logical_counter: 4
+        tickets:
+          - id: "APP-a1b2c"
+            title: "Claimed ticket with comment and link"
+            priority: "P1"
+            state: "open"
+            author: "agent-alpha"
+            created_at: "2026-12-01T12:00:00.000Z"
+            labels:
+              - "area:core"
+            comments:
+              - comment_id: "APP-a1b2c-c000001"
+                author: "agent-alpha"
+                body: "Progress note"
+                created_at: "2026-12-01T12:00:00.000Z"
+            related_to:
+              - "APP-d3e4f"
+          - id: "APP-d3e4f"
+            title: "Related ticket"
+            priority: "P2"
+            state: "open"
+            author: "agent-alpha"
+            created_at: "2026-12-01T12:00:00.000Z"
+        deleted_tombstones:
+          - id: "APP-g5h6j"
+            prior_operations:
+              - "ticket_create"
+              - "ticket_delete"
+        claims:
+          - ticket_id: "APP-a1b2c"
+            author: "agent-alpha"
+            claimed_at: "2026-12-01T12:01:00.000Z"
+      handle:
+        name: "H1"
+        target_workspace: "/work/project/.np"
+        clock: "2026-12-01T12:05:00.000Z"
+        status: "open"
+    when:
+      operation: Reset
+      handle: "H1"
+      input: {}
+    then:
+      outcome: "success"
+      observable_workspace:
+        workspace_info:
+          path: "/work/project/.np"
+          prefix: "APP"
+          replica_id:
+            format: "non-empty printable non-whitespace ASCII (0x21-0x7E)"
+            entropy: "unpredictable cryptographic randomness carrying at least 128 bits of entropy (satisfying CORE-DET-003 minimum length when base64url-, base32-, or hex-encoded)"
+            distinct_from: "rep-before-reset-000000000000001"
+        hlc:
+          physical_ms: 0
+          logical_counter: 0
+        tickets: []
+        absent_tickets_not_found:
+          - "APP-a1b2c"
+          - "APP-d3e4f"
+          - "APP-g5h6j"
+        tally:
+          total: 0
+          claimed: 0
+        bundle:
+          bundle_version: 1
+          prefix: "APP"
+          operations: []
+      atomicity: "clearing durable operations, tombstones, claims, rotating replica_id, and resetting HLC commit atomically"
+    because: "Reset restores the workspace to a clean empty state under the same permanent prefix with a fresh replica_id and logical workspace HLC reset to (0, 0) (not a required WorkspaceInfo field; externally witnessed by the next write)."
+
+  - id: env-reset-resets-hlc-for-subsequent-write
+    summary: "After Reset resets HLC from a higher prior timestamp to (0, 0), a subsequent CreateTicket at an earlier wall clock emits an HLC derived from the current clock."
+    illustrates:
+      - CORE-ENV-009
+      - CORE-CRDT-003
+      - CORE-DET-001
+      - CORE-TICKET-001
+    given:
+      workspace:
+        path: "/work/project/.np"
+        prefix: "APP"
+        replica_id: "rep-post-reset-hlc-0000000000001"
+        prior_hlc_before_reset:
+          physical_ms: 1796126400000
+          logical_counter: 4
+        completed_reset: true
+        hlc:
+          physical_ms: 0
+          logical_counter: 0
+        tickets: []
+      handle:
+        name: "H1"
+        target_workspace: "/work/project/.np"
+        clock: "2026-01-01T00:00:00.000Z"
+        status: "open"
+    when:
+      operation: CreateTicket
+      handle: "H1"
+      input:
+        title: "First ticket after reset"
+        author: "agent-alpha"
+    then:
+      outcome: "success"
+      result:
+        title: "First ticket after reset"
+        state: "open"
+        created_at: "2026-01-01T00:00:00.000Z"
+      observable_workspace:
+        hlc:
+          physical_ms: 1767225600000
+          logical_counter: 0
+        bundle:
+          bundle_version: 1
+          prefix: "APP"
+          operations:
+            - op_type: "ticket_create"
+              hlc:
+                physical_ms: 1767225600000
+                logical_counter: 0
+              wall_time: "2026-01-01T00:00:00.000Z"
+    because: "Reset resets the workspace Hybrid Logical Clock to (0, 0), so a local write at 2026-01-01T00:00:00.000Z (1767225600000 ms) emits hlc { physical_ms: 1767225600000, logical_counter: 0 } rather than advancing from the pre-reset HLC."
+
+  - id: conc-cross-handle-visibility-after-reset
+    summary: "An already-open workspace handle observes the new replica_id, cleared tickets, and cleared bundle immediately after another handle completes Reset."
+    illustrates:
+      - CORE-CONC-001
+      - CORE-ENV-009
+    given:
+      workspace:
+        path: "/work/project/.np"
+        prefix: "APP"
+        replica_id: "rep-before-peer-reset-0000000001"
+        tickets:
+          - id: "APP-a1b2c"
+            title: "Ticket visible before peer reset"
+            priority: "P2"
+            state: "open"
+            author: "agent-alpha"
+            created_at: "2026-12-01T12:00:00.000Z"
+        claims:
+          - ticket_id: "APP-a1b2c"
+            author: "agent-alpha"
+            claimed_at: "2026-12-01T12:01:00.000Z"
+      handles:
+        - name: "H1"
+          target_workspace: "/work/project/.np"
+          status: "open"
+          prior_observations:
+            replica_id: "rep-before-peer-reset-0000000001"
+            ticket_ids:
+              - "APP-a1b2c"
+        - name: "H2"
+          target_workspace: "/work/project/.np"
+          status: "open"
+    when:
+      operation: Reset
+      handle: "H2"
+      input: {}
+    then:
+      outcome: "success"
+      observable_from_existing_handle_H1:
+        reopened: false
+        workspace_info:
+          path: "/work/project/.np"
+          prefix: "APP"
+          replica_id:
+            distinct_from: "rep-before-peer-reset-0000000001"
+            equals: "H2.WorkspaceInfo().replica_id"
+        hlc:
+          physical_ms: 0
+          logical_counter: 0
+        tickets: []
+        get_ticket_APP_a1b2c:
+          error_category: "not_found"
+        bundle:
+          bundle_version: 1
+          prefix: "APP"
+          operations: []
+    because: "CORE-CONC-001 requires every open handle to observe updated workspace metadata, replica_id, logical HLC (not a required WorkspaceInfo field; externally witnessed by subsequent writes), durable operations, and local claims persisted by other handles or processes, including after Reset."
+    observation_note: "Witnessing cross-process visibility requires coordinating two independent OS processes or concurrent handles against the same .np/ directory so stale in-handle caches cannot mask persisted state changes."
+
+  - id: conc-lock-contention-timeout-storage-error
+    summary: "A mutating operation that cannot acquire the workspace lock within its configured lock-contention timeout fails with storage_error without modifying workspace state."
+    illustrates:
+      - CORE-CONC-004
+      - CORE-ERR-001
+      - CORE-ERR-002
+      - CORE-ERR-003
+    given:
+      workspace:
+        path: "/work/project/.np"
+        prefix: "APP"
+        replica_id: "rep-lock-timeout-000000000000001"
+        tickets:
+          - id: "APP-a1b2c"
+            title: "Original title"
+            priority: "P2"
+            state: "open"
+            author: "agent-alpha"
+            created_at: "2026-12-01T12:00:00.000Z"
+      contending_writer:
+        workspace: "/work/project/.np"
+        condition: "holds the exclusive workspace write lock continuously for longer than 100 ms"
+      handle:
+        name: "H2"
+        target_workspace: "/work/project/.np"
+        status: "open"
+        options:
+          lock_timeout_ms: 50
+    when:
+      operation: UpdateTicket
+      handle: "H2"
+      input:
+        ticket_id: "APP-a1b2c"
+        patch:
+          title: "Blocked update"
+        author: "agent-beta"
+    then:
+      error:
+        category: "storage_error"
+        message: "non-empty descriptive string (exact wording unconstrained)"
+      liveness: "operation terminates with storage_error after the configured lock-contention timeout expires rather than deadlocking indefinitely"
+      observable_workspace:
+        after_contending_writer_releases_lock:
+          ticket_APP_a1b2c_title_not_equal: "Blocked update"
+          timed_out_operation_applied: false
+    because: "CORE-CONC-004 bounds lock waiting by the configured lock-contention timeout and requires failing cleanly with storage_error without applying partial or delayed mutations."
+    observation_note: "Witnessing lock contention deterministically requires an external writer process or synchronized transaction holding the workspace's exclusive lock across the configured timeout window; boundary tests may use a short positive timeout such as 50 ms."

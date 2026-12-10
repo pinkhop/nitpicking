@@ -1,0 +1,439 @@
+metadata:
+  version: "0.8.0"
+  version_date: "2026-12-08"
+  status: "Draft"
+  specification:
+    title: "Nitpicking CLI (np) — Behavioral Specification"
+    location: "specs/np/SPEC.md"
+    version: "0.8.0"
+    version_date: "2026-12-08"
+
+examples:
+  - id: ready-default-order-and-label-and-filtering
+    summary: "np ready returns compact TicketSummary objects for ready leaf tickets matching all --label filters in default ticket order."
+    illustrates:
+      - NP-READY-001
+      - NP-IO-014
+      - NP-IO-015
+    given:
+      cwd: "/work/repo"
+      workspaces:
+        - path: "/work/repo/.np"
+          prefix: "APP"
+          tickets:
+            - id: "APP-z0001"
+              title: "P1 older higher ID"
+              state: "open"
+              priority: "P1"
+              author: "alice"
+              parent: null
+              labels:
+                area: "auth"
+                kind: "bug"
+              created_at: "2026-12-01T09:00:00.000Z"
+              claim: null
+            - id: "APP-a0001"
+              title: "P1 newer lower ID"
+              state: "open"
+              priority: "P1"
+              author: "alice"
+              parent: null
+              labels:
+                area: "auth"
+                kind: "feature"
+              created_at: "2026-12-01T10:00:00.000Z"
+              claim: null
+            - id: "APP-p0001"
+              title: "P0 urgent"
+              state: "open"
+              priority: "P0"
+              author: "alice"
+              parent: null
+              labels:
+                area: "auth"
+                kind: "incident"
+              created_at: "2026-12-01T12:00:00.000Z"
+              claim: null
+            - id: "APP-c0001"
+              title: "Claimed ticket excluded"
+              state: "open"
+              priority: "P0"
+              author: "alice"
+              parent: null
+              labels:
+                area: "auth"
+                kind: "bug"
+              created_at: "2026-12-01T07:00:00.000Z"
+              claim:
+                author: "agent-1"
+                token: "tok-c1"
+                claimed_at: "2026-12-01T07:05:00.000Z"
+            - id: "APP-m0001"
+              title: "Missing kind label excluded"
+              state: "open"
+              priority: "P0"
+              author: "alice"
+              parent: null
+              labels:
+                area: "auth"
+              created_at: "2026-12-01T06:00:00.000Z"
+              claim: null
+      env: {}
+    when:
+      invocation:
+        argv: ["np", "ready", "--label", "area:auth", "--label", "kind:*"]
+    then:
+      exit_status: 0
+      stderr_empty: true
+      stdout_json:
+        exact_array:
+          - ticket_id: "APP-p0001"
+            title: "P0 urgent"
+            priority: "P0"
+            state: "open"
+            ready: true
+            claimed: false
+          - ticket_id: "APP-a0001"
+            title: "P1 newer lower ID"
+            priority: "P1"
+            state: "open"
+            ready: true
+            claimed: false
+          - ticket_id: "APP-z0001"
+            title: "P1 older higher ID"
+            priority: "P1"
+            state: "open"
+            ready: true
+            claimed: false
+    because: "NP-READY-001 applies both --label filters under AND semantics, excludes claimed ticket APP-c0001 and ticket APP-m0001 lacking key kind, and orders results strictly by priority (P0 before P1) then canonical ticket_id ascending ignoring created_at (newer APP-a0001 before older APP-z0001) per NP-IO-014."
+
+  - id: claim-acquire-returns-minimal-receipt-and-allows-deferred-ticket
+    summary: "Acquiring a claim on a deferred ticket matching --label guardrails succeeds and returns strictly claim_token and claimed_at."
+    illustrates:
+      - NP-CLAIM-001
+      - NP-IO-004
+      - NP-IO-010
+      - NP-IO-013
+    given:
+      cwd: "/work/repo"
+      workspaces:
+        - path: "/work/repo/.np"
+          prefix: "APP"
+          tickets:
+            - id: "APP-d0001"
+              title: "Deferred research ticket"
+              state: "deferred"
+              priority: "P3"
+              author: "alice"
+              labels:
+                area: "storage"
+              created_at: "2026-12-01T09:00:00.000Z"
+              claim: null
+      env:
+        NP_AUTHOR: "agent-1"
+    when:
+      invocation:
+        argv:
+          - "np"
+          - "claim"
+          - "acquire"
+          - "APP-d0001"
+          - "--label"
+          - "area:storage"
+    then:
+      exit_status: 0
+      stderr_empty: true
+      stdout_json:
+        exact_keys: ["claim_token", "claimed_at"]
+        field_constraints:
+          claim_token:
+            non_empty_string: true
+          claimed_at:
+            rfc3339_utc_ms: true
+      observable_workspace:
+        tickets:
+          - id: "APP-d0001"
+            state: "deferred"
+            claimed: true
+            claim_author: "agent-1"
+    because: "Any ticket state (open, deferred, or closed) may be claimed; NP-CLAIM-001 returns strictly claim_token and claimed_at without echoing ticket_id or author."
+
+  - id: claim-acquire-label-guardrail-mismatch-fails-validation
+    summary: "When a target ticket does not satisfy a --label guardrail on claim acquire, the command fails with validation_error (exit 2) without claiming."
+    illustrates:
+      - NP-CLAIM-001
+      - NP-OPS-001
+    given:
+      cwd: "/work/repo"
+      workspaces:
+        - path: "/work/repo/.np"
+          prefix: "APP"
+          tickets:
+            - id: "APP-a1b2c"
+              title: "Backend ticket"
+              state: "open"
+              priority: "P2"
+              author: "alice"
+              labels:
+                area: "backend"
+              created_at: "2026-12-01T09:00:00.000Z"
+              claim: null
+      env:
+        NP_AUTHOR: "agent-1"
+    when:
+      invocation:
+        argv:
+          - "np"
+          - "claim"
+          - "acquire"
+          - "APP-a1b2c"
+          - "--label"
+          - "area:frontend"
+    then:
+      exit_status: 2
+      stdout_empty: true
+      stderr_json:
+        category: "validation_error"
+        title:
+          non_empty_string: true
+        detail:
+          non_empty_string: true
+        exit_code: 2
+      observable_workspace:
+        tickets:
+          - id: "APP-a1b2c"
+            claimed: false
+    because: "NP-CLAIM-001 requires unmatched --label guardrails on ClaimByID to fail with validation_error (exit 2) and leave the ticket unclaimed."
+
+  - id: claim-next-picks-first-ready-in-default-order
+    summary: "np claim next atomically claims the first matching ready leaf ticket in default ticket order and returns ticket_id, claim_token, and claimed_at."
+    illustrates:
+      - NP-CLAIM-002
+      - NP-IO-010
+      - NP-IO-013
+      - NP-IO-014
+    given:
+      cwd: "/work/repo"
+      workspaces:
+        - path: "/work/repo/.np"
+          prefix: "APP"
+          tickets:
+            - id: "APP-p2001"
+              title: "Lower priority ready"
+              state: "open"
+              priority: "P2"
+              author: "alice"
+              labels:
+                queue: "ci"
+              created_at: "2026-12-01T08:00:00.000Z"
+              claim: null
+            - id: "APP-p1002"
+              title: "P1 older higher ID"
+              state: "open"
+              priority: "P1"
+              author: "alice"
+              labels:
+                queue: "ci"
+              created_at: "2026-12-01T09:00:00.000Z"
+              claim: null
+            - id: "APP-p1001"
+              title: "P1 newer lower ID"
+              state: "open"
+              priority: "P1"
+              author: "alice"
+              labels:
+                queue: "ci"
+              created_at: "2026-12-01T09:30:00.000Z"
+              claim: null
+      env:
+        NP_AUTHOR: "worker-1"
+    when:
+      invocation:
+        argv: ["np", "claim", "next", "--label", "queue:ci"]
+    then:
+      exit_status: 0
+      stderr_empty: true
+      stdout_json:
+        exact_keys: ["ticket_id", "claim_token", "claimed_at"]
+        field_constraints:
+          ticket_id:
+            equals: "APP-p1001"
+          claim_token:
+            non_empty_string: true
+          claimed_at:
+            rfc3339_utc_ms: true
+      observable_workspace:
+        tickets:
+          - id: "APP-p1001"
+            claimed: true
+            claim_author: "worker-1"
+          - id: "APP-p1002"
+            claimed: false
+          - id: "APP-p2001"
+            claimed: false
+    because: "NP-CLAIM-002 claims the first ready leaf matching queue:ci in default ticket order (P1 before P2; canonical ticket_id ascending ignoring created_at -> newer APP-p1001 before older APP-p1002) and returns strictly ticket_id, claim_token, and claimed_at."
+
+  - id: claim-next-empty-queue-exits-six-not-three
+    summary: "When no ready leaf ticket matches in a valid workspace, np claim next exits 6 with category no_ready_ticket."
+    illustrates:
+      - NP-CLAIM-002
+      - NP-IO-005
+      - NP-IO-006
+    given:
+      cwd: "/work/repo"
+      workspaces:
+        - path: "/work/repo/.np"
+          prefix: "APP"
+          tickets:
+            - id: "APP-c0001"
+              title: "Already claimed leaf"
+              state: "open"
+              priority: "P1"
+              author: "alice"
+              created_at: "2026-12-01T09:00:00.000Z"
+              claim:
+                author: "other-agent"
+                token: "tok-other"
+                claimed_at: "2026-12-01T09:05:00.000Z"
+      env:
+        NP_AUTHOR: "worker-1"
+    when:
+      invocation:
+        argv: ["np", "claim", "next"]
+    then:
+      exit_status: 6
+      stdout_empty: true
+      stderr_json:
+        category: "no_ready_ticket"
+        title:
+          non_empty_string: true
+        detail:
+          non_empty_string: true
+        exit_code: 6
+        must_not_contain_substring: "tok-other"
+    because: "NP-CLAIM-002 maps ClaimNextReady's not_found outcome to category no_ready_ticket and exit code 6 so polling agents distinguish an empty ready queue from a missing workspace (exit 3)."
+
+  - id: claim-next-missing-workspace-exits-three-not-six
+    summary: "When no workspace exists, np claim next exits 3 (not_found) rather than exit 6 (no_ready_ticket)."
+    illustrates:
+      - NP-CLAIM-002
+      - NP-CLI-007
+      - NP-IO-006
+      - NP-IO-007
+    given:
+      cwd: "/work/empty-dir"
+      filesystem:
+        directories:
+          - "/work/empty-dir"
+        note: "No .np directory exists in /work/empty-dir or any ancestor."
+      env:
+        NP_AUTHOR: "worker-1"
+    when:
+      invocation:
+        argv: ["np", "claim", "next"]
+    then:
+      exit_status: 3
+      stdout_empty: true
+      stderr_json:
+        category: "not_found"
+        title:
+          non_empty_string: true
+        detail:
+          non_empty_string: true
+        exit_code: 3
+    because: "Under NP-IO-007 step 3 and NP-CLAIM-002, workspace discovery fails with not_found (exit 3) before ClaimNextReady runs, keeping configuration errors distinct from an idle ready queue (exit 6)."
+
+  - id: claim-release-succeeds-without-author-and-omits-token
+    summary: "np claim release succeeds without --author or NP_AUTHOR, releases the claim, and emits {} without leaking claim_token."
+    illustrates:
+      - NP-CLAIM-003
+      - NP-CLI-006
+      - NP-CLI-008
+      - NP-IO-013
+    given:
+      cwd: "/work/repo"
+      workspaces:
+        - path: "/work/repo/.np"
+          prefix: "APP"
+          tickets:
+            - id: "APP-a1b2c"
+              title: "Claimed ticket"
+              state: "open"
+              priority: "P2"
+              author: "alice"
+              created_at: "2026-12-01T09:00:00.000Z"
+              claim:
+                author: "agent-1"
+                token: "tok-release-me-777"
+                claimed_at: "2026-12-01T09:05:00.000Z"
+      env: {}
+    when:
+      invocation:
+        argv:
+          - "np"
+          - "claim"
+          - "release"
+          - "APP-a1b2c"
+          - "--claim-token"
+          - "tok-release-me-777"
+    then:
+      exit_status: 0
+      stderr_empty: true
+      stdout_json:
+        exact_object: {}
+        must_not_contain_substring: "tok-release-me-777"
+      observable_workspace:
+        tickets:
+          - id: "APP-a1b2c"
+            claimed: false
+            ready: true
+    because: "NP-CLAIM-003 and NP-CLI-006 exempt claim release from requiring --author / NP_AUTHOR; matching --claim-token releases the local claim and writes {}."
+
+  - id: claim-release-empty-token-fails-claim-conflict-not-validation
+    summary: "Passing an explicitly empty --claim-token \"\" to claim release passes straight to core authorization and fails with claim_conflict (exit 4)."
+    illustrates:
+      - NP-CLI-008
+      - NP-CLAIM-003
+      - NP-IO-007
+    given:
+      cwd: "/work/repo"
+      workspaces:
+        - path: "/work/repo/.np"
+          prefix: "APP"
+          tickets:
+            - id: "APP-a1b2c"
+              title: "Claimed ticket"
+              state: "open"
+              priority: "P2"
+              author: "alice"
+              created_at: "2026-12-01T09:00:00.000Z"
+              claim:
+                author: "agent-1"
+                token: "tok-real-secret"
+                claimed_at: "2026-12-01T09:05:00.000Z"
+      env: {}
+    when:
+      invocation:
+        argv:
+          - "np"
+          - "claim"
+          - "release"
+          - "APP-a1b2c"
+          - "--claim-token"
+          - ""
+    then:
+      exit_status: 4
+      stdout_empty: true
+      stderr_json:
+        category: "claim_conflict"
+        title:
+          non_empty_string: true
+        detail:
+          non_empty_string: true
+        exit_code: 4
+        must_not_contain_substring: "tok-real-secret"
+      observable_workspace:
+        tickets:
+          - id: "APP-a1b2c"
+            claimed: true
+    because: "NP-CLI-008 requires treating --claim-token (including an empty string \"\") as an opaque bearer token without syntax validation, so mismatch against APP-a1b2c's active claim fails with claim_conflict (exit 4) rather than validation_error (exit 2)."

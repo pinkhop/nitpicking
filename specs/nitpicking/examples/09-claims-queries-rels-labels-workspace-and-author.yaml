@@ -1,0 +1,373 @@
+metadata:
+  version: "0.8.0"
+  version_date: "2026-12-08"
+  status: "Draft"
+  specification:
+    title: "Nitpicking Human-Oriented CLI (nitpicking) — Behavioral Specification"
+    location: "specs/nitpicking/SPEC.md"
+    version: "0.8.0"
+    version_date: "2026-12-08"
+
+examples:
+  - id: claim-next-empty-queue-exits-6
+    summary: "claim next exits with code 6 (no_ready_ticket) when the resolved workspace has zero matching ready leaf tickets."
+    illustrates:
+      - NTPK-CLAIM-004
+      - NTPK-IO-003
+      - NTPK-IO-004
+    given:
+      cwd: "/work/repo"
+      workspaces:
+        - path: "/work/repo/.np"
+          prefix: "APP"
+          tickets:
+            - id: "APP-a0001"
+              title: "Already claimed leaf"
+              priority: "P1"
+              state: "open"
+              author: "alice"
+              created_at: "2026-12-01T08:00:00.000Z"
+              claim:
+                author: "bob"
+                token: "tok-bob-secret"
+                claimed_at: "2026-12-01T08:05:00.000Z"
+      env: {}
+    when:
+      invocation:
+        argv:
+          - "nitpicking"
+          - "claim"
+          - "next"
+          - "--author"
+          - "alice"
+    then:
+      exit_status: 6
+      stdout_empty: true
+      stderr_text:
+        non_empty: true
+        valid_utf8: true
+        must_not_contain_substrings:
+          - "tok-bob-secret"
+    because: "NTPK-CLAIM-004 maps core.ClaimNextReady's not_found outcome on an existing workspace with zero ready tickets to no_ready_ticket (exit 6, matching np and distinct from exit 3 not_found when no workspace exists)."
+
+  - id: claim-acquire-and-release-roundtrip-token-visibility
+    summary: "claim acquire displays the one-time secret claim_token on stdout and creates the active local claim."
+    illustrates:
+      - NTPK-CLAIM-003
+      - NTPK-IO-002
+      - NTPK-IO-007
+      - NTPK-IO-008
+    given:
+      cwd: "/work/repo"
+      workspaces:
+        - path: "/work/repo/.np"
+          prefix: "APP"
+          tickets:
+            - id: "APP-a0001"
+              title: "Claimable ticket"
+              priority: "P1"
+              state: "open"
+              author: "alice"
+              created_at: "2026-12-01T08:00:00.000Z"
+              labels:
+                area: "auth"
+      env: {}
+    when:
+      invocation:
+        argv:
+          - "nitpicking"
+          - "claim"
+          - "acquire"
+          - "--author"
+          - "alice"
+          - "APP-a0001"
+          - "--label"
+          - "area:auth"
+    then:
+      exit_status: 0
+      stderr_empty: true
+      stdout_text:
+        non_empty: true
+        valid_utf8: true
+        must_contain_substrings:
+          - "APP-a0001"
+        must_cover_topics:
+          - "displays claimed_at reflecting the stored UTC instant"
+          - "displays the one-time secret claim_token on stdout"
+      observable_workspace:
+        path: "/work/repo/.np"
+        tickets:
+          - id: "APP-a0001"
+            claimed: true
+            claim_author: "alice"
+    because: "NTPK-CLAIM-003 validates the --label guardrail, delegates to core.ClaimByID, and emits the canonical ticket_id, claimed_at, and one-time secret claim_token on stdout (NTPK-IO-008)."
+
+  - id: query-blocked-distinguishes-direct-and-inherited-blockers
+    summary: "query blocked lists open blocked tickets in default ticket order and clearly distinguishes direct and inherited blocker IDs."
+    illustrates:
+      - NTPK-QUERY-003
+      - NTPK-IO-002
+      - NTPK-IO-009
+    given:
+      cwd: "/work/repo"
+      workspaces:
+        - path: "/work/repo/.np"
+          prefix: "APP"
+          tickets:
+            - id: "APP-b0001"
+              title: "Direct blocker"
+              priority: "P0"
+              state: "open"
+              author: "alice"
+              created_at: "2026-12-01T08:00:00.000Z"
+            - id: "APP-b0002"
+              title: "Ancestor blocker"
+              priority: "P1"
+              state: "open"
+              author: "alice"
+              created_at: "2026-12-01T08:01:00.000Z"
+            - id: "APP-p0001"
+              title: "Blocked parent"
+              priority: "P1"
+              state: "open"
+              author: "alice"
+              created_at: "2026-12-01T08:02:00.000Z"
+              blocked_by: ["APP-b0002"]
+            - id: "APP-c0001"
+              title: "Child blocked both ways"
+              priority: "P2"
+              state: "open"
+              author: "alice"
+              created_at: "2026-12-01T08:03:00.000Z"
+              parent: "APP-p0001"
+              blocked_by: ["APP-b0001"]
+      env: {}
+    when:
+      invocation:
+        argv:
+          - "nitpicking"
+          - "query"
+          - "blocked"
+    then:
+      exit_status: 0
+      stderr_empty: true
+      stdout_text:
+        non_empty: true
+        valid_utf8: true
+        ordered_substrings:
+          - "APP-p0001"
+          - "APP-c0001"
+        must_contain_substrings:
+          - "APP-b0001"
+          - "APP-b0002"
+        must_cover_topics:
+          - "distinguishes APP-b0001 as direct blocker and APP-b0002 as inherited blocker on APP-c0001"
+    because: "NTPK-QUERY-003 delegates to core.ListBlocked (CORE-QUERY-004), ordering matches in default ticket order (P1 APP-p0001 before P2 APP-c0001) and distinguishing direct vs. inherited blocker IDs."
+
+  - id: label-propagate-updates-differing-descendants-and-skips-matching
+    summary: "label propagate copies a parent label to non-deleted descendants, overwriting differing values and reporting updated and skipped ticket IDs in sorted canonical order."
+    illustrates:
+      - NTPK-LABEL-003
+      - NTPK-IO-002
+    given:
+      cwd: "/work/repo"
+      workspaces:
+        - path: "/work/repo/.np"
+          prefix: "APP"
+          tickets:
+            - id: "APP-p0001"
+              title: "Parent"
+              priority: "P1"
+              state: "open"
+              author: "alice"
+              created_at: "2026-12-01T08:00:00.000Z"
+              labels:
+                release: "v2"
+            - id: "APP-c0001"
+              title: "Matching child"
+              priority: "P2"
+              state: "open"
+              author: "alice"
+              created_at: "2026-12-01T08:01:00.000Z"
+              parent: "APP-p0001"
+              labels:
+                release: "v2"
+            - id: "APP-c0002"
+              title: "Stale child"
+              priority: "P2"
+              state: "open"
+              author: "alice"
+              created_at: "2026-12-01T08:02:00.000Z"
+              parent: "APP-p0001"
+              labels:
+                release: "v1"
+      env: {}
+    when:
+      invocation:
+        argv:
+          - "nitpicking"
+          - "label"
+          - "propagate"
+          - "--author"
+          - "alice"
+          - "release"
+          - "--ticket"
+          - "APP-p0001"
+    then:
+      exit_status: 0
+      stderr_empty: true
+      stdout_text:
+        non_empty: true
+        valid_utf8: true
+        must_contain_substrings:
+          - "APP-c0002"
+          - "APP-c0001"
+        must_cover_topics:
+          - "reports APP-c0002 as updated and APP-c0001 as skipped"
+      observable_workspace:
+        path: "/work/repo/.np"
+        tickets:
+          - id: "APP-c0002"
+            labels:
+              release: "v2"
+    because: "NTPK-LABEL-003 delegates to core.PropagateLabel (CORE-TICKET-022), updating APP-c0002 to release:v2, skipping APP-c0001, and reporting both sets in sorted canonical order."
+
+  - id: workspace-fix-dry-run-dangling-parent
+    summary: "workspace fix dangling_parent --dry-run previews planned parent clearing without modifying workspace state."
+    illustrates:
+      - NTPK-WS-005
+      - NTPK-CLI-006
+      - NTPK-IO-002
+      - NTPK-OPS-001
+    given:
+      cwd: "/work/repo"
+      workspaces:
+        - path: "/work/repo/.np"
+          prefix: "APP"
+          tickets:
+            - id: "APP-a0001"
+              title: "Orphaned ticket"
+              priority: "P2"
+              state: "open"
+              author: "alice"
+              created_at: "2026-12-01T08:00:00.000Z"
+              parent: "APP-dead0"
+      env: {}
+    when:
+      invocation:
+        argv:
+          - "nitpicking"
+          - "workspace"
+          - "fix"
+          - "--author"
+          - "alice"
+          - "dangling_parent"
+          - "--dry-run"
+    then:
+      exit_status: 0
+      stderr_empty: true
+      stdout_text:
+        non_empty: true
+        valid_utf8: true
+        must_contain_substrings:
+          - "APP-a0001"
+          - "APP-dead0"
+        must_cover_topics:
+          - "clearly indicates dry-run preview mode"
+      observable_workspace:
+        path: "/work/repo/.np"
+        tickets:
+          - id: "APP-a0001"
+            parent: "APP-dead0"
+    because: "NTPK-WS-005 delegates to core.ApplyFix with dry_run: true, validating --author, reporting the planned parent clear for APP-a0001 (APP-dead0), and leaving workspace state unchanged."
+
+  - id: workspace-reset-clears-datastore-and-preserves-prefix
+    summary: "workspace reset atomically clears all tickets, operations, tombstones, and local claims while preserving the permanent prefix and generating a fresh replica_id."
+    illustrates:
+      - NTPK-WS-006
+      - NTPK-CLI-006
+      - NTPK-CLI-007
+      - NTPK-IO-002
+      - NTPK-IO-008
+    given:
+      cwd: "/work/repo"
+      workspaces:
+        - path: "/work/repo/.np"
+          prefix: "APP"
+          replica_id: "rep-old-1234"
+          tickets:
+            - id: "APP-a0001"
+              title: "Ticket to wipe"
+              priority: "P1"
+              state: "open"
+              author: "alice"
+              created_at: "2026-12-01T08:00:00.000Z"
+              claim:
+                author: "bob"
+                token: "tok-wiped-secret"
+                claimed_at: "2026-12-01T08:05:00.000Z"
+      env:
+        NP_AUTHOR: "   "
+    when:
+      invocation:
+        argv:
+          - "nitpicking"
+          - "workspace"
+          - "reset"
+    then:
+      exit_status: 0
+      stderr_empty: true
+      stdout_text:
+        non_empty: true
+        valid_utf8: true
+        must_contain_substrings:
+          - "/work/repo/.np"
+          - "APP"
+        must_not_contain_substrings:
+          - "rep-old-1234"
+          - "tok-wiped-secret"
+        must_cover_topics:
+          - "displays the newly generated replica_id"
+      observable_workspace:
+        path: "/work/repo/.np"
+        prefix: "APP"
+        replica_id_not_equal: "rep-old-1234"
+        hlc: [0, 0]
+        operation_ids: []
+        tickets: []
+    because: "NTPK-WS-006 ignores invalid NP_AUTHOR without validation (NTPK-CLI-006), resolves the nearest workspace (NTPK-CLI-007), delegates to core.Reset (CORE-ENV-009) clearing all tickets, operations, tombstones, and local claims, resets HLC to (0, 0), preserves prefix APP, and displays the path, prefix, and new replica_id."
+
+  - id: author-seeded-workspace-free
+    summary: "author --seed generates a valid deterministic author string without requiring a workspace and while ignoring invalid shared flags and NP_* environment variables."
+    illustrates:
+      - NTPK-UTIL-002
+      - NTPK-CLI-005
+      - NTPK-CLI-006
+      - NTPK-IO-002
+    given:
+      cwd: "/work/empty-dir"
+      filesystem:
+        directories:
+          - "/work/empty-dir"
+      env:
+        NP_WORKSPACE: "/nonexistent/path"
+        NP_PREFIX: "bad!"
+        NP_AUTHOR: "   "
+    when:
+      invocation:
+        argv:
+          - "nitpicking"
+          - "author"
+          - "--seed"
+          - "session-alpha"
+          - "--workspace"
+          - ""
+    then:
+      exit_status: 0
+      stderr_empty: true
+      stdout_text:
+        non_empty: true
+        valid_utf8: true
+        must_cover_topics:
+          - "emits a valid author string satisfying CORE-TYPE-010 that is deterministic for seed session-alpha within the implementation"
+    because: "NTPK-UTIL-002 and NTPK-CLI-005 item 3 require nitpicking author to run workspace-free, ignore shared flags (including --workspace '') and NP_* variables without validation, and emit a valid CORE-TYPE-010 session author."

@@ -1,0 +1,2034 @@
+metadata:
+  version: "0.8.0"
+  version_date: "2026-12-08"
+  status: "Draft"
+  specification:
+    title: "Nitpicking Core Library (core) — Behavioral Specification"
+    location: "specs/core/SPEC.md"
+    version: "0.8.0"
+    version_date: "2026-12-08"
+
+examples:
+  - id: query-get-ticket-complete-view
+    summary: "GetTicket returns full current state, original creator, sorted labels, redacted claim metadata, active relationships omitting deleted targets, chronological comments, and direct non-deleted child count."
+    illustrates:
+      - CORE-QUERY-001
+      - CORE-CLAIM-007
+      - CORE-READY-001
+      - CORE-READY-003
+      - CORE-TICKET-017
+      - CORE-TICKET-020
+    given:
+      workspace:
+        prefix: "NP"
+      tickets:
+        - id: "NP-00010"
+          title: "Auth initiative"
+          priority: "P1"
+          state: "open"
+          author: "alice"
+          parent: null
+          created_at: "2026-12-01T09:00:00.000Z"
+        - id: "NP-00020"
+          title: "Implement token refresh"
+          description: "Rotate refresh tokens on use"
+          acceptance_criteria: "Refresh endpoint passes integration tests"
+          priority: "P2"
+          state: "open"
+          author: "alice"
+          last_updated_by: "bob"
+          parent: "NP-00010"
+          labels:
+            - "Team:core"
+            - "env:prod"
+            - "Area:auth"
+          created_at: "2026-12-01T10:00:00.000Z"
+          comments:
+            - comment_id: "NP-00020-c000001"
+              author: "alice"
+              body: "Initial design notes"
+              created_at: "2026-12-01T10:05:00.000Z"
+            - comment_id: "NP-00020-c000002"
+              author: "bob"
+              body: "Reviewed rotation edge cases"
+              created_at: "2026-12-01T10:30:00.000Z"
+        - id: "NP-00030"
+          title: "Closed prerequisite"
+          priority: "P2"
+          state: "closed"
+          author: "alice"
+          parent: null
+          created_at: "2026-12-01T09:05:00.000Z"
+        - id: "NP-00040"
+          title: "Open prerequisite"
+          priority: "P1"
+          state: "open"
+          author: "alice"
+          parent: null
+          created_at: "2026-12-01T09:10:00.000Z"
+        - id: "NP-00050"
+          title: "Downstream consumer"
+          priority: "P2"
+          state: "open"
+          author: "alice"
+          parent: null
+          created_at: "2026-12-01T09:15:00.000Z"
+        - id: "NP-00060"
+          title: "Related audit item"
+          priority: "P2"
+          state: "open"
+          author: "alice"
+          parent: null
+          created_at: "2026-12-01T09:20:00.000Z"
+        - id: "NP-00070"
+          title: "Direct open child"
+          priority: "P2"
+          state: "open"
+          author: "alice"
+          parent: "NP-00020"
+          created_at: "2026-12-01T10:10:00.000Z"
+        - id: "NP-00071"
+          title: "Direct closed child"
+          priority: "P3"
+          state: "closed"
+          author: "alice"
+          parent: "NP-00020"
+          created_at: "2026-12-01T10:15:00.000Z"
+        - id: "NP-00072"
+          title: "Grandchild under NP-00070"
+          priority: "P2"
+          state: "open"
+          author: "alice"
+          parent: "NP-00070"
+          created_at: "2026-12-01T10:20:00.000Z"
+      deleted_tickets:
+        - id: "NP-00080"
+          former_parent: "NP-00020"
+      relationships:
+        blocked_by:
+          - source_id: "NP-00020"
+            target_id: "NP-00040"
+          - source_id: "NP-00020"
+            target_id: "NP-00030"
+          - source_id: "NP-00020"
+            target_id: "NP-00080"
+          - source_id: "NP-00050"
+            target_id: "NP-00020"
+          - source_id: "NP-00080"
+            target_id: "NP-00020"
+        related_to:
+          - ticket_a: "NP-00020"
+            ticket_b: "NP-00060"
+          - ticket_a: "NP-00020"
+            ticket_b: "NP-00080"
+      local_claims:
+        - ticket_id: "NP-00020"
+          author: "worker-1"
+          claimed_at: "2026-12-01T11:00:00.000Z"
+          claim_token_present: true
+    when:
+      operation: "GetTicket"
+      input:
+        ticket_id: "NP-00020"
+    then:
+      result:
+        id: "NP-00020"
+        title: "Implement token refresh"
+        description: "Rotate refresh tokens on use"
+        acceptance_criteria: "Refresh endpoint passes integration tests"
+        priority: "P2"
+        state: "open"
+        author: "alice"
+        parent: "NP-00010"
+        labels:
+          - "Area:auth"
+          - "env:prod"
+          - "Team:core"
+        created_at: "2026-12-01T10:00:00.000Z"
+        ready: false
+        reasons_not_ready:
+          - "claimed"
+          - "blocked"
+          - "descendants_open"
+        claimed: true
+        claim_author: "worker-1"
+        claimed_at: "2026-12-01T11:00:00.000Z"
+        claim_token_absent: true
+        blocked_by:
+          - "NP-00030"
+          - "NP-00040"
+        blocks:
+          - "NP-00050"
+        related_to:
+          - "NP-00060"
+        comments:
+          - comment_id: "NP-00020-c000001"
+            author: "alice"
+            body: "Initial design notes"
+            created_at: "2026-12-01T10:05:00.000Z"
+          - comment_id: "NP-00020-c000002"
+            author: "bob"
+            body: "Reviewed rotation edge cases"
+            created_at: "2026-12-01T10:30:00.000Z"
+        child_count: 2
+    because: "GetTicket preserves original creator ('alice' despite later update by 'bob'), sorts labels by ASCII case-folded key ('area' < 'env' < 'team'), redacts claim_token while keeping non-secret claim metadata, omits deleted target NP-00080 from all relationship lists while keeping active non-deleted edges sorted by canonical ticket_id, lists comments chronologically, and counts only direct non-deleted children (NP-00070 and NP-00071, excluding grandchild NP-00072 and deleted child NP-00080)."
+
+  - id: query-list-tickets-filters-and-default-order
+    summary: "ListTickets combines all optional filters under AND semantics with ASCII case-insensitive label-key and author matching and returns results in deterministic default ticket order."
+    illustrates:
+      - CORE-QUERY-002
+      - CORE-TYPE-015
+      - CORE-TYPE-016
+      - CORE-READY-004
+    given:
+      workspace:
+        prefix: "NP"
+      tickets:
+        - id: "NP-00030"
+          title: "Urgent work item"
+          priority: "P0"
+          state: "open"
+          author: "alice"
+          labels:
+            - "Env:prod"
+            - "team:core"
+          created_at: "2026-12-01T10:05:00.000Z"
+        - id: "NP-00020"
+          title: "Older P1 higher ID"
+          priority: "P1"
+          state: "open"
+          author: "Alice"
+          last_updated_by: "bob"
+          labels:
+            - "env:prod"
+            - "Team:api"
+          created_at: "2026-12-01T10:00:00.000Z"
+        - id: "NP-00010"
+          title: "Newer P1 lower ID"
+          priority: "P1"
+          state: "open"
+          author: "alice"
+          labels:
+            - "env:prod"
+            - "team:ops"
+          created_at: "2026-12-01T10:01:00.000Z"
+        - id: "NP-00015"
+          title: "Newer P1 middle ID"
+          priority: "P1"
+          state: "open"
+          author: "alice"
+          labels:
+            - "env:prod"
+            - "team:ops"
+          created_at: "2026-12-01T10:01:00.000Z"
+        - id: "NP-00040"
+          title: "Deferred ticket"
+          priority: "P0"
+          state: "deferred"
+          author: "alice"
+          labels:
+            - "env:prod"
+            - "team:core"
+          created_at: "2026-12-01T09:00:00.000Z"
+        - id: "NP-00041"
+          title: "Lower priority ticket"
+          priority: "P2"
+          state: "open"
+          author: "alice"
+          labels:
+            - "env:prod"
+            - "team:core"
+          created_at: "2026-12-01T09:00:00.000Z"
+        - id: "NP-00042"
+          title: "Missing wildcard label key"
+          priority: "P0"
+          state: "open"
+          author: "alice"
+          labels:
+            - "env:prod"
+          created_at: "2026-12-01T09:00:00.000Z"
+        - id: "NP-00043"
+          title: "Case-mismatched label value"
+          priority: "P0"
+          state: "open"
+          author: "alice"
+          labels:
+            - "env:Prod"
+            - "team:core"
+          created_at: "2026-12-01T09:00:00.000Z"
+        - id: "NP-00044"
+          title: "Claimed ticket"
+          priority: "P0"
+          state: "open"
+          author: "alice"
+          labels:
+            - "env:prod"
+            - "team:core"
+          created_at: "2026-12-01T09:00:00.000Z"
+        - id: "NP-00045"
+          title: "Different creator"
+          priority: "P0"
+          state: "open"
+          author: "bob"
+          labels:
+            - "env:prod"
+            - "team:core"
+          created_at: "2026-12-01T09:00:00.000Z"
+      deleted_tickets:
+        - id: "NP-00046"
+          former_title: "Deleted matching ticket"
+      local_claims:
+        - ticket_id: "NP-00044"
+          author: "worker-1"
+          claimed_at: "2026-12-01T10:10:00.000Z"
+    when:
+      operation: "ListTickets"
+      input:
+        filter:
+          states:
+            - "open"
+          labels:
+            - "env:prod"
+            - "TEAM:*"
+          priorities:
+            - "P0"
+            - "P1"
+          claimed: false
+          ready: true
+          author: "ALICE"
+    then:
+      result:
+        ticket_ids:
+          - "NP-00030"
+          - "NP-00010"
+          - "NP-00015"
+          - "NP-00020"
+    because: "All filter criteria apply with AND semantics: label keys and author match ASCII case-insensitively while label values require exact UTF-8 equality (excluding NP-00043). Matching tickets sort strictly by priority ascending (P0 NP-00030 before P1), then canonical ticket_id ascending ignoring created_at (newer NP-00010 and NP-00015 at 10:01 precede older NP-00020 at 10:00)."
+
+  - id: query-list-tickets-parent-root-only
+    summary: "ListTickets root-only parent selection returns only non-deleted tickets whose parent field is absent."
+    illustrates:
+      - CORE-QUERY-002
+      - CORE-HIER-003
+    given:
+      workspace:
+        prefix: "NP"
+      tickets:
+        - id: "NP-00010"
+          title: "Root ticket with child"
+          priority: "P2"
+          state: "open"
+          author: "alice"
+          parent: null
+          created_at: "2026-12-01T10:00:00.000Z"
+        - id: "NP-00015"
+          title: "Deferred root leaf"
+          priority: "P1"
+          state: "deferred"
+          author: "alice"
+          parent: null
+          created_at: "2026-12-01T10:05:00.000Z"
+        - id: "NP-00020"
+          title: "Child ticket"
+          priority: "P0"
+          state: "open"
+          author: "alice"
+          parent: "NP-00010"
+          created_at: "2026-12-01T09:00:00.000Z"
+        - id: "NP-00030"
+          title: "Dangling child of deleted ticket"
+          priority: "P0"
+          state: "open"
+          author: "alice"
+          parent: "NP-00099"
+          created_at: "2026-12-01T09:05:00.000Z"
+      deleted_tickets:
+        - id: "NP-00099"
+          former_parent: null
+    when:
+      operation: "ListTickets"
+      input:
+        filter:
+          parent:
+            root_only: true
+    then:
+      result:
+        ticket_ids:
+          - "NP-00015"
+          - "NP-00010"
+    because: "Root-only selection returns non-deleted tickets with absent parent (NP-00015 and NP-00010 in default order), excluding child NP-00020, dangling-parent ticket NP-00030 (whose parent field is set to NP-00099 rather than absent), and deleted NP-00099."
+
+  - id: query-list-tickets-parent-deleted-or-unknown-returns-empty
+    summary: "ListTickets returns an empty list rather than not_found when filtering by a deleted same-prefix parent ID."
+    illustrates:
+      - CORE-QUERY-002
+      - CORE-TICKET-017
+    given:
+      workspace:
+        prefix: "NP"
+      tickets:
+        - id: "NP-00020"
+          title: "Detached former child"
+          priority: "P2"
+          state: "open"
+          author: "alice"
+          parent: null
+          created_at: "2026-12-01T10:00:00.000Z"
+      deleted_tickets:
+        - id: "NP-00010"
+          former_title: "Deleted parent"
+    when:
+      operation: "ListTickets"
+      input:
+        filter:
+          parent: "NP-00010"
+    then:
+      result:
+        ticket_ids: []
+    because: "CORE-QUERY-002 specifies that filtering ListTickets by an unknown or deleted parent ID succeeds with [] instead of failing with not_found."
+
+  - id: query-list-tickets-reserved-label-rejected
+    summary: "ListTickets rejects a reserved np-* label filter key case-insensitively with validation_error."
+    illustrates:
+      - CORE-QUERY-002
+      - CORE-TYPE-011
+      - CORE-TYPE-017
+      - CORE-ERR-001
+      - CORE-ERR-002
+    given:
+      workspace:
+        prefix: "NP"
+      tickets:
+        - id: "NP-00010"
+          title: "Ordinary ticket"
+          priority: "P2"
+          state: "open"
+          author: "alice"
+          created_at: "2026-12-01T10:00:00.000Z"
+    when:
+      operation: "ListTickets"
+      input:
+        filter:
+          labels:
+            - "Np-internal:*"
+    then:
+      error:
+        category: "validation_error"
+        message_non_empty: true
+    because: "Label keys starting with np- under ASCII case-insensitive comparison are reserved and MUST be rejected with validation_error in ListTickets label filters."
+
+  - id: query-list-ready-filtered-and-ordered
+    summary: "ListReady returns all ready tickets matching optional_label_filters in exact ClaimNextReady priority and canonical ID order."
+    illustrates:
+      - CORE-QUERY-003
+      - CORE-CLAIM-004
+      - CORE-READY-001
+      - CORE-READY-004
+    given:
+      workspace:
+        prefix: "NP"
+      tickets:
+        - id: "NP-00030"
+          title: "Highest priority ready ticket"
+          priority: "P0"
+          state: "open"
+          author: "alice"
+          labels:
+            - "Area:core"
+            - "tier:backend"
+          created_at: "2026-12-01T10:05:00.000Z"
+        - id: "NP-00020"
+          title: "Older P2 higher ID"
+          priority: "P2"
+          state: "open"
+          author: "alice"
+          labels:
+            - "area:core"
+            - "tier:backend"
+          created_at: "2026-12-01T10:00:00.000Z"
+        - id: "NP-00010"
+          title: "Newer P2 lower ID"
+          priority: "P2"
+          state: "open"
+          author: "alice"
+          labels:
+            - "area:core"
+            - "tier:backend"
+          created_at: "2026-12-01T10:01:00.000Z"
+        - id: "NP-00011"
+          title: "Newer P2 middle ID"
+          priority: "P2"
+          state: "open"
+          author: "alice"
+          labels:
+            - "area:core"
+            - "tier:backend"
+          created_at: "2026-12-01T10:01:00.000Z"
+        - id: "NP-00040"
+          title: "Ready with non-matching tier label"
+          priority: "P0"
+          state: "open"
+          author: "alice"
+          labels:
+            - "area:core"
+            - "tier:frontend"
+          created_at: "2026-12-01T09:00:00.000Z"
+        - id: "NP-00041"
+          title: "Claimed open ticket"
+          priority: "P0"
+          state: "open"
+          author: "alice"
+          labels:
+            - "area:core"
+            - "tier:backend"
+          created_at: "2026-12-01T09:00:00.000Z"
+        - id: "NP-00042"
+          title: "Open parent with closed child"
+          priority: "P0"
+          state: "open"
+          author: "alice"
+          labels:
+            - "area:core"
+            - "tier:backend"
+          created_at: "2026-12-01T09:00:00.000Z"
+        - id: "NP-00043"
+          title: "Closed child"
+          priority: "P0"
+          state: "closed"
+          author: "alice"
+          parent: "NP-00042"
+          labels:
+            - "area:core"
+            - "tier:backend"
+          created_at: "2026-12-01T09:05:00.000Z"
+        - id: "NP-00044"
+          title: "Deferred ticket"
+          priority: "P0"
+          state: "deferred"
+          author: "alice"
+          labels:
+            - "area:core"
+            - "tier:backend"
+          created_at: "2026-12-01T09:00:00.000Z"
+      local_claims:
+        - ticket_id: "NP-00041"
+          author: "worker-1"
+          claimed_at: "2026-12-01T10:10:00.000Z"
+    when:
+      operation: "ListReady"
+      input:
+        optional_label_filters:
+          - "area:core"
+          - "tier:backend"
+    then:
+      result:
+        ticket_ids:
+          - "NP-00030"
+          - "NP-00010"
+          - "NP-00011"
+          - "NP-00020"
+        every_ticket_ready: true
+        every_ticket_reasons_not_ready: []
+    because: "ListReady excludes non-ready tickets (claimed NP-00041, parent NP-00042, closed NP-00043, deferred NP-00044) and label mismatches (NP-00040 with tier:frontend), ordering matching ready tickets identically to ClaimNextReady (priority ascending, then canonical ticket_id ascending ignoring created_at)."
+
+  - id: query-list-blocked-direct-and-inherited
+    summary: "ListBlocked returns open blocked or ancestor_blocked tickets with deduplicated direct and inherited unresolved blocker IDs, excluding closed, deleted, and non-open entries."
+    illustrates:
+      - CORE-QUERY-004
+      - CORE-READY-003
+      - CORE-READY-005
+    given:
+      workspace:
+        prefix: "NP"
+      tickets:
+        - id: "NP-00010"
+          title: "Open blocker A"
+          priority: "P2"
+          state: "open"
+          author: "alice"
+          created_at: "2026-12-01T09:00:00.000Z"
+        - id: "NP-00020"
+          title: "Deferred blocker B"
+          priority: "P2"
+          state: "deferred"
+          author: "alice"
+          created_at: "2026-12-01T09:05:00.000Z"
+        - id: "NP-00030"
+          title: "Closed blocker C"
+          priority: "P2"
+          state: "closed"
+          author: "alice"
+          created_at: "2026-12-01T09:10:00.000Z"
+        - id: "NP-00050"
+          title: "Blocked open parent"
+          priority: "P1"
+          state: "open"
+          author: "alice"
+          labels:
+            - "stream:backend"
+          created_at: "2026-12-01T10:00:00.000Z"
+        - id: "NP-00060"
+          title: "Open child with shared and extra blockers"
+          priority: "P2"
+          state: "open"
+          author: "alice"
+          parent: "NP-00050"
+          labels:
+            - "stream:backend"
+          created_at: "2026-12-01T10:05:00.000Z"
+        - id: "NP-00070"
+          title: "Open blocker E"
+          priority: "P2"
+          state: "open"
+          author: "alice"
+          created_at: "2026-12-01T09:15:00.000Z"
+        - id: "NP-00080"
+          title: "Blocked deferred parent"
+          priority: "P0"
+          state: "deferred"
+          author: "alice"
+          labels:
+            - "stream:backend"
+          created_at: "2026-12-01T09:20:00.000Z"
+        - id: "NP-00090"
+          title: "Open child of deferred parent"
+          priority: "P0"
+          state: "open"
+          author: "alice"
+          parent: "NP-00080"
+          labels:
+            - "stream:backend"
+          created_at: "2026-12-01T09:25:00.000Z"
+        - id: "NP-000a0"
+          title: "Open ticket with only resolved or deleted blockers"
+          priority: "P0"
+          state: "open"
+          author: "alice"
+          labels:
+            - "stream:backend"
+          created_at: "2026-12-01T09:30:00.000Z"
+        - id: "NP-000b0"
+          title: "Blocked open ticket outside label filter"
+          priority: "P0"
+          state: "open"
+          author: "alice"
+          labels:
+            - "stream:frontend"
+          created_at: "2026-12-01T09:35:00.000Z"
+      deleted_tickets:
+        - id: "NP-00040"
+          former_title: "Deleted blocker D"
+      relationships:
+        blocked_by:
+          - source_id: "NP-00050"
+            target_id: "NP-00010"
+          - source_id: "NP-00050"
+            target_id: "NP-00020"
+          - source_id: "NP-00050"
+            target_id: "NP-00030"
+          - source_id: "NP-00050"
+            target_id: "NP-00040"
+          - source_id: "NP-00060"
+            target_id: "NP-00010"
+          - source_id: "NP-00060"
+            target_id: "NP-00030"
+          - source_id: "NP-00060"
+            target_id: "NP-00070"
+          - source_id: "NP-00080"
+            target_id: "NP-00010"
+          - source_id: "NP-000a0"
+            target_id: "NP-00030"
+          - source_id: "NP-000a0"
+            target_id: "NP-00040"
+          - source_id: "NP-000b0"
+            target_id: "NP-00010"
+    when:
+      operation: "ListBlocked"
+      input:
+        optional_label_filters:
+          - "stream:backend"
+    then:
+      result:
+        entries:
+          - ticket_id: "NP-00050"
+            direct_blocker_ids:
+              - "NP-00010"
+              - "NP-00020"
+            inherited_blocker_ids: []
+          - ticket_id: "NP-00060"
+            direct_blocker_ids:
+              - "NP-00010"
+              - "NP-00070"
+            inherited_blocker_ids:
+              - "NP-00020"
+    because: "NP-00050 and NP-00060 are ordered by default ticket order (P1 before P2), include both open and deferred unresolved blockers, and omit closed NP-00030 and deleted NP-00040. NP-00060 excludes NP-00010 from inherited_blocker_ids because NP-00010 is already in direct_blocker_ids. Deferred NP-00080, its child NP-00090 (whose parent is not open), resolved-only NP-000a0, and label-mismatched NP-000b0 are omitted."
+
+  - id: query-search-tickets-recall-and-default-scope
+    summary: "SearchTickets defaults include_comments to false, guarantees whole-word ASCII case-insensitive recall across title, description, and acceptance_criteria, and excludes comment-only, deleted, and filtered-out tickets."
+    illustrates:
+      - CORE-QUERY-005
+    given:
+      workspace:
+        prefix: "NP"
+      tickets:
+        - id: "NP-00010"
+          title: "Refresh OAuth flow"
+          description: "Session work"
+          acceptance_criteria: "Tests green"
+          priority: "P2"
+          state: "open"
+          author: "alice"
+          labels:
+            - "area:auth"
+          created_at: "2026-12-01T10:00:00.000Z"
+        - id: "NP-00020"
+          title: "Session store"
+          description: "Supports oauth-v2 handshakes"
+          acceptance_criteria: "No regressions"
+          priority: "P2"
+          state: "open"
+          author: "alice"
+          labels:
+            - "area:auth"
+          created_at: "2026-12-01T10:05:00.000Z"
+        - id: "NP-00030"
+          title: "Login verification"
+          description: "Check headers"
+          acceptance_criteria: "Verify OAUTH."
+          priority: "P2"
+          state: "open"
+          author: "alice"
+          labels:
+            - "area:auth"
+          created_at: "2026-12-01T10:10:00.000Z"
+        - id: "NP-00040"
+          title: "Cache layer"
+          description: "TTL tuning"
+          acceptance_criteria: "No stale entries"
+          priority: "P2"
+          state: "open"
+          author: "alice"
+          labels:
+            - "area:auth"
+          created_at: "2026-12-01T10:15:00.000Z"
+          comments:
+            - comment_id: "NP-00040-c000001"
+              author: "bob"
+              body: "Consider oauth migration later"
+              created_at: "2026-12-01T10:20:00.000Z"
+        - id: "NP-00050"
+          title: "OAuth key rotation"
+          priority: "P2"
+          state: "deferred"
+          author: "alice"
+          labels:
+            - "area:auth"
+          created_at: "2026-12-01T10:25:00.000Z"
+        - id: "NP-00060"
+          title: "OAuth webhook"
+          priority: "P2"
+          state: "open"
+          author: "alice"
+          labels:
+            - "area:billing"
+          created_at: "2026-12-01T10:30:00.000Z"
+      deleted_tickets:
+        - id: "NP-00070"
+          former_title: "OAuth legacy endpoint"
+    when:
+      operation: "SearchTickets"
+      input:
+        query: "  oauth  "
+        options:
+          states:
+            - "open"
+          labels:
+            - "area:auth"
+    then:
+      result:
+        includes_ticket_ids:
+          - "NP-00010"
+          - "NP-00020"
+          - "NP-00030"
+        excludes_ticket_ids:
+          - "NP-00040"
+          - "NP-00050"
+          - "NP-00060"
+          - "NP-00070"
+        ranking_order_implementation_defined: true
+    because: "Trimmed query 'oauth' matches as an ASCII case-insensitive whole word in title (NP-00010), description before '-' (NP-00020), and acceptance_criteria before '.' (NP-00030). Comment-only match NP-00040 is strictly excluded because include_comments defaults to false; NP-00050, NP-00060, and NP-00070 are excluded by state, label, and deletion rules. Relevance ranking order is not constrained."
+
+  - id: query-search-tickets-include-comments-with-filters
+    summary: "SearchTickets with include_comments set to true includes whole-word comment matches while still strictly enforcing states, labels, and deletion visibility."
+    illustrates:
+      - CORE-QUERY-005
+    given:
+      workspace:
+        prefix: "NP"
+      tickets:
+        - id: "NP-00010"
+          title: "Invoice sync"
+          description: "Batch ledger update"
+          acceptance_criteria: "All rows reconcile"
+          priority: "P2"
+          state: "open"
+          author: "alice"
+          labels:
+            - "area:billing"
+          created_at: "2026-12-01T10:00:00.000Z"
+          comments:
+            - comment_id: "NP-00010-c000001"
+              author: "bob"
+              body: "Verify WEBHOOK signature header"
+              created_at: "2026-12-01T10:05:00.000Z"
+        - id: "NP-00020"
+          title: "Retry job"
+          priority: "P2"
+          state: "deferred"
+          author: "alice"
+          labels:
+            - "area:billing"
+          created_at: "2026-12-01T10:10:00.000Z"
+          comments:
+            - comment_id: "NP-00020-c000002"
+              author: "bob"
+              body: "Handle webhook timeout"
+              created_at: "2026-12-01T10:15:00.000Z"
+        - id: "NP-00030"
+          title: "Token audit"
+          priority: "P2"
+          state: "open"
+          author: "alice"
+          labels:
+            - "area:auth"
+          created_at: "2026-12-01T10:20:00.000Z"
+          comments:
+            - comment_id: "NP-00030-c000003"
+              author: "bob"
+              body: "Verify webhook callback"
+              created_at: "2026-12-01T10:25:00.000Z"
+      deleted_tickets:
+        - id: "NP-00040"
+          former_title: "Removed billing work item"
+          former_comment_body: "Legacy webhook handler"
+    when:
+      operation: "SearchTickets"
+      input:
+        query: "webhook"
+        options:
+          include_comments: true
+          states:
+            - "open"
+          labels:
+            - "area:billing"
+    then:
+      result:
+        includes_ticket_ids:
+          - "NP-00010"
+        excludes_ticket_ids:
+          - "NP-00020"
+          - "NP-00030"
+          - "NP-00040"
+        ranking_order_implementation_defined: true
+    because: "Setting include_comments to true expands matching into comment bodies so NP-00010 is returned, while deferred NP-00020, non-matching-label NP-00030, and deleted NP-00040 remain excluded."
+
+  - id: query-search-tickets-whitespace-query-rejected
+    summary: "SearchTickets rejects an empty or whitespace-only query with validation_error."
+    illustrates:
+      - CORE-QUERY-005
+      - CORE-TYPE-002
+      - CORE-ERR-001
+      - CORE-ERR-002
+    given:
+      workspace:
+        prefix: "NP"
+      tickets:
+        - id: "NP-00010"
+          title: "Sample ticket"
+          priority: "P2"
+          state: "open"
+          author: "alice"
+          created_at: "2026-12-01T10:00:00.000Z"
+    when:
+      operation: "SearchTickets"
+      input:
+        query: " \t\n "
+        options: {}
+    then:
+      error:
+        category: "validation_error"
+        message_non_empty: true
+    because: "CORE-QUERY-005 requires rejecting empty or whitespace-only queries with validation_error."
+
+  - id: query-search-comments-author-and-parent-scope
+    summary: "SearchComments matches author against the comment author rather than the ticket creator and restricts parent_id to direct non-deleted children."
+    illustrates:
+      - CORE-QUERY-006
+      - CORE-TYPE-015
+    given:
+      workspace:
+        prefix: "NP"
+      tickets:
+        - id: "NP-00010"
+          title: "Parent ticket"
+          priority: "P1"
+          state: "open"
+          author: "alice"
+          parent: null
+          created_at: "2026-12-01T10:00:00.000Z"
+          comments:
+            - comment_id: "NP-00010-c000001"
+              author: "bob"
+              body: "Parent retry notes"
+              created_at: "2026-12-01T10:05:00.000Z"
+        - id: "NP-00020"
+          title: "Direct child created by carol"
+          priority: "P2"
+          state: "open"
+          author: "carol"
+          parent: "NP-00010"
+          created_at: "2026-12-01T10:06:00.000Z"
+          comments:
+            - comment_id: "NP-00020-c000002"
+              author: "Bob"
+              body: "Implement RETRY backoff."
+              created_at: "2026-12-01T10:10:00.000Z"
+            - comment_id: "NP-00020-c000003"
+              author: "carol"
+              body: "Review retry budget."
+              created_at: "2026-12-01T10:12:00.000Z"
+        - id: "NP-00030"
+          title: "Direct child created by bob"
+          priority: "P2"
+          state: "open"
+          author: "bob"
+          parent: "NP-00010"
+          created_at: "2026-12-01T10:13:00.000Z"
+          comments:
+            - comment_id: "NP-00030-c000004"
+              author: "alice"
+              body: "Add retry test."
+              created_at: "2026-12-01T10:15:00.000Z"
+        - id: "NP-00040"
+          title: "Grandchild ticket"
+          priority: "P2"
+          state: "open"
+          author: "alice"
+          parent: "NP-00020"
+          created_at: "2026-12-01T10:16:00.000Z"
+          comments:
+            - comment_id: "NP-00040-c000005"
+              author: "bob"
+              body: "Grandchild retry detail."
+              created_at: "2026-12-01T10:20:00.000Z"
+      deleted_tickets:
+        - id: "NP-00050"
+          former_parent: "NP-00010"
+          former_comments:
+            - comment_id: "NP-00050-c000006"
+              author: "bob"
+              body: "Deleted child retry note."
+              created_at: "2026-12-01T10:25:00.000Z"
+    when:
+      operation: "SearchComments"
+      input:
+        query: "retry"
+        scope:
+          author: "bob"
+          parent_id: "NP-00010"
+    then:
+      result:
+        includes_results:
+          - ticket_id: "NP-00020"
+            comment:
+              comment_id: "NP-00020-c000002"
+              author: "Bob"
+              body: "Implement RETRY backoff."
+              created_at: "2026-12-01T10:10:00.000Z"
+        excludes_comment_ids:
+          - "NP-00010-c000001"
+          - "NP-00020-c000003"
+          - "NP-00030-c000004"
+          - "NP-00040-c000005"
+          - "NP-00050-c000006"
+    because: "scope.author matches comment author 'Bob' ASCII case-insensitively on NP-00020 even though ticket creator is 'carol', and rejects NP-00030-c000004 (comment author 'alice' on bob-created NP-00030). scope.parent_id matches only direct non-deleted children of NP-00010, excluding NP-00010 itself, grandchild NP-00040, and deleted child NP-00050."
+
+  - id: query-search-comments-tree-root-and-related-scope
+    summary: "SearchComments intersects tree_root_id (root plus non-deleted descendants without traversing deleted tickets) with 1-hop related_to_id neighbors excluding related_to_id itself."
+    illustrates:
+      - CORE-QUERY-006
+      - CORE-HIER-001
+      - CORE-HIER-002
+    given:
+      workspace:
+        prefix: "NP"
+      tickets:
+        - id: "NP-00010"
+          title: "Tree root"
+          priority: "P1"
+          state: "open"
+          author: "alice"
+          parent: null
+          created_at: "2026-12-01T10:00:00.000Z"
+          comments:
+            - comment_id: "NP-00010-c000001"
+              author: "alice"
+              body: "Check quota on root."
+              created_at: "2026-12-01T10:05:00.000Z"
+        - id: "NP-00020"
+          title: "Focus related_to anchor inside tree"
+          priority: "P2"
+          state: "open"
+          author: "alice"
+          parent: "NP-00010"
+          created_at: "2026-12-01T10:06:00.000Z"
+          comments:
+            - comment_id: "NP-00020-c000002"
+              author: "alice"
+              body: "Self quota note."
+              created_at: "2026-12-01T10:07:00.000Z"
+        - id: "NP-00030"
+          title: "Direct child related to NP-00020"
+          priority: "P2"
+          state: "open"
+          author: "alice"
+          parent: "NP-00010"
+          created_at: "2026-12-01T10:08:00.000Z"
+          comments:
+            - comment_id: "NP-00030-c000003"
+              author: "alice"
+              body: "Child quota check."
+              created_at: "2026-12-01T10:09:00.000Z"
+        - id: "NP-00040"
+          title: "Grandchild related to NP-00020"
+          priority: "P2"
+          state: "open"
+          author: "alice"
+          parent: "NP-00030"
+          created_at: "2026-12-01T10:10:00.000Z"
+          comments:
+            - comment_id: "NP-00040-c000004"
+              author: "alice"
+              body: "Grandchild quota check."
+              created_at: "2026-12-01T10:11:00.000Z"
+        - id: "NP-00050"
+          title: "Two-hop related child in tree"
+          priority: "P2"
+          state: "open"
+          author: "alice"
+          parent: "NP-00010"
+          created_at: "2026-12-01T10:12:00.000Z"
+          comments:
+            - comment_id: "NP-00050-c000005"
+              author: "alice"
+              body: "Two-hop quota note."
+              created_at: "2026-12-01T10:13:00.000Z"
+        - id: "NP-00060"
+          title: "Related ticket outside tree"
+          priority: "P2"
+          state: "open"
+          author: "alice"
+          parent: null
+          created_at: "2026-12-01T10:14:00.000Z"
+          comments:
+            - comment_id: "NP-00060-c000006"
+              author: "alice"
+              body: "Outside tree quota."
+              created_at: "2026-12-01T10:15:00.000Z"
+        - id: "NP-00071"
+          title: "Ticket beneath deleted child"
+          priority: "P2"
+          state: "open"
+          author: "alice"
+          parent: "NP-00070"
+          created_at: "2026-12-01T10:16:00.000Z"
+          comments:
+            - comment_id: "NP-00071-c000008"
+              author: "alice"
+              body: "Below deleted quota."
+              created_at: "2026-12-01T10:17:00.000Z"
+      deleted_tickets:
+        - id: "NP-00070"
+          former_parent: "NP-00010"
+          former_comments:
+            - comment_id: "NP-00070-c000007"
+              author: "alice"
+              body: "Deleted ticket quota."
+              created_at: "2026-12-01T10:16:30.000Z"
+      relationships:
+        related_to:
+          - ticket_a: "NP-00010"
+            ticket_b: "NP-00020"
+          - ticket_a: "NP-00020"
+            ticket_b: "NP-00030"
+          - ticket_a: "NP-00020"
+            ticket_b: "NP-00040"
+          - ticket_a: "NP-00030"
+            ticket_b: "NP-00050"
+          - ticket_a: "NP-00020"
+            ticket_b: "NP-00060"
+          - ticket_a: "NP-00020"
+            ticket_b: "NP-00070"
+          - ticket_a: "NP-00020"
+            ticket_b: "NP-00071"
+    when:
+      operation: "SearchComments"
+      input:
+        query: "quota"
+        scope:
+          tree_root_id: "NP-00010"
+          related_to_id: "NP-00020"
+    then:
+      result:
+        includes_results:
+          - ticket_id: "NP-00010"
+            comment:
+              comment_id: "NP-00010-c000001"
+              author: "alice"
+              body: "Check quota on root."
+              created_at: "2026-12-01T10:05:00.000Z"
+          - ticket_id: "NP-00030"
+            comment:
+              comment_id: "NP-00030-c000003"
+              author: "alice"
+              body: "Child quota check."
+              created_at: "2026-12-01T10:09:00.000Z"
+          - ticket_id: "NP-00040"
+            comment:
+              comment_id: "NP-00040-c000004"
+              author: "alice"
+              body: "Grandchild quota check."
+              created_at: "2026-12-01T10:11:00.000Z"
+        excludes_comment_ids:
+          - "NP-00020-c000002"
+          - "NP-00050-c000005"
+          - "NP-00060-c000006"
+          - "NP-00070-c000007"
+          - "NP-00071-c000008"
+        ranking_order_implementation_defined: true
+    because: "tree_root_id selects root NP-00010 and non-deleted descendants (NP-00020, NP-00030, NP-00040, NP-00050) without traversing through deleted NP-00070 to NP-00071; related_to_id selects 1-hop neighbors of NP-00020 excluding NP-00020 itself and 2-hop NP-00050. Intersecting both scopes yields NP-00010, NP-00030, and NP-00040."
+
+  - id: query-search-comments-deleted-scope-not-found
+    summary: "SearchComments fails with not_found when an explicitly supplied scope ticket identifier does not exist or is deleted."
+    illustrates:
+      - CORE-QUERY-006
+      - CORE-ERR-001
+      - CORE-ERR-002
+      - CORE-TICKET-017
+    given:
+      workspace:
+        prefix: "NP"
+      tickets:
+        - id: "NP-00010"
+          title: "Active ticket"
+          priority: "P2"
+          state: "open"
+          author: "alice"
+          created_at: "2026-12-01T10:00:00.000Z"
+      deleted_tickets:
+        - id: "NP-00099"
+          former_title: "Deleted scope target"
+    when:
+      operation: "SearchComments"
+      input:
+        query: "quota"
+        scope:
+          related_to_id: "NP-00099"
+    then:
+      error:
+        category: "not_found"
+        message_non_empty: true
+    because: "Unlike ListTickets parent filtering, SearchComments MUST fail with not_found when any explicitly supplied ticket_id, parent_id, tree_root_id, or related_to_id is missing or deleted."
+
+  - id: query-list-labels-case-folded-keys-and-counts
+    summary: "ListLabels returns distinct ASCII case-folded keys in unsigned ASCII byte order with per-state value counts (open, deferred, closed) ordered by total usage count descending then unsigned UTF-8 byte order ascending, excluding deleted tickets."
+    illustrates:
+      - CORE-QUERY-007
+      - CORE-TYPE-015
+      - CORE-TYPE-016
+      - CORE-TICKET-017
+    given:
+      workspace:
+        prefix: "NP"
+      tickets:
+        - id: "NP-00010"
+          title: "Ticket one"
+          priority: "P2"
+          state: "open"
+          author: "alice"
+          labels:
+            - "Env:prod"
+            - "Area:api"
+            - "_Meta:v1"
+          created_at: "2026-12-01T10:00:00.000Z"
+        - id: "NP-00020"
+          title: "Ticket two"
+          priority: "P2"
+          state: "deferred"
+          author: "alice"
+          labels:
+            - "env:prod"
+            - "area:web"
+          created_at: "2026-12-01T10:05:00.000Z"
+        - id: "NP-00030"
+          title: "Ticket three"
+          priority: "P2"
+          state: "closed"
+          author: "alice"
+          labels:
+            - "ENV:Beta"
+            - "AREA:api"
+          created_at: "2026-12-01T10:10:00.000Z"
+        - id: "NP-00040"
+          title: "Ticket four"
+          priority: "P2"
+          state: "open"
+          author: "alice"
+          labels:
+            - "env:alpha"
+          created_at: "2026-12-01T10:15:00.000Z"
+      deleted_tickets:
+        - id: "NP-00050"
+          former_labels:
+            - "env:dev"
+            - "legacy:old"
+    when:
+      operation: "ListLabels"
+      input: {}
+    then:
+      result:
+        labels:
+          - key: "_meta"
+            values:
+              - value: "v1"
+                by_state:
+                  open: 1
+                  deferred: 0
+                  closed: 0
+          - key: "area"
+            values:
+              - value: "api"
+                by_state:
+                  open: 1
+                  deferred: 0
+                  closed: 1
+              - value: "web"
+                by_state:
+                  open: 0
+                  deferred: 1
+                  closed: 0
+          - key: "env"
+            values:
+              - value: "prod"
+                by_state:
+                  open: 1
+                  deferred: 1
+                  closed: 0
+              - value: "Beta"
+                by_state:
+                  open: 0
+                  deferred: 0
+                  closed: 1
+              - value: "alpha"
+                by_state:
+                  open: 1
+                  deferred: 0
+                  closed: 0
+    because: "ASCII case-folded keys sort in unsigned ASCII byte order ('_meta' 0x5F < 'area' 0x61 < 'env' 0x65). Each value reports counts partitioned by ticket state (open, deferred, closed), with zero for absent states, and values sort by total usage count (open + deferred + closed) descending then unsigned UTF-8 byte order ascending: under 'area', 'api' (1 open + 1 closed = 2) precedes 'web' (1 deferred = 1); under 'env', 'prod' (1 open + 1 deferred = 2) precedes tied total-1 values sorted by unsigned UTF-8 byte order ('Beta' 0x42 < 'alpha' 0x61). Deleted ticket NP-00050 contributes neither 'legacy' nor 'env:dev'."
+
+  - id: query-get-relationship-summary-grouped-components
+    summary: "GetRelationshipSummary groups active non-deleted relationships into hierarchies, blocking_chains (flagging blocker_cycle), and related_clusters ordered by each component's smallest canonical ticket_id."
+    illustrates:
+      - CORE-QUERY-008
+      - CORE-TICKET-017
+      - CORE-TICKET-020
+    given:
+      workspace:
+        prefix: "NP"
+      tickets:
+        - id: "NP-00005"
+          title: "Standalone leaf in related cluster"
+          priority: "P2"
+          state: "open"
+          author: "alice"
+          parent: null
+          created_at: "2026-12-01T09:00:00.000Z"
+        - id: "NP-00010"
+          title: "Hierarchy 1 root"
+          priority: "P1"
+          state: "open"
+          author: "alice"
+          parent: null
+          created_at: "2026-12-01T09:05:00.000Z"
+        - id: "NP-00020"
+          title: "Hierarchy 2 root"
+          priority: "P1"
+          state: "open"
+          author: "alice"
+          parent: null
+          created_at: "2026-12-01T09:10:00.000Z"
+        - id: "NP-00030"
+          title: "Child of NP-00010"
+          priority: "P2"
+          state: "open"
+          author: "alice"
+          parent: "NP-00010"
+          created_at: "2026-12-01T09:15:00.000Z"
+        - id: "NP-00040"
+          title: "Child of NP-00020"
+          priority: "P2"
+          state: "open"
+          author: "alice"
+          parent: "NP-00020"
+          created_at: "2026-12-01T09:20:00.000Z"
+        - id: "NP-00050"
+          title: "Child of NP-00040"
+          priority: "P2"
+          state: "open"
+          author: "alice"
+          parent: "NP-00040"
+          created_at: "2026-12-01T09:25:00.000Z"
+        - id: "NP-00060"
+          title: "Blocker cycle member A"
+          priority: "P2"
+          state: "open"
+          author: "alice"
+          parent: null
+          created_at: "2026-12-01T09:30:00.000Z"
+        - id: "NP-00070"
+          title: "Blocker cycle member B"
+          priority: "P2"
+          state: "open"
+          author: "alice"
+          parent: null
+          created_at: "2026-12-01T09:35:00.000Z"
+        - id: "NP-00080"
+          title: "Related peer of NP-00060"
+          priority: "P2"
+          state: "open"
+          author: "alice"
+          parent: null
+          created_at: "2026-12-01T09:40:00.000Z"
+      deleted_tickets:
+        - id: "NP-00099"
+          former_title: "Deleted relationship endpoint"
+      relationships:
+        blocked_by:
+          - source_id: "NP-00010"
+            target_id: "NP-00020"
+          - source_id: "NP-00020"
+            target_id: "NP-00030"
+          - source_id: "NP-00060"
+            target_id: "NP-00070"
+          - source_id: "NP-00070"
+            target_id: "NP-00060"
+          - source_id: "NP-00005"
+            target_id: "NP-00099"
+        related_to:
+          - ticket_a: "NP-00005"
+            ticket_b: "NP-00030"
+          - ticket_a: "NP-00030"
+            ticket_b: "NP-00040"
+          - ticket_a: "NP-00060"
+            ticket_b: "NP-00080"
+          - ticket_a: "NP-00080"
+            ticket_b: "NP-00099"
+    when:
+      operation: "GetRelationshipSummary"
+      input: {}
+    then:
+      result:
+        hierarchies:
+          - smallest_ticket_id: "NP-00010"
+            member_ticket_ids:
+              - "NP-00010"
+              - "NP-00030"
+          - smallest_ticket_id: "NP-00020"
+            member_ticket_ids:
+              - "NP-00020"
+              - "NP-00040"
+              - "NP-00050"
+        omits_from_hierarchies:
+          - "NP-00005"
+          - "NP-00060"
+          - "NP-00070"
+          - "NP-00080"
+          - "NP-00099"
+        blocking_chains:
+          - smallest_ticket_id: "NP-00010"
+            blocker_cycle: false
+            edges_set:
+              - source_id: "NP-00010"
+                target_id: "NP-00020"
+              - source_id: "NP-00020"
+                target_id: "NP-00030"
+          - smallest_ticket_id: "NP-00060"
+            blocker_cycle: true
+            edges_set:
+              - source_id: "NP-00060"
+                target_id: "NP-00070"
+              - source_id: "NP-00070"
+                target_id: "NP-00060"
+        related_clusters:
+          - - "NP-00005"
+            - "NP-00030"
+            - "NP-00040"
+          - - "NP-00060"
+            - "NP-00080"
+    because: "Standalone parentless leaves (NP-00005, NP-00060, NP-00070, NP-00080) are omitted from hierarchies, edges targeting deleted NP-00099 are inactive and omitted, and the mutual blocking pair {NP-00060, NP-00070} is flagged with blocker_cycle: true. CORE-QUERY-008 fixes component order (by each component's smallest canonical ticket_id), DAG preservation, and blocker_cycle flagging without mandating a specific edge listing order within a blocking-chain component (asserted via unordered edges_set) or a flat-versus-nested representation for hierarchies."
+
+  - id: query-get-ticket-tree-compact-siblings
+    summary: "GetTicketTree with expand_siblings set to false expands the focused ticket's descendants, renders ancestry-path siblings as compact summaries in default ticket order, and excludes unrelated workspace roots."
+    illustrates:
+      - CORE-QUERY-009
+      - CORE-QUERY-002
+      - CORE-HIER-001
+    given:
+      workspace:
+        prefix: "NP"
+      tickets:
+        - id: "NP-00001"
+          title: "Unrelated workspace root"
+          priority: "P0"
+          state: "open"
+          author: "alice"
+          parent: null
+          created_at: "2026-12-01T08:00:00.000Z"
+        - id: "NP-00010"
+          title: "Root ancestor"
+          priority: "P1"
+          state: "open"
+          author: "alice"
+          parent: null
+          created_at: "2026-12-01T09:00:00.000Z"
+        - id: "NP-00020"
+          title: "Higher-priority sibling"
+          priority: "P0"
+          state: "open"
+          author: "alice"
+          parent: "NP-00010"
+          created_at: "2026-12-01T09:10:00.000Z"
+        - id: "NP-00021"
+          title: "Child of sibling NP-00020"
+          priority: "P2"
+          state: "open"
+          author: "alice"
+          parent: "NP-00020"
+          created_at: "2026-12-01T09:15:00.000Z"
+        - id: "NP-00030"
+          title: "Focused target ticket"
+          priority: "P2"
+          state: "open"
+          author: "alice"
+          parent: "NP-00010"
+          created_at: "2026-12-01T09:20:00.000Z"
+        - id: "NP-00031"
+          title: "P2 child of target"
+          priority: "P2"
+          state: "open"
+          author: "alice"
+          parent: "NP-00030"
+          created_at: "2026-12-01T09:25:00.000Z"
+        - id: "NP-00032"
+          title: "P1 child of target"
+          priority: "P1"
+          state: "open"
+          author: "alice"
+          parent: "NP-00030"
+          created_at: "2026-12-01T09:30:00.000Z"
+        - id: "NP-00033"
+          title: "Grandchild of target"
+          priority: "P2"
+          state: "open"
+          author: "alice"
+          parent: "NP-00032"
+          created_at: "2026-12-01T09:35:00.000Z"
+        - id: "NP-00040"
+          title: "Lower-priority sibling"
+          priority: "P3"
+          state: "open"
+          author: "alice"
+          parent: "NP-00010"
+          created_at: "2026-12-01T09:40:00.000Z"
+        - id: "NP-00041"
+          title: "Child of sibling NP-00040"
+          priority: "P2"
+          state: "open"
+          author: "alice"
+          parent: "NP-00040"
+          created_at: "2026-12-01T09:45:00.000Z"
+      deleted_tickets:
+        - id: "NP-00039"
+          former_parent: "NP-00030"
+    when:
+      operation: "GetTicketTree"
+      input:
+        ticket_id: "NP-00030"
+        expand_siblings: false
+    then:
+      result:
+        cycle_terminated: false
+        dangling_parent: false
+        ancestry_path_ids:
+          - "NP-00010"
+          - "NP-00030"
+        root_level_siblings_excluded:
+          - "NP-00001"
+        children_of_NP-00010_ordered:
+          - ticket_id: "NP-00020"
+            representation: "compact_summary"
+            descendants_expanded: false
+          - ticket_id: "NP-00030"
+            representation: "expanded_target"
+            children_ordered:
+              - ticket_id: "NP-00032"
+                children_ordered:
+                  - ticket_id: "NP-00033"
+                    children_ordered: []
+              - ticket_id: "NP-00031"
+                children_ordered: []
+          - ticket_id: "NP-00040"
+            representation: "compact_summary"
+            descendants_expanded: false
+        omits_ticket_ids:
+          - "NP-00001"
+          - "NP-00021"
+          - "NP-00039"
+          - "NP-00041"
+    because: "With expand_siblings set to false, siblings NP-00020 and NP-00040 appear as compact summaries ordered by default ticket order alongside focused NP-00030 (P0 < P2 < P3), NP-00030's non-deleted subtree expands fully (P1 NP-00032 before P2 NP-00031, omitting deleted NP-00039), and unrelated root NP-00001 is excluded."
+
+  - id: query-get-ticket-tree-expanded-siblings
+    summary: "GetTicketTree with expand_siblings set to true fully expands sibling subtrees along the ancestry path in default ticket order while still excluding unrelated workspace roots."
+    illustrates:
+      - CORE-QUERY-009
+      - CORE-QUERY-002
+      - CORE-HIER-001
+    given:
+      workspace:
+        prefix: "NP"
+      tickets:
+        - id: "NP-00001"
+          title: "Unrelated workspace root"
+          priority: "P0"
+          state: "open"
+          author: "alice"
+          parent: null
+          created_at: "2026-12-01T08:00:00.000Z"
+        - id: "NP-00010"
+          title: "Root ancestor"
+          priority: "P1"
+          state: "open"
+          author: "alice"
+          parent: null
+          created_at: "2026-12-01T09:00:00.000Z"
+        - id: "NP-00020"
+          title: "Higher-priority sibling"
+          priority: "P0"
+          state: "open"
+          author: "alice"
+          parent: "NP-00010"
+          created_at: "2026-12-01T09:10:00.000Z"
+        - id: "NP-00021"
+          title: "P2 child of sibling NP-00020"
+          priority: "P2"
+          state: "open"
+          author: "alice"
+          parent: "NP-00020"
+          created_at: "2026-12-01T09:15:00.000Z"
+        - id: "NP-00022"
+          title: "P1 child of sibling NP-00020"
+          priority: "P1"
+          state: "open"
+          author: "alice"
+          parent: "NP-00020"
+          created_at: "2026-12-01T09:18:00.000Z"
+        - id: "NP-00030"
+          title: "Focused target ticket"
+          priority: "P2"
+          state: "open"
+          author: "alice"
+          parent: "NP-00010"
+          created_at: "2026-12-01T09:20:00.000Z"
+        - id: "NP-00031"
+          title: "Child of target"
+          priority: "P2"
+          state: "open"
+          author: "alice"
+          parent: "NP-00030"
+          created_at: "2026-12-01T09:25:00.000Z"
+        - id: "NP-00040"
+          title: "Lower-priority sibling"
+          priority: "P3"
+          state: "open"
+          author: "alice"
+          parent: "NP-00010"
+          created_at: "2026-12-01T09:40:00.000Z"
+        - id: "NP-00041"
+          title: "Child of sibling NP-00040"
+          priority: "P2"
+          state: "open"
+          author: "alice"
+          parent: "NP-00040"
+          created_at: "2026-12-01T09:45:00.000Z"
+    when:
+      operation: "GetTicketTree"
+      input:
+        ticket_id: "NP-00030"
+        expand_siblings: true
+    then:
+      result:
+        cycle_terminated: false
+        dangling_parent: false
+        ancestry_path_ids:
+          - "NP-00010"
+          - "NP-00030"
+        children_of_NP-00010_ordered:
+          - ticket_id: "NP-00020"
+            descendants_expanded: true
+            children_ordered:
+              - ticket_id: "NP-00022"
+                children_ordered: []
+              - ticket_id: "NP-00021"
+                children_ordered: []
+          - ticket_id: "NP-00030"
+            children_ordered:
+              - ticket_id: "NP-00031"
+                children_ordered: []
+          - ticket_id: "NP-00040"
+            descendants_expanded: true
+            children_ordered:
+              - ticket_id: "NP-00041"
+                children_ordered: []
+        omits_ticket_ids:
+          - "NP-00001"
+    because: "Setting expand_siblings to true expands the full descendant subtrees of siblings NP-00020 (ordering P1 NP-00022 before P2 NP-00021) and NP-00040, while still excluding unrelated workspace root NP-00001."
+
+  - id: query-get-ticket-tree-post-merge-parent-cycle
+    summary: "GetTicketTree terminates safely on a post-merge parent cycle, flags cycle termination at the top of the ancestry chain, and omits cycle ancestors from the downward descendant subtree."
+    illustrates:
+      - CORE-QUERY-009
+      - CORE-HIER-001
+      - CORE-HIER-002
+    given:
+      workspace:
+        prefix: "NP"
+      post_merge_state: true
+      tickets:
+        - id: "NP-00010"
+          title: "Cycle member A"
+          priority: "P2"
+          state: "open"
+          author: "alice"
+          parent: "NP-00020"
+          created_at: "2026-12-01T10:00:00.000Z"
+        - id: "NP-00020"
+          title: "Cycle member B"
+          priority: "P2"
+          state: "open"
+          author: "bob"
+          parent: "NP-00010"
+          created_at: "2026-12-01T10:05:00.000Z"
+        - id: "NP-00030"
+          title: "Child C attached to A"
+          priority: "P2"
+          state: "open"
+          author: "alice"
+          parent: "NP-00010"
+          created_at: "2026-12-01T10:10:00.000Z"
+    when:
+      operation: "GetTicketTree"
+      input:
+        ticket_id: "NP-00010"
+        expand_siblings: false
+    then:
+      result:
+        cycle_terminated: true
+        ancestry_path_ids:
+          - "NP-00020"
+          - "NP-00010"
+        target_descendant_ids:
+          - "NP-00030"
+        cycle_members_duplicated_in_descendants: false
+    because: "Walking upward from NP-00010 visits NP-00020 and terminates when NP-00020's parent points back to visited NP-00010, flagging cycle termination at the top of the ancestry chain. Initializing downward traversal visited with {NP-00020, NP-00010} prevents NP-00020 (which has parent NP-00010) from being duplicated as a descendant of NP-00010, leaving only NP-00030."
+
+  - id: query-list-orphans-default-order
+    status: "Retired"
+
+  - id: query-get-descendant-progress-all-closed
+    summary: "GetDescendantProgress counts reachable non-deleted descendants by state without traversing deleted nodes and reports descendants_closed as true when at least one exists and all are closed."
+    illustrates:
+      - CORE-QUERY-011
+      - CORE-HIER-001
+      - CORE-HIER-002
+      - CORE-READY-003
+    given:
+      workspace:
+        prefix: "NP"
+      tickets:
+        - id: "NP-00010"
+          title: "Open parent"
+          priority: "P2"
+          state: "open"
+          author: "alice"
+          parent: null
+          created_at: "2026-12-01T10:00:00.000Z"
+        - id: "NP-00020"
+          title: "Closed direct child"
+          priority: "P2"
+          state: "closed"
+          author: "alice"
+          parent: "NP-00010"
+          created_at: "2026-12-01T10:05:00.000Z"
+        - id: "NP-00021"
+          title: "Closed grandchild"
+          priority: "P2"
+          state: "closed"
+          author: "alice"
+          parent: "NP-00020"
+          created_at: "2026-12-01T10:10:00.000Z"
+        - id: "NP-00031"
+          title: "Open ticket beneath deleted child"
+          priority: "P2"
+          state: "open"
+          author: "alice"
+          parent: "NP-00030"
+          created_at: "2026-12-01T10:15:00.000Z"
+      deleted_tickets:
+        - id: "NP-00030"
+          former_parent: "NP-00010"
+    when:
+      operation: "GetDescendantProgress"
+      input:
+        ticket_id: "NP-00010"
+    then:
+      result:
+        open: 0
+        deferred: 0
+        closed: 2
+        total: 2
+        descendants_closed: true
+    because: "Traversal counts closed descendants NP-00020 and NP-00021 and never traverses through deleted NP-00030 to reach NP-00031. With 2 non-deleted descendants and all 2 closed, descendants_closed is true."
+
+  - id: query-get-descendant-progress-zero-descendants
+    summary: "GetDescendantProgress reports zero counts and descendants_closed as false for a ticket with no non-deleted descendants."
+    illustrates:
+      - CORE-QUERY-011
+      - CORE-HIER-001
+      - CORE-READY-003
+    given:
+      workspace:
+        prefix: "NP"
+      tickets:
+        - id: "NP-00010"
+          title: "Leaf ticket whose only child was deleted"
+          priority: "P2"
+          state: "open"
+          author: "alice"
+          parent: null
+          created_at: "2026-12-01T10:00:00.000Z"
+      deleted_tickets:
+        - id: "NP-00020"
+          former_parent: "NP-00010"
+    when:
+      operation: "GetDescendantProgress"
+      input:
+        ticket_id: "NP-00010"
+    then:
+      result:
+        open: 0
+        deferred: 0
+        closed: 0
+        total: 0
+        descendants_closed: false
+    because: "CORE-READY-003 defines descendants_closed as requiring at least one non-deleted descendant with every non-deleted descendant closed, so zero non-deleted descendants yields descendants_closed: false."
+
+  - id: query-get-graph-nodes-edges-and-canonical-related
+    summary: "GetGraph returns non-deleted nodes sorted by canonical ticket_id and edges including dangling parent flags, active directional blocked_by edges, and one canonical edge per related_to pair ordered by (edge_type, source_id, target_id)."
+    illustrates:
+      - CORE-QUERY-012
+      - CORE-TICKET-017
+      - CORE-TICKET-020
+    given:
+      workspace:
+        prefix: "NP"
+      tickets:
+        - id: "NP-00010"
+          title: "Parent ticket"
+          priority: "P1"
+          state: "open"
+          author: "alice"
+          parent: null
+          created_at: "2026-12-01T10:00:00.000Z"
+        - id: "NP-00020"
+          title: "Blocked claimed child"
+          priority: "P2"
+          state: "open"
+          author: "alice"
+          parent: "NP-00010"
+          created_at: "2026-12-01T10:05:00.000Z"
+        - id: "NP-00030"
+          title: "Ticket with dangling parent"
+          priority: "P2"
+          state: "open"
+          author: "alice"
+          parent: "NP-00099"
+          created_at: "2026-12-01T10:10:00.000Z"
+        - id: "NP-00040"
+          title: "Ready standalone leaf"
+          priority: "P3"
+          state: "open"
+          author: "alice"
+          parent: null
+          created_at: "2026-12-01T10:15:00.000Z"
+      deleted_tickets:
+        - id: "NP-00099"
+          former_title: "Deleted parent and relation target"
+      relationships:
+        blocked_by:
+          - source_id: "NP-00020"
+            target_id: "NP-00030"
+          - source_id: "NP-00020"
+            target_id: "NP-00099"
+        related_to:
+          - ticket_a: "NP-00030"
+            ticket_b: "NP-00010"
+          - ticket_a: "NP-00030"
+            ticket_b: "NP-00099"
+      local_claims:
+        - ticket_id: "NP-00020"
+          author: "worker-1"
+          claimed_at: "2026-12-01T10:20:00.000Z"
+    when:
+      operation: "GetGraph"
+      input: {}
+    then:
+      result:
+        nodes:
+          - id: "NP-00010"
+            title: "Parent ticket"
+            priority: "P1"
+            state: "open"
+            ready: false
+            claimed: false
+          - id: "NP-00020"
+            title: "Blocked claimed child"
+            priority: "P2"
+            state: "open"
+            ready: false
+            claimed: true
+          - id: "NP-00030"
+            title: "Ticket with dangling parent"
+            priority: "P2"
+            state: "open"
+            ready: false
+            claimed: false
+          - id: "NP-00040"
+            title: "Ready standalone leaf"
+            priority: "P3"
+            state: "open"
+            ready: true
+            claimed: false
+        nodes_omit_ids:
+          - "NP-00099"
+        edges:
+          - edge_type: "blocked_by"
+            source_id: "NP-00020"
+            target_id: "NP-00030"
+          - edge_type: "parent"
+            source_id: "NP-00020"
+            target_id: "NP-00010"
+            dangling_is_false_or_absent: true
+          - edge_type: "parent"
+            source_id: "NP-00030"
+            target_id: "NP-00099"
+            dangling: true
+          - edge_type: "related_to"
+            source_id: "NP-00010"
+            target_id: "NP-00030"
+    because: "Deleted NP-00099 is omitted from nodes and from blocked_by and related_to edges, while appearing solely as target_id of NP-00030's dangling parent edge flagged with dangling: true. The symmetric related_to pair {NP-00030, NP-00010} produces exactly one canonical edge (NP-00010, NP-00030), and all edges sort by (edge_type, source_id, target_id)."
+
+  - id: query-get-tally-all-states-claims-and-reasons
+    summary: "GetTally aggregates total, per-state, ready, all-state claimed counts, and all 12 reasons_not_ready counters with reasons_not_ready.claimed counting claimed open tickets only."
+    illustrates:
+      - CORE-QUERY-013
+      - CORE-READY-002
+      - CORE-READY-003
+      - CORE-READY-004
+      - CORE-TICKET-017
+    given:
+      workspace:
+        prefix: "NP"
+      tickets:
+        - id: "NP-00010"
+          title: "Ready open leaf"
+          priority: "P2"
+          state: "open"
+          author: "alice"
+          parent: null
+          created_at: "2026-12-01T10:00:00.000Z"
+        - id: "NP-00020"
+          title: "Claimed and blocked open leaf"
+          priority: "P2"
+          state: "open"
+          author: "alice"
+          parent: null
+          created_at: "2026-12-01T10:05:00.000Z"
+        - id: "NP-00030"
+          title: "Open parent with closed child"
+          priority: "P2"
+          state: "open"
+          author: "alice"
+          parent: null
+          created_at: "2026-12-01T10:10:00.000Z"
+        - id: "NP-00040"
+          title: "Claimed closed child"
+          priority: "P2"
+          state: "closed"
+          author: "alice"
+          parent: "NP-00030"
+          created_at: "2026-12-01T10:15:00.000Z"
+        - id: "NP-00050"
+          title: "Claimed deferred leaf"
+          priority: "P2"
+          state: "deferred"
+          author: "alice"
+          parent: null
+          created_at: "2026-12-01T10:20:00.000Z"
+        - id: "NP-00060"
+          title: "Open ticket with dangling parent"
+          priority: "P2"
+          state: "open"
+          author: "alice"
+          parent: "NP-00099"
+          created_at: "2026-12-01T10:25:00.000Z"
+      deleted_tickets:
+        - id: "NP-00099"
+          former_title: "Deleted ticket"
+      relationships:
+        blocked_by:
+          - source_id: "NP-00020"
+            target_id: "NP-00010"
+      local_claims:
+        - ticket_id: "NP-00020"
+          author: "worker-1"
+          claimed_at: "2026-12-01T10:30:00.000Z"
+        - ticket_id: "NP-00040"
+          author: "worker-2"
+          claimed_at: "2026-12-01T10:31:00.000Z"
+        - ticket_id: "NP-00050"
+          author: "worker-3"
+          claimed_at: "2026-12-01T10:32:00.000Z"
+    when:
+      operation: "GetTally"
+      input: {}
+    then:
+      result:
+        total: 6
+        by_state:
+          open: 4
+          deferred: 1
+          closed: 1
+        ready: 1
+        claimed: 3
+        reasons_not_ready:
+          claimed: 1
+          blocked: 1
+          ancestor_blocked: 0
+          ancestor_closed: 0
+          ancestor_deferred: 0
+          ancestor_missing: 1
+          ancestor_cycle: 0
+          descendants_open: 0
+          descendants_deferred: 0
+          descendants_closed: 1
+          deferred: 1
+          closed: 1
+    because: "Deleted NP-00099 is excluded from all counts. Total claimed is 3 across open (NP-00020), closed (NP-00040), and deferred (NP-00050), whereas reasons_not_ready.claimed is 1 because only claimed open tickets emit the 'claimed' token. NP-00020 contributes to both 'claimed' and 'blocked' simultaneously, and all absent tokens among the 12 defined tokens report 0."
+
+  - id: query-get-comment-returns-ticket-id-and-comment
+    summary: "GetComment returns the owning canonical ticket_id and full comment record for a canonical or Crockford-normalized CommentID."
+    illustrates:
+      - CORE-QUERY-014
+      - CORE-TYPE-018
+      - CORE-TYPE-019
+      - CORE-TYPE-001
+    given:
+      workspace:
+        prefix: "NP"
+      tickets:
+        - id: "NP-00020"
+          title: "Implement token refresh"
+          priority: "P2"
+          state: "open"
+          author: "alice"
+          created_at: "2026-12-01T10:00:00.000Z"
+          comments:
+            - comment_id: "NP-00020-c00112k"
+              author: "bob"
+              body: "Reviewed rotation edge cases."
+              created_at: "2026-12-01T10:30:00.000Z"
+    when:
+      operation: "GetComment"
+      input:
+        comment_id: "NP-o0020-C00il2k"
+    then:
+      result:
+        ticket_id: "NP-00020"
+        comment:
+          comment_id: "NP-00020-c00112k"
+          author: "bob"
+          body: "Reviewed rotation edge cases."
+          created_at: "2026-12-01T10:30:00.000Z"
+    because: "CORE-QUERY-014 normalizes NP-o0020-C00il2k to NP-00020-c00112k per CORE-TYPE-019, looks up owning ticket NP-00020, and returns both ticket_id and the full comment record."
+
+  - id: query-get-comment-deleted-ticket-not-found
+    summary: "GetComment targeting a comment whose owning ticket is permanently deleted fails with not_found."
+    illustrates:
+      - CORE-QUERY-014
+      - CORE-TICKET-017
+      - CORE-ERR-001
+    given:
+      workspace:
+        prefix: "NP"
+      deleted_tickets:
+        - id: "NP-00080"
+          former_comments:
+            - comment_id: "NP-00080-c123456"
+              author: "alice"
+              body: "Comment on deleted ticket"
+              created_at: "2026-12-01T10:05:00.000Z"
+    when:
+      operation: "GetComment"
+      input:
+        comment_id: "NP-00080-c123456"
+    then:
+      error:
+        category: "not_found"
+        message_non_empty: true
+    because: "Permanent ticket deletion hides the ticket and its comments from all user-visible queries, so GetComment fails with not_found."
+
+  - id: query-get-comment-unknown-suffix-not-found
+    summary: "GetComment targeting an unknown comment suffix on an existing non-deleted ticket fails with not_found."
+    illustrates:
+      - CORE-QUERY-014
+      - CORE-ERR-001
+    given:
+      workspace:
+        prefix: "NP"
+      tickets:
+        - id: "NP-00020"
+          title: "Existing ticket"
+          priority: "P2"
+          state: "open"
+          author: "alice"
+          created_at: "2026-12-01T10:00:00.000Z"
+          comments: []
+    when:
+      operation: "GetComment"
+      input:
+        comment_id: "NP-00020-c999999"
+    then:
+      error:
+        category: "not_found"
+        message_non_empty: true
+    because: "NP-00020-c999999 has valid syntax and matches prefix NP, but no comment with that ID exists on NP-00020."

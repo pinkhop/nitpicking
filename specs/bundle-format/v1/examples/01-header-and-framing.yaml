@@ -1,0 +1,283 @@
+metadata:
+  version: "0.8.0"
+  version_date: "2026-12-08"
+  status: "Draft"
+  specification:
+    title: "Nitpicking Bundle v1 (`bundle-format/v1`) — File Format Specification"
+    location: "specs/bundle-format/v1/SPEC.md"
+    version: "0.8.0"
+    version_date: "2026-12-08"
+
+examples:
+  - id: header-empty-v1-bundle
+    summary: "An empty version 1 bundle with zero operations encodes to and decodes from an exact 19-byte tagged CBOR header item."
+    illustrates:
+      - NPB1-FRAME-001
+      - NPB1-FRAME-002
+      - NPB1-HDR-001
+      - NPB1-HDR-003
+      - NPB1-CDDL-001
+      - NPB1-CONF-001
+      - NPB1-CONF-002
+      - NPB1-CONF-003
+    direction: bidirectional
+    bundle:
+      bundle_version: 1
+      prefix: "PRJ"
+      operations: []
+    binary_hex: |
+      D9 D9 F7 A4 00 44 4E 50 42 00 01 01 02 63 50 52 4A 03 00
+    because: >
+      Item 0 is CBOR tag 55799 (D9 D9 F7) wrapping a deterministic 4-entry definite map (A4)
+      with strictly ascending integer keys: key 0 magic "NPB\0" (00 44 4E 50 42 00), key 1
+      bundle_version 1 (01 01), key 2 prefix "PRJ" (02 63 50 52 4A), and key 3 operation_count
+      0 (03 00), followed by zero operation items and zero trailing bytes. Under NPB1-CONF-001,
+      NPB1-CONF-002, and NPB1-CONF-003, encoding and decoding round-trip losslessly and
+      bit-for-bit identically.
+
+  - id: header-future-version-before-opaque-body
+    summary: "A stream starting with a valid header prefix for bundle_version 2 followed by non-v1 bytes fails immediately with unsupported_version."
+    illustrates:
+      - NPB1-HDR-001
+      - NPB1-HDR-002
+      - NPB1-CONF-002
+    direction: decode
+    input_binary_hex: |
+      D9 D9 F7 A3 00 44 4E 50 42 00 01 02 02 F5 28 B5 2F FD
+    rejection: "unsupported_version"
+    because: >
+      Bytes 0..11 match the deterministic header prefix of NPB1-HDR-001: tag 55799 (D9 D9 F7),
+      3-entry definite map (A3, >= 2), key 0 equal to magic "NPB\0" (00 44 4E 50 42 00), and
+      key 1 equal to safe uint 2 (01 02). Under NPB1-HDR-002 Step 2, a v1 reader fails
+      immediately with unsupported_version without parsing the rest of Item 0 (key 2: boolean
+      true, F5) or the opaque trailing bytes (28 B5 2F FD, a zstd frame header rather than CBOR).
+
+  - id: header-version-zero-unsupported-decode
+    summary: "A stream whose valid deterministic header prefix carries bundle_version 0 fails with unsupported_version."
+    illustrates:
+      - NPB1-HDR-001
+      - NPB1-HDR-002
+      - NPB1-CONF-002
+    direction: decode
+    input_binary_hex: |
+      D9 D9 F7 A2 00 44 4E 50 42 00 01 00
+    rejection: "unsupported_version"
+    because: >
+      Bytes 0..11 satisfy every check of NPB1-HDR-001 and NPB1-HDR-002 Step 1: deterministic
+      tag 55799 (D9 D9 F7), definite map declaring 2 entries (A2, >= 2), key 0 magic "NPB\0"
+      (00 44 4E 50 42 00), and key 1 safe uint 0 (01 00, within 0..9007199254740991). Under
+      NPB1-HDR-002 Step 2, bundle_version 0 != 1 triggers immediate unsupported_version rather
+      than invalid_bundle.
+
+  - id: header-version-two-unsupported-encode
+    summary: "Encoding a logical bundle with bundle_version 2 fails with unsupported_version."
+    illustrates:
+      - NPB1-FRAME-004
+      - NPB1-CONF-001
+    direction: encode
+    input_bundle:
+      bundle_version: 2
+      prefix: "PRJ"
+      operations: []
+    rejection: "unsupported_version"
+    because: >
+      Under NPB1-CONF-001 Step 1, a version 1 writer checks bundle_version first; because 2 is
+      an unsigned integer within 0..9007199254740991 (NPB1-FRAME-004) other than 1, encoding
+      fails with unsupported_version.
+
+  - id: header-version-exceeds-safe-uint-decode
+    summary: "A header carrying bundle_version 9007199254740992 (2^53) fails with invalid_bundle rather than unsupported_version."
+    illustrates:
+      - NPB1-FRAME-004
+      - NPB1-HDR-001
+      - NPB1-HDR-002
+      - NPB1-CONF-002
+    direction: decode
+    input_binary_hex: |
+      D9 D9 F7 A4 00 44 4E 50 42 00 01 1B 00 20 00 00 00 00 00 00 02 63 50 52 4A 03 00
+    rejection: "invalid_bundle"
+    because: >
+      Key 1 encodes unsigned integer 9007199254740992 (2^53) as 1B 00 20 00 00 00 00 00 00,
+      which exceeds the NPB1-FRAME-004 safe-uint upper bound 9007199254740991 (2^53 - 1).
+      Because NPB1-HDR-001 item 4 and NPB1-HDR-002 Step 1 require key 1 to lie in
+      0..9007199254740991 before checking bundle_version != 1, the reader rejects the stream
+      as invalid_bundle rather than unsupported_version.
+
+  - id: header-negative-version-encode
+    summary: "Encoding a logical bundle with negative bundle_version -1 fails with invalid_bundle."
+    illustrates:
+      - NPB1-FRAME-004
+      - NPB1-CONF-001
+    direction: encode
+    input_bundle:
+      bundle_version: -1
+      prefix: "PRJ"
+      operations: []
+    rejection: "invalid_bundle"
+    because: >
+      Under NPB1-CONF-001 Step 1 and NPB1-FRAME-004, bundle_version must be an unsigned
+      integer in 0..9007199254740991; a negative value (-1) fails with invalid_bundle rather
+      than unsupported_version.
+
+  - id: header-missing-self-described-tag
+    summary: "An untagged version 1 header map missing outer CBOR tag 55799 fails with invalid_bundle."
+    illustrates:
+      - NPB1-HDR-001
+      - NPB1-HDR-002
+      - NPB1-HDR-003
+      - NPB1-CONF-002
+    direction: decode
+    input_binary_hex: |
+      A4 00 44 4E 50 42 00 01 01 02 63 50 52 4A 03 00
+    rejection: "invalid_bundle"
+    because: >
+      The stream begins directly with the 4-entry map A4 rather than the mandatory 3-byte
+      deterministic Self-Described CBOR tag 55799 prefix (D9 D9 F7) required by NPB1-HDR-001
+      item 1 and NPB1-HDR-002 Step 1, so the reader rejects it as invalid_bundle.
+
+  - id: header-wrong-magic-bytes
+    summary: "A tagged header whose key 0 byte string is \"NPX\\0\" instead of \"NPB\\0\" fails with invalid_bundle."
+    illustrates:
+      - NPB1-HDR-001
+      - NPB1-HDR-002
+      - NPB1-HDR-003
+      - NPB1-CONF-002
+    direction: decode
+    input_binary_hex: |
+      D9 D9 F7 A4 00 44 4E 50 58 00 01 01 02 63 50 52 4A 03 00
+    rejection: "invalid_bundle"
+    because: >
+      Key 0 holds 4-byte CBOR byte string 44 4E 50 58 00 ("NPX\0") instead of the exact
+      format magic 44 4E 50 42 00 ("NPB\0") required by NPB1-HDR-001 item 3 and NPB1-HDR-002
+      Step 1, so the reader rejects the stream as invalid_bundle.
+
+  - id: header-map-fewer-than-two-entries
+    summary: "A tagged header map declaring only one entry fails with invalid_bundle."
+    illustrates:
+      - NPB1-HDR-001
+      - NPB1-HDR-002
+      - NPB1-CONF-002
+    direction: decode
+    input_binary_hex: |
+      D9 D9 F7 A1 00 44 4E 50 42 00
+    rejection: "invalid_bundle"
+    because: >
+      After tag 55799 (D9 D9 F7), the map header A1 declares only 1 entry (key 0 magic
+      "NPB\0") and omits key 1 (bundle_version), violating NPB1-HDR-001 item 2 (>= 2 entries)
+      and NPB1-HDR-002 Step 1, so the reader rejects it as invalid_bundle.
+
+  - id: header-v1-missing-operation-count-key
+    summary: "A version 1 header map containing only keys 0, 1, and 2 (missing operation_count key 3) fails with invalid_bundle."
+    illustrates:
+      - NPB1-FRAME-006
+      - NPB1-HDR-002
+      - NPB1-HDR-003
+      - NPB1-CONF-002
+    direction: decode
+    input_binary_hex: |
+      D9 D9 F7 A3 00 44 4E 50 42 00 01 01 02 63 50 52 4A
+    rejection: "invalid_bundle"
+    because: >
+      Bytes 0..11 pass NPB1-HDR-002 Steps 1 and 2 (tag 55799, 3-entry map A3 >= 2, magic
+      "NPB\0", bundle_version 1), but Step 3 enforces the closed 4-entry version 1 header map
+      {0, 1, 2, 3} of NPB1-HDR-003 and NPB1-FRAME-006; missing key 3 (operation_count) fails
+      with invalid_bundle.
+
+  - id: header-v1-unknown-extra-key
+    summary: "A version 1 header map carrying an extra unknown key 4 fails with invalid_bundle."
+    illustrates:
+      - NPB1-FRAME-006
+      - NPB1-HDR-002
+      - NPB1-HDR-003
+      - NPB1-CONF-002
+    direction: decode
+    input_binary_hex: |
+      D9 D9 F7 A5 00 44 4E 50 42 00 01 01 02 63 50 52 4A 03 00 04 00
+    rejection: "invalid_bundle"
+    because: >
+      Bytes 0..11 pass NPB1-HDR-002 Steps 1 and 2 (tag 55799, 5-entry map A5 >= 2, magic
+      "NPB\0", bundle_version 1), but Step 3 enforces the closed 4-entry version 1 header map
+      {0, 1, 2, 3} of NPB1-HDR-003 and NPB1-FRAME-006; extra key 4 mapped to 0 (04 00) fails
+      with invalid_bundle.
+
+  - id: framing-empty-byte-stream
+    summary: "An empty zero-byte stream fails with invalid_bundle."
+    illustrates:
+      - NPB1-FRAME-001
+      - NPB1-HDR-002
+      - NPB1-CONF-002
+    direction: decode
+    input_binary_hex: ""
+    rejection: "invalid_bundle"
+    because: >
+      Under NPB1-FRAME-001 and NPB1-HDR-002 Step 1, every version 1 bundle must be a non-empty
+      CBOR Sequence starting with Item 0; a zero-byte input fails immediately with
+      invalid_bundle.
+
+  - id: framing-truncated-between-operations
+    summary: "A stream declaring operation_count 2 that ends cleanly after one valid operation fails with invalid_bundle."
+    illustrates:
+      - NPB1-FRAME-001
+      - NPB1-HDR-003
+      - NPB1-CONF-002
+    direction: decode
+    input_binary_hex: |
+      D9 D9 F7 A4 00 44 4E 50 42 00 01 01 02 63 50 52 4A 03 02
+      A9 00 64 6F 70 2D 31 01 F6 02 65 72 65 70 2D 31 03 82 1B 00 00 01 A2 3B C6 96 00 00 04 1B 00 00 01 A2 3B C6 96 00 05 65 61 6C 69 63 65 06 69 50 52 4A 2D 30 30 30 30 31 07 00 08 A6 00 64 49 6E 69 74 01 60 02 60 03 02 04 00 05 F6
+    rejection: "invalid_bundle"
+    because: >
+      Item 0 declares operation_count 2 (03 02) and Item 1 is a complete, valid deterministic
+      ticket_create operation (op_id "op-1", ticket_id "PRJ-00001", hlc [1796299200000, 0]), but
+      EOF occurs before Item 2 arrives. Under NPB1-FRAME-001 and NPB1-HDR-003, terminating
+      before all operation_count operation items are decoded fails with invalid_bundle.
+
+  - id: framing-truncated-mid-operation
+    summary: "A stream declaring operation_count 1 whose operation item terminates mid-payload map fails with invalid_bundle."
+    illustrates:
+      - NPB1-FRAME-001
+      - NPB1-CONF-002
+    direction: decode
+    input_binary_hex: |
+      D9 D9 F7 A4 00 44 4E 50 42 00 01 01 02 63 50 52 4A 03 01
+      A9 00 64 6F 70 2D 31 01 F6 02 65 72 65 70 2D 31 03 82 1B 00 00 01 A2 3B C6 96 00 00 04 1B 00 00 01 A2 3B C6 96 00 05 65 61 6C 69 63 65 06 69 50 52 4A 2D 30 30 30 30 31 07 00 08 A6 00 64 49 6E 69 74 01 60
+    rejection: "invalid_bundle"
+    because: >
+      Item 0 declares operation_count 1 (03 01), and Item 1 begins a valid 9-entry
+      ticket_create operation map (A9) through envelope keys 0..7 and key 8's 6-entry payload
+      map header (A6) plus payload keys 0 ("Init") and 1 (""), then reaches EOF with payload
+      keys 2..5 missing. Under NPB1-FRAME-001 and NPB1-CONF-002, truncation mid-item fails
+      with invalid_bundle.
+
+  - id: framing-trailing-byte-after-last-item
+    summary: "A valid empty version 1 bundle followed by a single trailing 0x00 byte fails with invalid_bundle."
+    illustrates:
+      - NPB1-FRAME-001
+      - NPB1-HDR-003
+      - NPB1-CONF-002
+    direction: decode
+    input_binary_hex: |
+      D9 D9 F7 A4 00 44 4E 50 42 00 01 01 02 63 50 52 4A 03 00
+      00
+    rejection: "invalid_bundle"
+    because: >
+      Item 0 is the exact 19-byte empty version 1 header with operation_count 0 (03 00), so
+      the stream must end immediately after byte 18. The extra trailing byte 00 violates
+      NPB1-FRAME-001 (zero padding, zero trailer items, and zero trailing bytes after Item
+      operation_count) and fails with invalid_bundle.
+
+  - id: framing-extra-operation-beyond-count
+    summary: "A valid operation item appearing after a header with operation_count 0 fails with invalid_bundle."
+    illustrates:
+      - NPB1-FRAME-001
+      - NPB1-HDR-003
+      - NPB1-CONF-002
+    direction: decode
+    input_binary_hex: |
+      D9 D9 F7 A4 00 44 4E 50 42 00 01 01 02 63 50 52 4A 03 00
+      A9 00 64 6F 70 2D 31 01 F6 02 65 72 65 70 2D 31 03 82 1B 00 00 01 A2 3B C6 96 00 00 04 1B 00 00 01 A2 3B C6 96 00 05 65 61 6C 69 63 65 06 69 50 52 4A 2D 30 30 30 30 31 07 00 08 A6 00 64 49 6E 69 74 01 60 02 60 03 02 04 00 05 F6
+    rejection: "invalid_bundle"
+    because: >
+      Item 0 declares operation_count 0 (03 00), yet a complete, valid deterministic
+      ticket_create operation item follows immediately after Item 0. Under NPB1-FRAME-001 and
+      NPB1-HDR-003, operation_count must equal the exact number of operation items and any
+      byte remaining after Item operation_count fails with invalid_bundle.

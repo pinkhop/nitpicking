@@ -166,9 +166,15 @@ env.secret.*
 # LOCAL FILES
 
 *.local
+*.local.html
+*.local.jpeg
+*.local.jpg
 *.local.json
 *.local.md
+*.local.pikchr
+*.local.png
 *.local.properties
+*.local.svg
 *.local.toml
 *.local.txt
 *.local.yaml
@@ -177,7 +183,6 @@ env.secret.*
 # MISE
 
 mise.local.toml
-
 
 ####################
 # NITPICKING (NP)

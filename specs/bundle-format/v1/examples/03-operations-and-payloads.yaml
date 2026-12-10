@@ -1,0 +1,627 @@
+metadata:
+  version: "0.8.0"
+  version_date: "2026-12-08"
+  status: "Draft"
+  specification:
+    title: "Nitpicking Bundle v1 (`bundle-format/v1`) — File Format Specification"
+    location: "specs/bundle-format/v1/SPEC.md"
+    version: "0.8.0"
+    version_date: "2026-12-08"
+
+examples:
+  - id: op-ticket-create-root-and-deferred-child
+    summary: "Two ticket_create operations encode a P0 open root with explicit null parent and a P4 deferred child with empty text fields and a string parent."
+    illustrates:
+      - NPB1-FRAME-001
+      - NPB1-FRAME-006
+      - NPB1-HDR-003
+      - NPB1-OP-001
+      - NPB1-OP-004
+      - NPB1-CDDL-001
+      - NPB1-CONF-001
+      - NPB1-CONF-002
+      - NPB1-CONF-003
+    direction: bidirectional
+    bundle:
+      bundle_version: 1
+      prefix: "PRJ"
+      operations:
+        - op_id: "op-1"
+          causal_parent: null
+          replica_id: "rep-a"
+          hlc:
+            physical_ms: 1700000000000
+            logical_counter: 0
+          wall_time_ms: 1700000000000
+          author: "alice"
+          ticket_id: "PRJ-00001"
+          op_type: "ticket_create"
+          payload:
+            title: "Root"
+            description: "Top ticket"
+            acceptance_criteria: "Done"
+            priority: "P0"
+            state: "open"
+            parent: null
+        - op_id: "op-2"
+          causal_parent: null
+          replica_id: "rep-a"
+          hlc:
+            physical_ms: 1700000001000
+            logical_counter: 0
+          wall_time_ms: 1700000001000
+          author: "alice"
+          ticket_id: "PRJ-00002"
+          op_type: "ticket_create"
+          payload:
+            title: "Child"
+            description: ""
+            acceptance_criteria: ""
+            priority: "P4"
+            state: "deferred"
+            parent: "PRJ-00001"
+    binary_hex: |
+      D9 D9 F7 A4 00 44 4E 50 42 00 01 01 02 63 50 52 4A 03 02
+      A9 00 64 6F 70 2D 31 01 F6 02 65 72 65 70 2D 61 03 82 1B 00 00 01 8B CF E5 68 00 00 04 1B 00 00 01 8B CF E5 68 00 05 65 61 6C 69 63 65 06 69 50 52 4A 2D 30 30 30 30 31 07 00 08 A6 00 64 52 6F 6F 74 01 6A 54 6F 70 20 74 69 63 6B 65 74 02 64 44 6F 6E 65 03 00 04 00 05 F6
+      A9 00 64 6F 70 2D 32 01 F6 02 65 72 65 70 2D 61 03 82 1B 00 00 01 8B CF E5 6B E8 00 04 1B 00 00 01 8B CF E5 6B E8 05 65 61 6C 69 63 65 06 69 50 52 4A 2D 30 30 30 30 32 07 00 08 A6 00 65 43 68 69 6C 64 01 60 02 60 03 04 04 01 05 69 50 52 4A 2D 30 30 30 30 31
+    because: >
+      Under NPB1-OP-001 and NPB1-OP-004, both operations use op_type 0 (07 00), explicit null
+      causal_parent (01 F6), and a closed 6-entry payload map (A6) with keys 0..5. Item 1 encodes
+      priority P0 (03 00), state open (04 00), and explicit null parent (05 F6) rather than
+      omitting key 5 (NPB1-FRAME-006). Item 2 encodes empty description (01 60) and
+      acceptance_criteria (02 60) as zero-length tstr rather than null, priority P4 (03 04), state
+      deferred (04 01), and parent "PRJ-00001" (05 69 50 52 4A 2D 30 30 30 30 31).
+
+  - id: op-field-update-all-five-fields
+    summary: "Five field_update operations cover title, cleared description, acceptance_criteria, integer-coded priority P1, and cleared null parent."
+    illustrates:
+      - NPB1-FRAME-006
+      - NPB1-OP-001
+      - NPB1-OP-004
+      - NPB1-CDDL-001
+      - NPB1-CONF-001
+      - NPB1-CONF-002
+      - NPB1-CONF-003
+    direction: bidirectional
+    bundle:
+      bundle_version: 1
+      prefix: "PRJ"
+      operations:
+        - op_id: "op-2"
+          causal_parent: "op-1"
+          replica_id: "rep-a"
+          hlc:
+            physical_ms: 1700000001000
+            logical_counter: 0
+          wall_time_ms: 1700000001000
+          author: "alice"
+          ticket_id: "PRJ-00001"
+          op_type: "field_update"
+          payload:
+            field: "title"
+            value: "Updated"
+        - op_id: "op-3"
+          causal_parent: "op-2"
+          replica_id: "rep-a"
+          hlc:
+            physical_ms: 1700000002000
+            logical_counter: 0
+          wall_time_ms: 1700000002000
+          author: "alice"
+          ticket_id: "PRJ-00001"
+          op_type: "field_update"
+          payload:
+            field: "description"
+            value: ""
+        - op_id: "op-4"
+          causal_parent: "op-3"
+          replica_id: "rep-a"
+          hlc:
+            physical_ms: 1700000003000
+            logical_counter: 0
+          wall_time_ms: 1700000003000
+          author: "alice"
+          ticket_id: "PRJ-00001"
+          op_type: "field_update"
+          payload:
+            field: "acceptance_criteria"
+            value: "Pass"
+        - op_id: "op-5"
+          causal_parent: "op-4"
+          replica_id: "rep-a"
+          hlc:
+            physical_ms: 1700000004000
+            logical_counter: 0
+          wall_time_ms: 1700000004000
+          author: "alice"
+          ticket_id: "PRJ-00001"
+          op_type: "field_update"
+          payload:
+            field: "priority"
+            value: "P1"
+        - op_id: "op-6"
+          causal_parent: "op-5"
+          replica_id: "rep-a"
+          hlc:
+            physical_ms: 1700000005000
+            logical_counter: 0
+          wall_time_ms: 1700000005000
+          author: "alice"
+          ticket_id: "PRJ-00001"
+          op_type: "field_update"
+          payload:
+            field: "parent"
+            value: null
+    binary_hex: |
+      D9 D9 F7 A4 00 44 4E 50 42 00 01 01 02 63 50 52 4A 03 05
+      A9 00 64 6F 70 2D 32 01 64 6F 70 2D 31 02 65 72 65 70 2D 61 03 82 1B 00 00 01 8B CF E5 6B E8 00 04 1B 00 00 01 8B CF E5 6B E8 05 65 61 6C 69 63 65 06 69 50 52 4A 2D 30 30 30 30 31 07 01 08 A2 00 00 01 67 55 70 64 61 74 65 64
+      A9 00 64 6F 70 2D 33 01 64 6F 70 2D 32 02 65 72 65 70 2D 61 03 82 1B 00 00 01 8B CF E5 6F D0 00 04 1B 00 00 01 8B CF E5 6F D0 05 65 61 6C 69 63 65 06 69 50 52 4A 2D 30 30 30 30 31 07 01 08 A2 00 01 01 60
+      A9 00 64 6F 70 2D 34 01 64 6F 70 2D 33 02 65 72 65 70 2D 61 03 82 1B 00 00 01 8B CF E5 73 B8 00 04 1B 00 00 01 8B CF E5 73 B8 05 65 61 6C 69 63 65 06 69 50 52 4A 2D 30 30 30 30 31 07 01 08 A2 00 02 01 64 50 61 73 73
+      A9 00 64 6F 70 2D 35 01 64 6F 70 2D 34 02 65 72 65 70 2D 61 03 82 1B 00 00 01 8B CF E5 77 A0 00 04 1B 00 00 01 8B CF E5 77 A0 05 65 61 6C 69 63 65 06 69 50 52 4A 2D 30 30 30 30 31 07 01 08 A2 00 03 01 01
+      A9 00 64 6F 70 2D 36 01 64 6F 70 2D 35 02 65 72 65 70 2D 61 03 82 1B 00 00 01 8B CF E5 7B 88 00 04 1B 00 00 01 8B CF E5 7B 88 05 65 61 6C 69 63 65 06 69 50 52 4A 2D 30 30 30 30 31 07 01 08 A2 00 04 01 F6
+    because: >
+      Under NPB1-OP-004, each field_update carries op_type 1 (07 01), a non-null tstr
+      causal_parent, and a 2-entry payload map (A2) whose value type depends on field key 0: title
+      (00 00) takes tstr "Updated", clearing description (00 01) encodes empty tstr "" (01 60),
+      acceptance_criteria (00 02) takes tstr "Pass", priority (00 03) encodes P1 as uint 1 (01
+      01), and clearing parent (00 04) encodes explicit CBOR null (01 F6) under NPB1-FRAME-006.
+
+  - id: op-state-set-and-ticket-delete
+    summary: "A state_set to closed and a ticket_delete with two observed_leaf_ops round-trip with exact enum codes and preserved list order."
+    illustrates:
+      - NPB1-OP-001
+      - NPB1-OP-004
+      - NPB1-CDDL-001
+      - NPB1-CONF-001
+      - NPB1-CONF-002
+      - NPB1-CONF-003
+    direction: bidirectional
+    bundle:
+      bundle_version: 1
+      prefix: "PRJ"
+      operations:
+        - op_id: "op-30"
+          causal_parent: "op-20"
+          replica_id: "rep-a"
+          hlc:
+            physical_ms: 1700000001000
+            logical_counter: 0
+          wall_time_ms: 1700000001000
+          author: "alice"
+          ticket_id: "PRJ-00001"
+          op_type: "state_set"
+          payload:
+            state: "closed"
+        - op_id: "op-31"
+          causal_parent: "op-30"
+          replica_id: "rep-a"
+          hlc:
+            physical_ms: 1700000002000
+            logical_counter: 0
+          wall_time_ms: 1700000002000
+          author: "alice"
+          ticket_id: "PRJ-00001"
+          op_type: "ticket_delete"
+          payload:
+            observed_leaf_ops:
+              - "op-10"
+              - "op-20"
+    binary_hex: |
+      D9 D9 F7 A4 00 44 4E 50 42 00 01 01 02 63 50 52 4A 03 02
+      A9 00 65 6F 70 2D 33 30 01 65 6F 70 2D 32 30 02 65 72 65 70 2D 61 03 82 1B 00 00 01 8B CF E5 6B E8 00 04 1B 00 00 01 8B CF E5 6B E8 05 65 61 6C 69 63 65 06 69 50 52 4A 2D 30 30 30 30 31 07 02 08 A1 00 02
+      A9 00 65 6F 70 2D 33 31 01 65 6F 70 2D 33 30 02 65 72 65 70 2D 61 03 82 1B 00 00 01 8B CF E5 6F D0 00 04 1B 00 00 01 8B CF E5 6F D0 05 65 61 6C 69 63 65 06 69 50 52 4A 2D 30 30 30 30 31 07 03 08 A1 00 82 65 6F 70 2D 31 30 65 6F 70 2D 32 30
+    because: >
+      Under NPB1-OP-004, state_set (op_type 2, 07 02) allows state code 2 (closed) in its 1-entry
+      payload (A1 00 02), unlike ticket_create. ticket_delete (op_type 3, 07 03) encodes its
+      1-entry payload as key 0 mapped to a non-empty definite-length CBOR array (82) of tstr
+      elements ["op-10", "op-20"], whose exact element order is preserved verbatim under
+      NPB1-CONF-001 through NPB1-CONF-003.
+
+  - id: op-labels-relationships-and-comment
+    summary: "label_set, label_remove, rel_add (blocked_by), rel_remove (related_to), and comment_add encode and decode with their exact closed payloads."
+    illustrates:
+      - NPB1-OP-001
+      - NPB1-OP-004
+      - NPB1-CDDL-001
+      - NPB1-CONF-001
+      - NPB1-CONF-002
+      - NPB1-CONF-003
+    direction: bidirectional
+    bundle:
+      bundle_version: 1
+      prefix: "PRJ"
+      operations:
+        - op_id: "op-2"
+          causal_parent: "op-1"
+          replica_id: "rep-a"
+          hlc:
+            physical_ms: 1700000001000
+            logical_counter: 0
+          wall_time_ms: 1700000001000
+          author: "alice"
+          ticket_id: "PRJ-00001"
+          op_type: "label_set"
+          payload:
+            key: "area"
+            value: "cli"
+        - op_id: "op-3"
+          causal_parent: "op-2"
+          replica_id: "rep-a"
+          hlc:
+            physical_ms: 1700000002000
+            logical_counter: 0
+          wall_time_ms: 1700000002000
+          author: "alice"
+          ticket_id: "PRJ-00001"
+          op_type: "label_remove"
+          payload:
+            key: "area"
+        - op_id: "op-4"
+          causal_parent: "op-3"
+          replica_id: "rep-a"
+          hlc:
+            physical_ms: 1700000003000
+            logical_counter: 0
+          wall_time_ms: 1700000003000
+          author: "alice"
+          ticket_id: "PRJ-00001"
+          op_type: "rel_add"
+          payload:
+            rel_type: "blocked_by"
+            target_id: "PRJ-00002"
+        - op_id: "op-5"
+          causal_parent: "op-4"
+          replica_id: "rep-a"
+          hlc:
+            physical_ms: 1700000004000
+            logical_counter: 0
+          wall_time_ms: 1700000004000
+          author: "alice"
+          ticket_id: "PRJ-00001"
+          op_type: "rel_remove"
+          payload:
+            rel_type: "related_to"
+            target_id: "PRJ-00003"
+        - op_id: "op-6"
+          causal_parent: "op-5"
+          replica_id: "rep-a"
+          hlc:
+            physical_ms: 1700000005000
+            logical_counter: 0
+          wall_time_ms: 1700000005000
+          author: "alice"
+          ticket_id: "PRJ-00001"
+          op_type: "comment_add"
+          payload:
+            comment_id: "cmt-1"
+            body: "Ready"
+    binary_hex: |
+      D9 D9 F7 A4 00 44 4E 50 42 00 01 01 02 63 50 52 4A 03 05
+      A9 00 64 6F 70 2D 32 01 64 6F 70 2D 31 02 65 72 65 70 2D 61 03 82 1B 00 00 01 8B CF E5 6B E8 00 04 1B 00 00 01 8B CF E5 6B E8 05 65 61 6C 69 63 65 06 69 50 52 4A 2D 30 30 30 30 31 07 04 08 A2 00 64 61 72 65 61 01 63 63 6C 69
+      A9 00 64 6F 70 2D 33 01 64 6F 70 2D 32 02 65 72 65 70 2D 61 03 82 1B 00 00 01 8B CF E5 6F D0 00 04 1B 00 00 01 8B CF E5 6F D0 05 65 61 6C 69 63 65 06 69 50 52 4A 2D 30 30 30 30 31 07 05 08 A1 00 64 61 72 65 61
+      A9 00 64 6F 70 2D 34 01 64 6F 70 2D 33 02 65 72 65 70 2D 61 03 82 1B 00 00 01 8B CF E5 73 B8 00 04 1B 00 00 01 8B CF E5 73 B8 05 65 61 6C 69 63 65 06 69 50 52 4A 2D 30 30 30 30 31 07 06 08 A2 00 00 01 69 50 52 4A 2D 30 30 30 30 32
+      A9 00 64 6F 70 2D 35 01 64 6F 70 2D 34 02 65 72 65 70 2D 61 03 82 1B 00 00 01 8B CF E5 77 A0 00 04 1B 00 00 01 8B CF E5 77 A0 05 65 61 6C 69 63 65 06 69 50 52 4A 2D 30 30 30 30 31 07 07 08 A2 00 01 01 69 50 52 4A 2D 30 30 30 30 33
+      A9 00 64 6F 70 2D 36 01 64 6F 70 2D 35 02 65 72 65 70 2D 61 03 82 1B 00 00 01 8B CF E5 7B 88 00 04 1B 00 00 01 8B CF E5 7B 88 05 65 61 6C 69 63 65 06 69 50 52 4A 2D 30 30 30 30 31 07 08 08 A2 00 65 63 6D 74 2D 31 01 65 52 65 61 64 79
+    because: >
+      Under NPB1-OP-004, op_type codes 4..8 select their closed integer-keyed payloads: label_set
+      (07 04) uses {0: "area", 1: "cli"} (A2), label_remove (07 05) uses {0: "area"} (A1), rel_add
+      (07 06) maps blocked_by to 0 in {0: 0, 1: "PRJ-00002"} (A2), rel_remove (07 07) maps
+      related_to to 1 in {0: 1, 1: "PRJ-00003"} (A2), and comment_add (07 08) uses {0: "cmt-1", 1:
+      "Ready"} (A2).
+
+  - id: op-ticket-create-non-null-causal-parent-decode
+    summary: "A ticket_create operation whose causal_parent is a text string instead of null is rejected as invalid_bundle."
+    illustrates:
+      - NPB1-OP-001
+      - NPB1-CDDL-001
+      - NPB1-CONF-002
+    direction: decode
+    input_binary_hex: |
+      D9 D9 F7 A4 00 44 4E 50 42 00 01 01 02 63 50 52 4A 03 01
+      A9 00 64 6F 70 2D 31 01 64 6F 70 2D 30 02 65 72 65 70 2D 61 03 82 1B 00 00 01 8B CF E5 68 00 00 04 1B 00 00 01 8B CF E5 68 00 05 65 61 6C 69 63 65 06 69 50 52 4A 2D 30 30 30 30 31 07 00 08 A6 00 64 52 6F 6F 74 01 60 02 60 03 02 04 00 05 F6
+    rejection: "invalid_bundle"
+    because: >
+      Item 1 has op_type 0 (ticket_create, 07 00), but key 1 (causal_parent) encodes tstr "op-0"
+      (01 64 6F 70 2D 30). NPB1-OP-001 and NPB1-CDDL-001 require key 1 to be CBOR null (F6) if and
+      only if op_type is 0, so a reader must reject the stream as invalid_bundle under
+      NPB1-CONF-002.
+
+  - id: op-state-set-null-causal-parent-decode
+    summary: "A state_set operation whose causal_parent is null instead of a text string is rejected as invalid_bundle."
+    illustrates:
+      - NPB1-FRAME-003
+      - NPB1-OP-001
+      - NPB1-CDDL-001
+      - NPB1-CONF-002
+    direction: decode
+    input_binary_hex: |
+      D9 D9 F7 A4 00 44 4E 50 42 00 01 01 02 63 50 52 4A 03 01
+      A9 00 64 6F 70 2D 32 01 F6 02 65 72 65 70 2D 61 03 82 1B 00 00 01 8B CF E5 6B E8 00 04 1B 00 00 01 8B CF E5 6B E8 05 65 61 6C 69 63 65 06 69 50 52 4A 2D 30 30 30 30 31 07 02 08 A1 00 02
+    rejection: "invalid_bundle"
+    because: >
+      Item 1 has op_type 2 (state_set, 07 02), but key 1 (causal_parent) encodes CBOR null (01
+      F6). NPB1-OP-001 requires key 1 to be a tstr whenever op_type is in 1..8, and NPB1-FRAME-003
+      forbids null in non-nullable positions, requiring invalid_bundle under NPB1-CONF-002.
+
+  - id: op-omitted-causal-parent-key-decode
+    summary: "An 8-entry operation map that omits key 1 (causal_parent) instead of encoding explicit null is rejected as invalid_bundle."
+    illustrates:
+      - NPB1-FRAME-006
+      - NPB1-OP-001
+      - NPB1-CDDL-001
+      - NPB1-CONF-002
+    direction: decode
+    input_binary_hex: |
+      D9 D9 F7 A4 00 44 4E 50 42 00 01 01 02 63 50 52 4A 03 01
+      A8 00 64 6F 70 2D 31 02 65 72 65 70 2D 61 03 82 1B 00 00 01 8B CF E5 68 00 00 04 1B 00 00 01 8B CF E5 68 00 05 65 61 6C 69 63 65 06 69 50 52 4A 2D 30 30 30 30 31 07 00 08 A6 00 64 52 6F 6F 74 01 60 02 60 03 02 04 00 05 F6
+    rejection: "invalid_bundle"
+    because: >
+      Item 1 starts with an 8-entry map header (A8) containing keys {0, 2, 3, 4, 5, 6, 7, 8} and
+      omits key 1 (causal_parent). Under NPB1-FRAME-006 and NPB1-OP-001, every operation map is
+      closed with all 9 keys 0..8 (A9) and nullable causal_parent on ticket_create must be encoded
+      explicitly as 01 F6.
+
+  - id: op-omitted-parent-key-decode
+    summary: "A 5-entry ticket_create payload map that omits key 5 (parent) instead of encoding explicit null is rejected as invalid_bundle."
+    illustrates:
+      - NPB1-FRAME-006
+      - NPB1-OP-004
+      - NPB1-CDDL-001
+      - NPB1-CONF-002
+    direction: decode
+    input_binary_hex: |
+      D9 D9 F7 A4 00 44 4E 50 42 00 01 01 02 63 50 52 4A 03 01
+      A9 00 64 6F 70 2D 31 01 F6 02 65 72 65 70 2D 61 03 82 1B 00 00 01 8B CF E5 68 00 00 04 1B 00 00 01 8B CF E5 68 00 05 65 61 6C 69 63 65 06 69 50 52 4A 2D 30 30 30 30 31 07 00 08 A5 00 64 52 6F 6F 74 01 60 02 60 03 02 04 00
+    rejection: "invalid_bundle"
+    because: >
+      Item 1 encodes its ticket_create payload (key 8) as a 5-entry map (A5) with keys {0, 1, 2,
+      3, 4}, omitting key 5 (parent). Under NPB1-FRAME-006 and NPB1-OP-004, the ticket_create
+      payload map is closed with 6 keys (A6) and an absent parent must be encoded explicitly as 05
+      F6.
+
+  - id: op-ticket-create-closed-state-decode
+    summary: "A ticket_create payload with state code 2 (closed) is rejected as invalid_bundle on decode."
+    illustrates:
+      - NPB1-OP-004
+      - NPB1-CDDL-001
+      - NPB1-CONF-002
+    direction: decode
+    input_binary_hex: |
+      D9 D9 F7 A4 00 44 4E 50 42 00 01 01 02 63 50 52 4A 03 01
+      A9 00 64 6F 70 2D 31 01 F6 02 65 72 65 70 2D 61 03 82 1B 00 00 01 8B CF E5 68 00 00 04 1B 00 00 01 8B CF E5 68 00 05 65 61 6C 69 63 65 06 69 50 52 4A 2D 30 30 30 30 31 07 00 08 A6 00 64 52 6F 6F 74 01 60 02 60 03 02 04 02 05 F6
+    rejection: "invalid_bundle"
+    because: >
+      In Item 1's ticket_create payload, key 4 (state) encodes uint 2 (04 02, closed). NPB1-OP-004
+      and NPB1-CDDL-001 restrict ticket_create state to 0..1 (open or deferred), requiring
+      invalid_bundle under NPB1-CONF-002.
+
+  - id: op-field-update-title-null-decode
+    summary: "A field_update for title (field 0) with CBOR null as its value is rejected as invalid_bundle."
+    illustrates:
+      - NPB1-FRAME-003
+      - NPB1-OP-004
+      - NPB1-CDDL-001
+      - NPB1-CONF-002
+    direction: decode
+    input_binary_hex: |
+      D9 D9 F7 A4 00 44 4E 50 42 00 01 01 02 63 50 52 4A 03 01
+      A9 00 64 6F 70 2D 32 01 64 6F 70 2D 31 02 65 72 65 70 2D 61 03 82 1B 00 00 01 8B CF E5 6B E8 00 04 1B 00 00 01 8B CF E5 6B E8 05 65 61 6C 69 63 65 06 69 50 52 4A 2D 30 30 30 30 31 07 01 08 A2 00 00 01 F6
+    rejection: "invalid_bundle"
+    because: >
+      Item 1's field_update payload is {0: 0, 1: null} (A2 00 00 01 F6). Under NPB1-OP-004 and
+      NPB1-CDDL-001, field 0 (title) requires value to be a tstr (never null), and NPB1-FRAME-003
+      forbids null outside explicitly nullable positions, requiring invalid_bundle under
+      NPB1-CONF-002.
+
+  - id: op-field-update-description-null-decode
+    summary: "A field_update for description (field 1) with CBOR null instead of an empty text string is rejected as invalid_bundle."
+    illustrates:
+      - NPB1-FRAME-003
+      - NPB1-OP-004
+      - NPB1-CDDL-001
+      - NPB1-CONF-002
+    direction: decode
+    input_binary_hex: |
+      D9 D9 F7 A4 00 44 4E 50 42 00 01 01 02 63 50 52 4A 03 01
+      A9 00 64 6F 70 2D 32 01 64 6F 70 2D 31 02 65 72 65 70 2D 61 03 82 1B 00 00 01 8B CF E5 6B E8 00 04 1B 00 00 01 8B CF E5 6B E8 05 65 61 6C 69 63 65 06 69 50 52 4A 2D 30 30 30 30 31 07 01 08 A2 00 01 01 F6
+    rejection: "invalid_bundle"
+    because: >
+      Item 1's field_update payload is {0: 1, 1: null} (A2 00 01 01 F6). Under NPB1-OP-004, field
+      1 (description) requires a tstr (clearing description uses empty tstr 60, not null F6), and
+      NPB1-FRAME-003 forbids null in non-nullable positions, requiring invalid_bundle under
+      NPB1-CONF-002.
+
+  - id: op-field-update-priority-string-decode
+    summary: "A field_update for priority (field 3) carrying the text string \"P1\" instead of uint 1 is rejected as invalid_bundle."
+    illustrates:
+      - NPB1-OP-004
+      - NPB1-CDDL-001
+      - NPB1-CONF-002
+    direction: decode
+    input_binary_hex: |
+      D9 D9 F7 A4 00 44 4E 50 42 00 01 01 02 63 50 52 4A 03 01
+      A9 00 64 6F 70 2D 32 01 64 6F 70 2D 31 02 65 72 65 70 2D 61 03 82 1B 00 00 01 8B CF E5 6B E8 00 04 1B 00 00 01 8B CF E5 6B E8 05 65 61 6C 69 63 65 06 69 50 52 4A 2D 30 30 30 30 31 07 01 08 A2 00 03 01 62 50 31
+    rejection: "invalid_bundle"
+    because: >
+      Item 1's field_update payload is {0: 3, 1: "P1"} (A2 00 03 01 62 50 31). Under NPB1-OP-004
+      and NPB1-CDDL-001, field 3 (priority) requires a CBOR uint in 0..4 (01 for P1) rather than a
+      text string, requiring invalid_bundle under NPB1-CONF-002.
+
+  - id: op-field-update-priority-out-of-range-decode
+    summary: "A field_update for priority (field 3) with out-of-range uint 5 is rejected as invalid_bundle."
+    illustrates:
+      - NPB1-OP-004
+      - NPB1-CDDL-001
+      - NPB1-CONF-002
+    direction: decode
+    input_binary_hex: |
+      D9 D9 F7 A4 00 44 4E 50 42 00 01 01 02 63 50 52 4A 03 01
+      A9 00 64 6F 70 2D 32 01 64 6F 70 2D 31 02 65 72 65 70 2D 61 03 82 1B 00 00 01 8B CF E5 6B E8 00 04 1B 00 00 01 8B CF E5 6B E8 05 65 61 6C 69 63 65 06 69 50 52 4A 2D 30 30 30 30 31 07 01 08 A2 00 03 01 05
+    rejection: "invalid_bundle"
+    because: >
+      Item 1's field_update payload is {0: 3, 1: 5} (A2 00 03 01 05). Under NPB1-OP-004 and
+      NPB1-CDDL-001, priority codes are restricted to 0..4 (P0..P4), so code 5 must be rejected as
+      invalid_bundle under NPB1-CONF-002.
+
+  - id: op-ticket-delete-empty-observed-leaves-decode
+    summary: "A ticket_delete payload with an empty observed_leaf_ops array is rejected as invalid_bundle on decode."
+    illustrates:
+      - NPB1-OP-004
+      - NPB1-CDDL-001
+      - NPB1-CONF-002
+    direction: decode
+    input_binary_hex: |
+      D9 D9 F7 A4 00 44 4E 50 42 00 01 01 02 63 50 52 4A 03 01
+      A9 00 64 6F 70 2D 32 01 64 6F 70 2D 31 02 65 72 65 70 2D 61 03 82 1B 00 00 01 8B CF E5 6B E8 00 04 1B 00 00 01 8B CF E5 6B E8 05 65 61 6C 69 63 65 06 69 50 52 4A 2D 30 30 30 30 31 07 03 08 A1 00 80
+    rejection: "invalid_bundle"
+    because: >
+      Item 1's ticket_delete payload (op_type 3, 07 03) encodes {0: []} (A1 00 80). NPB1-OP-004
+      and NPB1-CDDL-001 ([+ tstr]) require observed_leaf_ops to be a non-empty array of text
+      strings, requiring invalid_bundle under NPB1-CONF-002.
+
+  - id: op-unknown-op-type-decode
+    summary: "An operation carrying unknown op_type code 9 is rejected as invalid_bundle."
+    illustrates:
+      - NPB1-OP-001
+      - NPB1-OP-004
+      - NPB1-CDDL-001
+      - NPB1-CONF-002
+    direction: decode
+    input_binary_hex: |
+      D9 D9 F7 A4 00 44 4E 50 42 00 01 01 02 63 50 52 4A 03 01
+      A9 00 64 6F 70 2D 32 01 64 6F 70 2D 31 02 65 72 65 70 2D 61 03 82 1B 00 00 01 8B CF E5 6B E8 00 04 1B 00 00 01 8B CF E5 6B E8 05 65 61 6C 69 63 65 06 69 50 52 4A 2D 30 30 30 30 31 07 09 08 A0
+    rejection: "invalid_bundle"
+    because: >
+      Item 1 encodes key 7 (op_type) as uint 9 (07 09) with empty payload map (08 A0). NPB1-OP-001
+      and NPB1-OP-004 restrict op_type to 0..8, so unknown code 9 must be rejected as
+      invalid_bundle under NPB1-CONF-002.
+
+  - id: op-unknown-rel-type-decode
+    summary: "A rel_add payload carrying unknown rel_type code 2 is rejected as invalid_bundle."
+    illustrates:
+      - NPB1-OP-004
+      - NPB1-CDDL-001
+      - NPB1-CONF-002
+    direction: decode
+    input_binary_hex: |
+      D9 D9 F7 A4 00 44 4E 50 42 00 01 01 02 63 50 52 4A 03 01
+      A9 00 64 6F 70 2D 32 01 64 6F 70 2D 31 02 65 72 65 70 2D 61 03 82 1B 00 00 01 8B CF E5 6B E8 00 04 1B 00 00 01 8B CF E5 6B E8 05 65 61 6C 69 63 65 06 69 50 52 4A 2D 30 30 30 30 31 07 06 08 A2 00 02 01 69 50 52 4A 2D 30 30 30 30 32
+    rejection: "invalid_bundle"
+    because: >
+      Item 1's rel_add payload (op_type 6, 07 06) encodes {0: 2, 1: "PRJ-00002"} (key 0 value 02).
+      NPB1-OP-004 and NPB1-CDDL-001 restrict rel_type to 0..1 (blocked_by or related_to),
+      requiring invalid_bundle under NPB1-CONF-002.
+
+  - id: op-label-remove-extra-payload-key-decode
+    summary: "A label_remove payload containing an unexpected extra key 1 is rejected as invalid_bundle."
+    illustrates:
+      - NPB1-FRAME-006
+      - NPB1-OP-004
+      - NPB1-CDDL-001
+      - NPB1-CONF-002
+    direction: decode
+    input_binary_hex: |
+      D9 D9 F7 A4 00 44 4E 50 42 00 01 01 02 63 50 52 4A 03 01
+      A9 00 64 6F 70 2D 32 01 64 6F 70 2D 31 02 65 72 65 70 2D 61 03 82 1B 00 00 01 8B CF E5 6B E8 00 04 1B 00 00 01 8B CF E5 6B E8 05 65 61 6C 69 63 65 06 69 50 52 4A 2D 30 30 30 30 31 07 05 08 A2 00 64 61 72 65 61 01 63 63 6C 69
+    rejection: "invalid_bundle"
+    because: >
+      Item 1's label_remove payload (op_type 5, 07 05) encodes a 2-entry map (A2) with extra key 1
+      ("cli"). Under NPB1-FRAME-006, NPB1-OP-004, and NPB1-CDDL-001, label_remove's payload is a
+      closed 1-entry map {0: key} (A1), so any extra key must be rejected as invalid_bundle under
+      NPB1-CONF-002.
+
+  - id: op-ticket-create-closed-state-encode
+    summary: "Encoding a logical ticket_create operation with state \"closed\" fails with invalid_bundle."
+    illustrates:
+      - NPB1-OP-004
+      - NPB1-CDDL-001
+      - NPB1-CONF-001
+    direction: encode
+    input_bundle:
+      bundle_version: 1
+      prefix: "PRJ"
+      operations:
+        - op_id: "op-1"
+          causal_parent: null
+          replica_id: "rep-a"
+          hlc:
+            physical_ms: 1700000000000
+            logical_counter: 0
+          wall_time_ms: 1700000000000
+          author: "alice"
+          ticket_id: "PRJ-00001"
+          op_type: "ticket_create"
+          payload:
+            title: "Root"
+            description: ""
+            acceptance_criteria: ""
+            priority: "P2"
+            state: "closed"
+            parent: null
+    rejection: "invalid_bundle"
+    because: >
+      Under NPB1-OP-004 and NPB1-CDDL-001, ticket_create allows only state "open" (0) or
+      "deferred" (1) and forbids "closed" (2). Under NPB1-CONF-001 Step 2, a writer must reject
+      the bundle as invalid_bundle rather than emitting a non-conforming byte stream.
+
+  - id: op-ticket-delete-empty-observed-leaves-encode
+    summary: "Encoding a logical ticket_delete operation with an empty observed_leaf_ops list fails with invalid_bundle."
+    illustrates:
+      - NPB1-OP-004
+      - NPB1-CDDL-001
+      - NPB1-CONF-001
+    direction: encode
+    input_bundle:
+      bundle_version: 1
+      prefix: "PRJ"
+      operations:
+        - op_id: "op-2"
+          causal_parent: "op-1"
+          replica_id: "rep-a"
+          hlc:
+            physical_ms: 1700000001000
+            logical_counter: 0
+          wall_time_ms: 1700000001000
+          author: "alice"
+          ticket_id: "PRJ-00001"
+          op_type: "ticket_delete"
+          payload:
+            observed_leaf_ops: []
+    rejection: "invalid_bundle"
+    because: >
+      Under NPB1-OP-004, NPB1-CDDL-001, and NPB1-CONF-001 Step 2, ticket_delete requires a
+      non-empty observed_leaf_ops list, so an empty list [] must be rejected by the writer as
+      invalid_bundle.
+
+  - id: op-non-canonical-priority-name-encode
+    summary: "Encoding a logical ticket_create operation with non-canonical lowercase priority \"p2\" fails with invalid_bundle."
+    illustrates:
+      - NPB1-OP-004
+      - NPB1-CONF-001
+    direction: encode
+    input_bundle:
+      bundle_version: 1
+      prefix: "PRJ"
+      operations:
+        - op_id: "op-1"
+          causal_parent: null
+          replica_id: "rep-a"
+          hlc:
+            physical_ms: 1700000000000
+            logical_counter: 0
+          wall_time_ms: 1700000000000
+          author: "alice"
+          ticket_id: "PRJ-00001"
+          op_type: "ticket_create"
+          payload:
+            title: "Root"
+            description: ""
+            acceptance_criteria: ""
+            priority: "p2"
+            state: "open"
+            parent: null
+    rejection: "invalid_bundle"
+    because: >
+      NPB1-OP-004 defines canonical priority names "P0" through "P4" and explicitly states that
+      any non-canonical logical enumeration name on encode is invalid. Under NPB1-CONF-001 Step 2,
+      the writer must reject "p2" as invalid_bundle without case folding.

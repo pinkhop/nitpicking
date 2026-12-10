@@ -1,0 +1,516 @@
+metadata:
+  version: "0.8.0"
+  version_date: "2026-12-08"
+  status: "Draft"
+  specification:
+    title: "Nitpicking Bundle v1 (`bundle-format/v1`) — File Format Specification"
+    location: "specs/bundle-format/v1/SPEC.md"
+    version: "0.8.0"
+    version_date: "2026-12-08"
+
+examples:
+  - id: cbor-non-minimal-integer-width
+    summary: "A header encoding bundle_version 1 with a 2-byte non-minimal unsigned integer (18 01) instead of 01 is rejected as invalid_bundle."
+    illustrates:
+      - NPB1-FRAME-002
+      - NPB1-HDR-001
+      - NPB1-HDR-002
+      - NPB1-CONF-002
+    direction: decode
+    input_binary_hex: |
+      D9 D9 F7 A4 00 44 4E 50 42 00 01 18 01 02 63 50 52 4A 03 00
+    rejection: "invalid_bundle"
+    because: >
+      Under NPB1-FRAME-002 rule 1, unsigned integers 0..23 must use the inline 1-byte
+      representation (01 for 1). Encoding key 1's value as 18 01 violates preferred shortest
+      encoding inside the deterministic header prefix (NPB1-HDR-001) and fails NPB1-HDR-002
+      Step 1 as invalid_bundle rather than being accepted as version 1.
+
+  - id: cbor-non-minimal-tag-width
+    summary: "A header encoding CBOR tag 55799 with a 4-byte non-minimal argument (DA 00 00 D9 F7) instead of D9 D9 F7 is rejected as invalid_bundle."
+    illustrates:
+      - NPB1-FRAME-002
+      - NPB1-HDR-001
+      - NPB1-HDR-002
+      - NPB1-CONF-002
+    direction: decode
+    input_binary_hex: |
+      DA 00 00 D9 F7 A4 00 44 4E 50 42 00 01 01 02 63 50 52 4A 03 00
+    rejection: "invalid_bundle"
+    because: >
+      Tag 55799 (0xD9F7) fits in a 2-byte CBOR tag argument and must be encoded as D9 D9 F7
+      under NPB1-FRAME-002 rule 1 and NPB1-HDR-001. Using 4-byte tag encoding DA 00 00 D9 F7
+      fails NPB1-HDR-002 Step 1 as invalid_bundle.
+
+  - id: cbor-indefinite-length-header-map
+    summary: "A header encoded as an indefinite-length CBOR map (BF ... FF) is rejected as invalid_bundle."
+    illustrates:
+      - NPB1-FRAME-002
+      - NPB1-HDR-001
+      - NPB1-HDR-002
+      - NPB1-CONF-002
+    direction: decode
+    input_binary_hex: |
+      D9 D9 F7 BF 00 44 4E 50 42 00 01 01 02 63 50 52 4A 03 00 FF
+    rejection: "invalid_bundle"
+    because: >
+      NPB1-FRAME-002 rule 2 prohibits indefinite-length containers (additional information 31
+      and break code FF) anywhere in a bundle, and NPB1-HDR-001 requires a definite-length map
+      header on Item 0. Starting the header map with BF and terminating it with FF fails
+      NPB1-HDR-002 Step 1 as invalid_bundle.
+
+  - id: cbor-indefinite-length-text-string
+    summary: "A header whose prefix text string uses CBOR indefinite-length chunked encoding (7F 63 50 52 4A FF) is rejected as invalid_bundle."
+    illustrates:
+      - NPB1-FRAME-002
+      - NPB1-HDR-002
+      - NPB1-HDR-003
+      - NPB1-CONF-002
+    direction: decode
+    input_binary_hex: |
+      D9 D9 F7 A4 00 44 4E 50 42 00 01 01 02 7F 63 50 52 4A FF 03 00
+    rejection: "invalid_bundle"
+    because: >
+      Bytes 0..11 satisfy the deterministic v1 header prefix, but key 2 (prefix) is encoded
+      as an indefinite-length text string (7F 63 50 52 4A FF) instead of definite-length
+      63 50 52 4A. NPB1-FRAME-002 rule 2 forbids indefinite-length text strings, so
+      NPB1-HDR-002 Step 3 rejects the stream as invalid_bundle.
+
+  - id: cbor-indefinite-length-hlc-array
+    summary: "An operation whose hlc field uses an indefinite-length CBOR array (9F ... FF) instead of definite 2-element array 82 is rejected as invalid_bundle."
+    illustrates:
+      - NPB1-FRAME-002
+      - NPB1-OP-001
+      - NPB1-CONF-002
+    direction: decode
+    input_binary_hex: |
+      D9 D9 F7 A4 00 44 4E 50 42 00 01 01 02 63 50 52 4A 03 01
+      A9 00 64 6F 70 2D 31 01 F6 02 65 72 65 70 2D 31 03 9F 1B 00 00 01 8B CF E5 68 00 00 FF 04 1B 00 00 01 8B CF E5 68 00 05 65 61 6C 69 63 65 06 69 50 52 4A 2D 30 30 30 30 31 07 00 08 A6 00 67 46 69 78 20 62 75 67 01 60 02 60 03 02 04 00 05 F6
+    rejection: "invalid_bundle"
+    because: >
+      Item 0 is a valid 1-operation v1 header, and Item 1 is a ticket_create operation whose
+      key 3 (hlc) is encoded as an indefinite-length array (9F 1B 00 00 01 8B CF E5 68 00 00 FF)
+      instead of the definite 2-element array (82 ...) required by NPB1-FRAME-002 rule 2 and
+      NPB1-OP-001, causing rejection as invalid_bundle.
+
+  - id: cbor-unsorted-header-map-keys
+    summary: "A version 1 header map placing key 3 before key 2 after a valid prefix violates canonical map-key order and is rejected as invalid_bundle."
+    illustrates:
+      - NPB1-FRAME-002
+      - NPB1-HDR-002
+      - NPB1-HDR-003
+      - NPB1-CONF-002
+    direction: decode
+    input_binary_hex: |
+      D9 D9 F7 A4 00 44 4E 50 42 00 01 01 03 00 02 63 50 52 4A
+    rejection: "invalid_bundle"
+    because: >
+      Bytes 0..11 satisfy the deterministic header prefix of NPB1-HDR-001 (keys 0 and 1 in order
+      with bundle_version 1), isolating NPB1-HDR-002 Step 3 and NPB1-FRAME-002 rule 3. The
+      remaining entries place key 3 (03 00) before key 2 (02 63 50 52 4A), violating strictly
+      ascending bytewise deterministic key order (02 before 03) and causing rejection as
+      invalid_bundle.
+
+  - id: cbor-duplicate-header-map-key
+    summary: "A header map containing duplicate key 2 entries is rejected as invalid_bundle."
+    illustrates:
+      - NPB1-FRAME-002
+      - NPB1-HDR-002
+      - NPB1-HDR-003
+      - NPB1-CONF-002
+    direction: decode
+    input_binary_hex: |
+      D9 D9 F7 A5 00 44 4E 50 42 00 01 01 02 63 50 52 4A 02 63 50 52 4A 03 00
+    rejection: "invalid_bundle"
+    because: >
+      Item 0 starts with the valid v1 header prefix (keys 0 and 1 inside a 5-entry map A5),
+      then repeats key 2 twice (02 63 50 52 4A 02 63 50 52 4A) before key 3 (03 00). Even
+      though overwriting duplicate keys into a native map would leave the exact 4-key set
+      {0, 1, 2, 3}, NPB1-FRAME-002 rule 3 forbids duplicate map keys and NPB1-HDR-003
+      requires an exact 4-entry map (A4), so the stream is rejected as invalid_bundle.
+
+  - id: cbor-float64-wall-time-rejected
+    summary: "An operation encoding wall_time_ms as an IEEE-754 float64 (FB ...) representing an exact integer value is rejected as invalid_bundle."
+    illustrates:
+      - NPB1-FRAME-003
+      - NPB1-OP-001
+      - NPB1-CONF-002
+    direction: decode
+    input_binary_hex: |
+      D9 D9 F7 A4 00 44 4E 50 42 00 01 01 02 63 50 52 4A 03 01
+      A9 00 64 6F 70 2D 31 01 F6 02 65 72 65 70 2D 31 03 82 1B 00 00 01 8B CF E5 68 00 00 04 FB 42 78 BC FE 56 80 00 00 05 65 61 6C 69 63 65 06 69 50 52 4A 2D 30 30 30 30 31 07 00 08 A6 00 67 46 69 78 20 62 75 67 01 60 02 60 03 02 04 00 05 F6
+    rejection: "invalid_bundle"
+    because: >
+      Item 1 encodes key 4 (wall_time_ms) as CBOR IEEE-754 binary64
+      FB 42 78 BC FE 56 80 00 00 (1700000000000.0) rather than Major Type 0 unsigned integer
+      1B 00 00 01 8B CF E5 68 00. NPB1-FRAME-003 prohibits all floating-point numbers anywhere
+      in a v1 bundle and NPB1-OP-001 requires uint on key 4, so even an integral float64 must
+      be rejected as invalid_bundle.
+
+  - id: cbor-extra-tag-on-wall-time-rejected
+    summary: "An operation wrapping wall_time_ms in CBOR tag 1 (C1) is rejected as invalid_bundle."
+    illustrates:
+      - NPB1-FRAME-003
+      - NPB1-OP-001
+      - NPB1-CONF-002
+    direction: decode
+    input_binary_hex: |
+      D9 D9 F7 A4 00 44 4E 50 42 00 01 01 02 63 50 52 4A 03 01
+      A9 00 64 6F 70 2D 31 01 F6 02 65 72 65 70 2D 31 03 82 1B 00 00 01 8B CF E5 68 00 00 04 C1 1B 00 00 01 8B CF E5 68 00 05 65 61 6C 69 63 65 06 69 50 52 4A 2D 30 30 30 30 31 07 00 08 A6 00 67 46 69 78 20 62 75 67 01 60 02 60 03 02 04 00 05 F6
+    rejection: "invalid_bundle"
+    because: >
+      Item 1 wraps key 4 (wall_time_ms) with CBOR Major Type 6 tag 1 (C1, RFC 8949 epoch
+      date/time) before the uint 1B 00 00 01 8B CF E5 68 00. NPB1-FRAME-003 forbids every CBOR
+      tag other than outer tag 55799 on Item 0, so the stream is rejected as invalid_bundle.
+
+  - id: cbor-negative-hlc-counter-rejected
+    summary: "An operation encoding hlc.logical_counter as CBOR negative integer -1 (20) is rejected as invalid_bundle."
+    illustrates:
+      - NPB1-FRAME-003
+      - NPB1-FRAME-004
+      - NPB1-OP-001
+      - NPB1-CONF-002
+    direction: decode
+    input_binary_hex: |
+      D9 D9 F7 A4 00 44 4E 50 42 00 01 01 02 63 50 52 4A 03 01
+      A9 00 64 6F 70 2D 31 01 F6 02 65 72 65 70 2D 31 03 82 1B 00 00 01 8B CF E5 68 00 20 04 1B 00 00 01 8B CF E5 68 00 05 65 61 6C 69 63 65 06 69 50 52 4A 2D 30 30 30 30 31 07 00 08 A6 00 67 46 69 78 20 62 75 67 01 60 02 60 03 02 04 00 05 F6
+    rejection: "invalid_bundle"
+    because: >
+      Item 1 encodes key 3 (hlc) as 82 1B 00 00 01 8B CF E5 68 00 20, where 20 is CBOR Major
+      Type 1 argument 0 (-1). Negative integers are prohibited everywhere by NPB1-FRAME-003 and
+      NPB1-FRAME-004, and NPB1-OP-001 requires both hlc components to be unsigned integers in
+      0..9007199254740991, so the stream is rejected as invalid_bundle.
+
+  - id: cbor-undefined-causal-parent-rejected
+    summary: "A ticket_create operation encoding causal_parent as CBOR undefined (F7) instead of null (F6) is rejected as invalid_bundle."
+    illustrates:
+      - NPB1-FRAME-003
+      - NPB1-OP-001
+      - NPB1-CONF-002
+    direction: decode
+    input_binary_hex: |
+      D9 D9 F7 A4 00 44 4E 50 42 00 01 01 02 63 50 52 4A 03 01
+      A9 00 64 6F 70 2D 31 01 F7 02 65 72 65 70 2D 31 03 82 1B 00 00 01 8B CF E5 68 00 00 04 1B 00 00 01 8B CF E5 68 00 05 65 61 6C 69 63 65 06 69 50 52 4A 2D 30 30 30 30 31 07 00 08 A6 00 67 46 69 78 20 62 75 67 01 60 02 60 03 02 04 00 05 F6
+    rejection: "invalid_bundle"
+    because: >
+      Item 1 encodes key 1 (causal_parent) as CBOR simple value undefined (F7) instead of CBOR
+      null (F6). NPB1-FRAME-003 prohibits undefined anywhere in a v1 bundle and NPB1-OP-001
+      requires exact null (F6) for causal_parent on ticket_create, so the stream is rejected as
+      invalid_bundle.
+
+  - id: cbor-boolean-in-payload-rejected
+    summary: "A state_set operation encoding payload key 0 as CBOR boolean true (F5) is rejected as invalid_bundle."
+    illustrates:
+      - NPB1-FRAME-003
+      - NPB1-OP-004
+      - NPB1-CONF-002
+    direction: decode
+    input_binary_hex: |
+      D9 D9 F7 A4 00 44 4E 50 42 00 01 01 02 63 50 52 4A 03 01
+      A9 00 64 6F 70 2D 32 01 64 6F 70 2D 31 02 65 72 65 70 2D 31 03 82 1B 00 00 01 8B CF E5 68 00 00 04 1B 00 00 01 8B CF E5 68 00 05 65 61 6C 69 63 65 06 69 50 52 4A 2D 30 30 30 30 31 07 02 08 A1 00 F5
+    rejection: "invalid_bundle"
+    because: >
+      Item 1 is a state_set operation (op_type 2) whose payload map (key 8) is A1 00 F5,
+      mapping key 0 (state) to CBOR boolean true (F5) instead of a uint in 0..2. Booleans are
+      prohibited everywhere by NPB1-FRAME-003 and fail the state_set payload schema of
+      NPB1-OP-004, causing rejection as invalid_bundle.
+
+  - id: cbor-unexpected-bstr-in-prefix-rejected
+    summary: "A header encoding key 2 (prefix) as a CBOR byte string (43 50 52 4A) instead of a text string is rejected as invalid_bundle."
+    illustrates:
+      - NPB1-FRAME-003
+      - NPB1-HDR-002
+      - NPB1-HDR-003
+      - NPB1-CONF-002
+    direction: decode
+    input_binary_hex: |
+      D9 D9 F7 A4 00 44 4E 50 42 00 01 01 02 43 50 52 4A 03 00
+    rejection: "invalid_bundle"
+    because: >
+      Item 0 carries the valid v1 header prefix (keys 0 and 1), but encodes key 2 (prefix) as
+      Major Type 2 byte string 43 50 52 4A instead of Major Type 3 text string 63 50 52 4A.
+      NPB1-FRAME-003 restricts bstr exclusively to Item 0 key 0 (magic) and NPB1-HDR-003
+      requires tstr on key 2, so NPB1-HDR-002 Step 3 rejects the stream as invalid_bundle.
+
+  - id: uint-max-safe-boundary-valid
+    summary: "An operation with hlc.physical_ms, hlc.logical_counter, and wall_time_ms all at the maximum safe unsigned integer 9007199254740991 (2^53 - 1) round-trips losslessly."
+    illustrates:
+      - NPB1-FRAME-002
+      - NPB1-FRAME-004
+      - NPB1-OP-001
+      - NPB1-OP-002
+      - NPB1-CONF-001
+      - NPB1-CONF-002
+      - NPB1-CONF-003
+    direction: bidirectional
+    bundle:
+      bundle_version: 1
+      prefix: "PRJ"
+      operations:
+        - op_id: "op-1"
+          causal_parent: null
+          replica_id: "rep-1"
+          hlc:
+            physical_ms: 9007199254740991
+            logical_counter: 9007199254740991
+          wall_time_ms: 9007199254740991
+          author: "alice"
+          ticket_id: "PRJ-00001"
+          op_type: "ticket_create"
+          payload:
+            title: "Fix bug"
+            description: ""
+            acceptance_criteria: ""
+            priority: "P2"
+            state: "open"
+            parent: null
+    binary_hex: |
+      D9 D9 F7 A4 00 44 4E 50 42 00 01 01 02 63 50 52 4A 03 01
+      A9 00 64 6F 70 2D 31 01 F6 02 65 72 65 70 2D 31 03 82 1B 00 1F FF FF FF FF FF FF 1B 00 1F FF FF FF FF FF FF 04 1B 00 1F FF FF FF FF FF FF 05 65 61 6C 69 63 65 06 69 50 52 4A 2D 30 30 30 30 31 07 00 08 A6 00 67 46 69 78 20 62 75 67 01 60 02 60 03 02 04 00 05 F6
+    because: >
+      The inclusive upper bound 9007199254740991 (2^53 - 1, 0x001FFFFFFFFFFFFF) is valid for
+      every unsigned integer field under NPB1-FRAME-004, NPB1-OP-001, and NPB1-OP-002, and
+      encodes deterministically as the 8-byte Major Type 0 uint 1B 00 1F FF FF FF FF FF FF
+      under NPB1-FRAME-002 rule 1, so encoding and decoding round-trip bit-for-bit identically.
+
+  - id: uint-over-safe-boundary-decode
+    summary: "An operation stream whose wall_time_ms equals 9007199254740992 (2^53) is rejected on decode as invalid_bundle."
+    illustrates:
+      - NPB1-FRAME-004
+      - NPB1-OP-001
+      - NPB1-OP-002
+      - NPB1-CONF-002
+    direction: decode
+    input_binary_hex: |
+      D9 D9 F7 A4 00 44 4E 50 42 00 01 01 02 63 50 52 4A 03 01
+      A9 00 64 6F 70 2D 31 01 F6 02 65 72 65 70 2D 31 03 82 1B 00 00 01 8B CF E5 68 00 00 04 1B 00 20 00 00 00 00 00 00 05 65 61 6C 69 63 65 06 69 50 52 4A 2D 30 30 30 30 31 07 00 08 A6 00 67 46 69 78 20 62 75 67 01 60 02 60 03 02 04 00 05 F6
+    rejection: "invalid_bundle"
+    because: >
+      Item 1 encodes key 4 (wall_time_ms) as minimal 8-byte CBOR Major Type 0 uint
+      1B 00 20 00 00 00 00 00 00 (9007199254740992 = 2^53). Although syntactically valid CBOR
+      uint64, it exceeds the inclusive maximum 9007199254740991 (2^53 - 1) imposed by
+      NPB1-FRAME-004, NPB1-OP-001, and NPB1-OP-002, so readers reject it as invalid_bundle.
+
+  - id: uint-over-safe-boundary-encode
+    summary: "A logical Bundle whose operation has wall_time_ms equal to 9007199254740992 (2^53) is rejected on encode as invalid_bundle."
+    illustrates:
+      - NPB1-FRAME-004
+      - NPB1-OP-002
+      - NPB1-CONF-001
+    direction: encode
+    input_bundle:
+      bundle_version: 1
+      prefix: "PRJ"
+      operations:
+        - op_id: "op-1"
+          causal_parent: null
+          replica_id: "rep-1"
+          hlc:
+            physical_ms: 1700000000000
+            logical_counter: 0
+          wall_time_ms: 9007199254740992
+          author: "alice"
+          ticket_id: "PRJ-00001"
+          op_type: "ticket_create"
+          payload:
+            title: "Fix bug"
+            description: ""
+            acceptance_criteria: ""
+            priority: "P2"
+            state: "open"
+            parent: null
+    rejection: "invalid_bundle"
+    because: >
+      Under NPB1-CONF-001 Step 2, writers must enforce the inclusive 0..9007199254740991 range
+      of NPB1-FRAME-004 and NPB1-OP-002 before emitting any output bytes. Supplying
+      wall_time_ms 9007199254740992 (2^53) fails encoding with invalid_bundle.
+
+  - id: text-valid-nfd-emoji-and-allowed-controls
+    summary: "Valid UTF-8 text containing NFD combining marks, supplementary-plane emoji, and allowed controls HT, CR, and LF round-trips byte-for-byte without normalization."
+    illustrates:
+      - NPB1-FRAME-005
+      - NPB1-OP-004
+      - NPB1-CONF-001
+      - NPB1-CONF-002
+      - NPB1-CONF-003
+    direction: bidirectional
+    bundle:
+      bundle_version: 1
+      prefix: "PRJ"
+      operations:
+        - op_id: "op-1"
+          causal_parent: null
+          replica_id: "rep-1"
+          hlc:
+            physical_ms: 1700000000000
+            logical_counter: 0
+          wall_time_ms: 1700000000000
+          author: "alice"
+          ticket_id: "PRJ-00001"
+          op_type: "ticket_create"
+          payload:
+            title: "Cafe\u0301 \U0001F680"
+            description: "line1\tcol2\r\nline2"
+            acceptance_criteria: ""
+            priority: "P2"
+            state: "open"
+            parent: null
+    binary_hex: |
+      D9 D9 F7 A4 00 44 4E 50 42 00 01 01 02 63 50 52 4A 03 01
+      A9 00 64 6F 70 2D 31 01 F6 02 65 72 65 70 2D 31 03 82 1B 00 00 01 8B CF E5 68 00 00 04 1B 00 00 01 8B CF E5 68 00 05 65 61 6C 69 63 65 06 69 50 52 4A 2D 30 30 30 30 31 07 00 08 A6 00 6B 43 61 66 65 CC 81 20 F0 9F 9A 80 01 71 6C 69 6E 65 31 09 63 6F 6C 32 0D 0A 6C 69 6E 65 32 02 60 03 02 04 00 05 F6
+    because: >
+      Under NPB1-FRAME-005, every scalar in title ("Cafe" + U+0301 + " " + U+1F680; 11-byte
+      CBOR tstr 6B 43 61 66 65 CC 81 20 F0 9F 9A 80) and description ("line1" + U+0009 HT +
+      "col2" + U+000D CR + U+000A LF + "line2"; 17-byte CBOR tstr 71 6C 69 6E 65 31 09 63 6F
+      6C 32 0D 0A 6C 69 6E 65 32) belongs to RFC 9839 Unicode Assignables. Writers and readers
+      preserve the NFD sequence (65 CC 81, never folded to NFC C3 A9), emoji, and HT/CRLF bytes
+      verbatim across round-trip encoding and decoding.
+
+  - id: text-invalid-utf8-bytes-decode
+    summary: "A header whose prefix text string contains ill-formed UTF-8 bytes (C3 28) is rejected on decode as invalid_bundle."
+    illustrates:
+      - NPB1-FRAME-005
+      - NPB1-HDR-002
+      - NPB1-HDR-003
+      - NPB1-CONF-002
+    direction: decode
+    input_binary_hex: |
+      D9 D9 F7 A4 00 44 4E 50 42 00 01 01 02 62 C3 28 03 00
+    rejection: "invalid_bundle"
+    because: >
+      Item 0 encodes key 2 (prefix) as 2-byte CBOR tstr 62 C3 28. Lead byte C3 begins a 2-byte
+      UTF-8 sequence requiring a continuation byte in 80..BF, but 28 is ASCII '('. This
+      violates RFC 3629 UTF-8 well-formedness required by NPB1-FRAME-005, so NPB1-HDR-002
+      Step 3 rejects the stream as invalid_bundle.
+
+  - id: text-nul-in-prefix-decode
+    summary: "A header whose prefix text string contains U+0000 NUL is rejected on decode as invalid_bundle."
+    illustrates:
+      - NPB1-FRAME-005
+      - NPB1-HDR-002
+      - NPB1-HDR-003
+      - NPB1-CONF-002
+    direction: decode
+    input_binary_hex: |
+      D9 D9 F7 A4 00 44 4E 50 42 00 01 01 02 64 50 52 00 4A 03 00
+    rejection: "invalid_bundle"
+    because: >
+      Item 0 encodes key 2 (prefix) as 4-byte CBOR tstr 64 50 52 00 4A ("PR\u0000J"). Although
+      byte 00 is valid UTF-8 and appears inside the header magic byte string (key 0), U+0000 is
+      a disallowed C0 control outside RFC 9839 Unicode Assignables (NPB1-FRAME-005), so
+      NPB1-HDR-002 Step 3 rejects the stream as invalid_bundle.
+
+  - id: text-vertical-tab-in-title-decode
+    summary: "A ticket_create operation whose title contains C0 control U+000B (Vertical Tab) is rejected on decode as invalid_bundle."
+    illustrates:
+      - NPB1-FRAME-005
+      - NPB1-OP-004
+      - NPB1-CONF-002
+    direction: decode
+    input_binary_hex: |
+      D9 D9 F7 A4 00 44 4E 50 42 00 01 01 02 63 50 52 4A 03 01
+      A9 00 64 6F 70 2D 31 01 F6 02 65 72 65 70 2D 31 03 82 1B 00 00 01 8B CF E5 68 00 00 04 1B 00 00 01 8B CF E5 68 00 05 65 61 6C 69 63 65 06 69 50 52 4A 2D 30 30 30 30 31 07 00 08 A6 00 63 61 0B 62 01 60 02 60 03 02 04 00 05 F6
+    rejection: "invalid_bundle"
+    because: >
+      Item 1 encodes payload key 0 (title) as 3-byte CBOR tstr 63 61 0B 62 ("a\u000Bb"). Only
+      HT (U+0009), LF (U+000A), and CR (U+000D) are permitted from the C0 block under RFC 9839
+      Unicode Assignables (NPB1-FRAME-005); U+000B is disallowed, so decoding fails with
+      invalid_bundle.
+
+  - id: text-del-in-title-decode
+    summary: "A ticket_create operation whose title contains U+007F (DEL) is rejected on decode as invalid_bundle."
+    illustrates:
+      - NPB1-FRAME-005
+      - NPB1-OP-004
+      - NPB1-CONF-002
+    direction: decode
+    input_binary_hex: |
+      D9 D9 F7 A4 00 44 4E 50 42 00 01 01 02 63 50 52 4A 03 01
+      A9 00 64 6F 70 2D 31 01 F6 02 65 72 65 70 2D 31 03 82 1B 00 00 01 8B CF E5 68 00 00 04 1B 00 00 01 8B CF E5 68 00 05 65 61 6C 69 63 65 06 69 50 52 4A 2D 30 30 30 30 31 07 00 08 A6 00 63 61 7F 62 01 60 02 60 03 02 04 00 05 F6
+    rejection: "invalid_bundle"
+    because: >
+      Item 1 encodes payload key 0 (title) as 3-byte CBOR tstr 63 61 7F 62 ("a\u007Fb"). U+007F
+      (DEL) is excluded from RFC 9839 Unicode Assignables under NPB1-FRAME-005, so readers must
+      reject the stream as invalid_bundle.
+
+  - id: text-c1-nel-in-title-decode
+    summary: "A ticket_create operation whose title contains C1 control U+0085 (NEL, UTF-8 C2 85) is rejected on decode as invalid_bundle."
+    illustrates:
+      - NPB1-FRAME-005
+      - NPB1-OP-004
+      - NPB1-CONF-002
+    direction: decode
+    input_binary_hex: |
+      D9 D9 F7 A4 00 44 4E 50 42 00 01 01 02 63 50 52 4A 03 01
+      A9 00 64 6F 70 2D 31 01 F6 02 65 72 65 70 2D 31 03 82 1B 00 00 01 8B CF E5 68 00 00 04 1B 00 00 01 8B CF E5 68 00 05 65 61 6C 69 63 65 06 69 50 52 4A 2D 30 30 30 30 31 07 00 08 A6 00 64 61 C2 85 62 01 60 02 60 03 02 04 00 05 F6
+    rejection: "invalid_bundle"
+    because: >
+      Item 1 encodes payload key 0 (title) as 4-byte CBOR tstr 64 61 C2 85 62 ("a\u0085b").
+      U+0085 (NEL) lies in the C1 control range U+0080..U+009F excluded from RFC 9839 Unicode
+      Assignables under NPB1-FRAME-005, so readers must reject the stream as invalid_bundle.
+
+  - id: text-noncharacter-ufdd0-decode
+    summary: "A ticket_create operation whose title contains permanent noncharacter U+FDD0 (UTF-8 EF B7 90) is rejected on decode as invalid_bundle."
+    illustrates:
+      - NPB1-FRAME-005
+      - NPB1-OP-004
+      - NPB1-CONF-002
+    direction: decode
+    input_binary_hex: |
+      D9 D9 F7 A4 00 44 4E 50 42 00 01 01 02 63 50 52 4A 03 01
+      A9 00 64 6F 70 2D 31 01 F6 02 65 72 65 70 2D 31 03 82 1B 00 00 01 8B CF E5 68 00 00 04 1B 00 00 01 8B CF E5 68 00 05 65 61 6C 69 63 65 06 69 50 52 4A 2D 30 30 30 30 31 07 00 08 A6 00 65 61 EF B7 90 62 01 60 02 60 03 02 04 00 05 F6
+    rejection: "invalid_bundle"
+    because: >
+      Item 1 encodes payload key 0 (title) as 5-byte CBOR tstr 65 61 EF B7 90 62 ("a\uFDD0b").
+      U+FDD0 is a permanent Unicode noncharacter (U+FDD0..U+FDEF) excluded from RFC 9839
+      Unicode Assignables under NPB1-FRAME-005, so readers must reject the stream as
+      invalid_bundle.
+
+  - id: text-noncharacter-ufffe-decode
+    summary: "A ticket_create operation whose title contains permanent noncharacter U+FFFE (UTF-8 EF BF BE) is rejected on decode as invalid_bundle."
+    illustrates:
+      - NPB1-FRAME-005
+      - NPB1-OP-004
+      - NPB1-CONF-002
+    direction: decode
+    input_binary_hex: |
+      D9 D9 F7 A4 00 44 4E 50 42 00 01 01 02 63 50 52 4A 03 01
+      A9 00 64 6F 70 2D 31 01 F6 02 65 72 65 70 2D 31 03 82 1B 00 00 01 8B CF E5 68 00 00 04 1B 00 00 01 8B CF E5 68 00 05 65 61 6C 69 63 65 06 69 50 52 4A 2D 30 30 30 30 31 07 00 08 A6 00 65 61 EF BF BE 62 01 60 02 60 03 02 04 00 05 F6
+    rejection: "invalid_bundle"
+    because: >
+      Item 1 encodes payload key 0 (title) as 5-byte CBOR tstr 65 61 EF BF BE 62 ("a\uFFFEb").
+      U+FFFE is a permanent plane-end Unicode noncharacter excluded from RFC 9839 Unicode
+      Assignables under NPB1-FRAME-005, so readers must reject the stream as invalid_bundle.
+
+  - id: text-disallowed-bel-control-encode
+    summary: "A logical Bundle whose operation title contains C0 control U+0007 (BEL) is rejected on encode as invalid_bundle."
+    illustrates:
+      - NPB1-FRAME-005
+      - NPB1-CONF-001
+    direction: encode
+    input_bundle:
+      bundle_version: 1
+      prefix: "PRJ"
+      operations:
+        - op_id: "op-1"
+          causal_parent: null
+          replica_id: "rep-1"
+          hlc:
+            physical_ms: 1700000000000
+            logical_counter: 0
+          wall_time_ms: 1700000000000
+          author: "alice"
+          ticket_id: "PRJ-00001"
+          op_type: "ticket_create"
+          payload:
+            title: "alert\u0007"
+            description: ""
+            acceptance_criteria: ""
+            priority: "P2"
+            state: "open"
+            parent: null
+    rejection: "invalid_bundle"
+    because: >
+      Under NPB1-CONF-001 Step 2 and NPB1-FRAME-005, writers must verify that every text string
+      contains exclusively RFC 9839 Unicode Assignables before emitting any bytes. C0 control
+      U+0007 (BEL) in title is disallowed, so encoding fails with invalid_bundle.

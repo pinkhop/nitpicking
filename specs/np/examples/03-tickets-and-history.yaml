@@ -1,0 +1,672 @@
+metadata:
+  version: "0.8.0"
+  version_date: "2026-12-08"
+  status: "Draft"
+  specification:
+    title: "Nitpicking CLI (np) — Behavioral Specification"
+    location: "specs/np/SPEC.md"
+    version: "0.8.0"
+    version_date: "2026-12-08"
+
+examples:
+  - id: ticket-create-defaults-without-claim
+    summary: "Creating a ticket with only title applies specification defaults and returns the closed two-field receipt."
+    illustrates:
+      - NP-TICKET-001
+      - NP-TICKET-002
+      - NP-IO-004
+      - NP-IO-010
+    given:
+      cwd: "/work/repo"
+      workspaces:
+        - path: "/work/repo/.np"
+          prefix: "APP"
+          tickets: []
+      env:
+        NP_AUTHOR: "agent-1"
+      stdin:
+        utf8: '{"title":"Implement retry backoff","description":null,"acceptance_criteria":null}'
+    when:
+      invocation:
+        argv: ["np", "ticket", "create", "--no-claim"]
+    then:
+      exit_status: 0
+      stderr_empty: true
+      stdout_json:
+        exact_keys: ["ticket_id", "created_at"]
+        field_constraints:
+          ticket_id:
+            matches_regex: "^APP-[0-9a-hjkmnp-tv-z]{5}$"
+          created_at:
+            rfc3339_utc_ms: true
+      observable_workspace:
+        created_ticket:
+          title: "Implement retry backoff"
+          description: ""
+          acceptance_criteria: ""
+          priority: "P2"
+          state: "open"
+          author: "agent-1"
+          parent: null
+          labels: {}
+          claimed: false
+          ready: true
+          reasons_not_ready: []
+    because: "NP-TICKET-001 defaults omitted or null description/acceptance_criteria to empty strings, priority to P2, state to open, parent to null, and labels to {}; NP-TICKET-002 item 1 returns strictly ticket_id and created_at when --no-claim is passed."
+
+  - id: ticket-create-atomic-with-claim
+    summary: "Creating a ticket with --claim atomically persists the ticket and local claim, returning ticket_id, created_at, claim_token, and claimed_at."
+    illustrates:
+      - NP-TICKET-001
+      - NP-TICKET-002
+      - NP-IO-010
+      - NP-IO-013
+    given:
+      cwd: "/work/repo"
+      workspaces:
+        - path: "/work/repo/.np"
+          prefix: "APP"
+          tickets: []
+      env: {}
+      stdin:
+        utf8: '{"title":"Validate token expiry","priority":"p1","state":"deferred","labels":{"area":"auth","kind":"bug"}}'
+    when:
+      invocation:
+        argv: ["np", "ticket", "create", "--claim", "--author", "agent-1"]
+    then:
+      exit_status: 0
+      stderr_empty: true
+      stdout_json:
+        exact_keys: ["ticket_id", "created_at", "claim_token", "claimed_at"]
+        field_constraints:
+          ticket_id:
+            matches_regex: "^APP-[0-9a-hjkmnp-tv-z]{5}$"
+          created_at:
+            rfc3339_utc_ms: true
+          claim_token:
+            non_empty_string: true
+          claimed_at:
+            rfc3339_utc_ms: true
+      observable_workspace:
+        created_ticket:
+          title: "Validate token expiry"
+          priority: "P1"
+          state: "deferred"
+          author: "agent-1"
+          labels:
+            area: "auth"
+            kind: "bug"
+          claimed: true
+          claim_author: "agent-1"
+          ready: false
+          reasons_not_ready: ["deferred"]
+    because: "NP-TICKET-001 accepts lowercase priority p1 (canonicalized to P1) and state deferred; NP-TICKET-002 item 2 atomically claims the new ticket for agent-1 and returns the closed four-field receipt including created_at without echoing author."
+
+  - id: ticket-create-closed-state-rejected
+    summary: "Attempting to create a ticket directly in closed state fails with validation_error (exit 2)."
+    illustrates:
+      - NP-TICKET-001
+      - NP-OPS-001
+    given:
+      cwd: "/work/repo"
+      workspaces:
+        - path: "/work/repo/.np"
+          prefix: "APP"
+          tickets: []
+      env:
+        NP_AUTHOR: "agent-1"
+      stdin:
+        utf8: '{"title":"Already done","state":"closed"}'
+    when:
+      invocation:
+        argv: ["np", "ticket", "create"]
+    then:
+      exit_status: 2
+      stdout_empty: true
+      stderr_json:
+        category: "validation_error"
+        title:
+          non_empty_string: true
+        detail:
+          non_empty_string: true
+        exit_code: 2
+      observable_workspace:
+        ticket_count: 0
+    because: "NP-TICKET-001 permits only open or deferred on creation; state closed fails with validation_error (exit 2) leaving the workspace unchanged."
+
+  - id: ticket-create-parent-drives-prefix-discovery
+    summary: "A non-null parent ticket ID in ticket create stdin JSON infers the workspace prefix during upward discovery."
+    illustrates:
+      - NP-CLI-007
+      - NP-TICKET-001
+      - NP-TICKET-002
+    given:
+      cwd: "/work/outer/inner"
+      workspaces:
+        - path: "/work/outer/.np"
+          prefix: "OUT"
+          tickets:
+            - id: "OUT-p0001"
+              title: "Outer parent"
+              state: "open"
+              priority: "P2"
+              author: "alice"
+              parent: null
+              created_at: "2026-12-01T09:00:00.000Z"
+        - path: "/work/outer/inner/.np"
+          prefix: "INN"
+          tickets: []
+      env:
+        NP_AUTHOR: "agent-1"
+      stdin:
+        utf8: '{"title":"Child of outer parent","parent":"OUT-p0001"}'
+    when:
+      invocation:
+        argv: ["np", "ticket", "create"]
+    then:
+      exit_status: 0
+      stderr_empty: true
+      stdout_json:
+        exact_keys: ["ticket_id", "created_at"]
+        field_constraints:
+          ticket_id:
+            matches_regex: "^OUT-[0-9a-hjkmnp-tv-z]{5}$"
+          created_at:
+            rfc3339_utc_ms: true
+      observable_workspace:
+        path: "/work/outer/.np"
+        created_ticket:
+          parent: "OUT-p0001"
+          title: "Child of outer parent"
+        other_workspace_unchanged: "/work/outer/inner/.np"
+    because: "NP-CLI-007 step 3 and NP-TICKET-001 include non-null JSON parent among caller-supplied ticket IDs used for prefix-aware upward workspace discovery, routing creation to /work/outer/.np instead of closer /work/outer/inner/.np."
+
+  - id: ticket-show-full-closed-schema-omits-claim-token
+    summary: "Showing a claimed ticket normalizes its Crockford suffix, returns the exact 20-field closed Ticket schema, and omits claim_token."
+    illustrates:
+      - NP-TICKET-003
+      - NP-IO-010
+      - NP-IO-011
+      - NP-IO-012
+      - NP-IO-013
+    given:
+      cwd: "/work/repo"
+      workspaces:
+        - path: "/work/repo/.np"
+          prefix: "APP"
+          tickets:
+            - id: "APP-b0001"
+              title: "Active blocker"
+              state: "open"
+              priority: "P1"
+              author: "alice"
+              created_at: "2026-12-01T08:00:00.000Z"
+            - id: "APP-11010"
+              title: "Claimed blocked ticket"
+              description: "Full description"
+              acceptance_criteria: "All tests pass"
+              priority: "P1"
+              state: "open"
+              author: "alice"
+              parent: null
+              labels:
+                area: "auth"
+                kind: "bug"
+              created_at: "2026-12-01T09:00:00.000Z"
+              claim:
+                author: "agent-1"
+                token: "tok-do-not-leak-999"
+                claimed_at: "2026-12-01T09:30:00.000Z"
+              blocked_by: ["APP-b0001"]
+              blocks: []
+              related_to: []
+              comments:
+                - comment_id: "APP-11010-c000001"
+                  author: "agent-1"
+                  body: "Investigating root cause."
+                  created_at: "2026-12-01T09:35:00.000Z"
+      env: {}
+    when:
+      invocation:
+        argv: ["np", "ticket", "show", "APP-iLo10"]
+    then:
+      exit_status: 0
+      stderr_empty: true
+      stdout_json:
+        exact_object:
+          ticket_id: "APP-11010"
+          title: "Claimed blocked ticket"
+          description: "Full description"
+          acceptance_criteria: "All tests pass"
+          priority: "P1"
+          state: "open"
+          author: "alice"
+          parent: null
+          labels:
+            area: "auth"
+            kind: "bug"
+          created_at: "2026-12-01T09:00:00.000Z"
+          ready: false
+          reasons_not_ready: ["claimed", "blocked"]
+          claimed: true
+          claim_author: "agent-1"
+          claimed_at: "2026-12-01T09:30:00.000Z"
+          blocked_by: ["APP-b0001"]
+          blocks: []
+          related_to: []
+          comments:
+            - comment_id: "APP-11010-c000001"
+              author: "agent-1"
+              created_at: "2026-12-01T09:35:00.000Z"
+          child_count: 0
+        must_not_contain_substring: "tok-do-not-leak-999"
+    because: "NP-TICKET-003 delegates to GetTicket (normalizing APP-iLo10 to APP-11010), emits the exact closed 20-field object in NP-IO-012 with canonical reasons_not_ready order, omits comment bodies by default (3-field comment summary), and omits claim_token per NP-IO-013."
+
+  - id: ticket-show-include-comments-returns-bodies
+    summary: "Showing a ticket with --include-comments returns full 4-field comment objects including bodies."
+    illustrates:
+      - NP-TICKET-003
+      - NP-CLI-011
+      - NP-IO-012
+    given:
+      cwd: "/work/repo"
+      workspaces:
+        - path: "/work/repo/.np"
+          prefix: "APP"
+          tickets:
+            - id: "APP-11010"
+              title: "Ticket with comments"
+              priority: "P1"
+              state: "open"
+              author: "alice"
+              created_at: "2026-12-01T09:00:00.000Z"
+              comments:
+                - comment_id: "APP-11010-c000001"
+                  author: "agent-1"
+                  body: "Investigating root cause."
+                  created_at: "2026-12-01T09:35:00.000Z"
+      env: {}
+    when:
+      invocation:
+        argv: ["np", "ticket", "show", "APP-11010", "--include-comments"]
+    then:
+      exit_status: 0
+      stderr_empty: true
+      stdout_json:
+        exact_object:
+          ticket_id: "APP-11010"
+          title: "Ticket with comments"
+          description: ""
+          acceptance_criteria: ""
+          priority: "P1"
+          state: "open"
+          author: "alice"
+          parent: null
+          labels: {}
+          created_at: "2026-12-01T09:00:00.000Z"
+          ready: true
+          reasons_not_ready: []
+          claimed: false
+          claim_author: null
+          claimed_at: null
+          blocked_by: []
+          blocks: []
+          related_to: []
+          comments:
+            - comment_id: "APP-11010-c000001"
+              author: "agent-1"
+              body: "Investigating root cause."
+              created_at: "2026-12-01T09:35:00.000Z"
+          child_count: 0
+    because: "NP-TICKET-003 and NP-IO-012 include the body field on every element of comments when --include-comments is supplied."
+
+  - id: ticket-show-deleted-ticket-not-found
+    summary: "Showing a permanently deleted ticket fails with not_found (exit 3)."
+    illustrates:
+      - NP-TICKET-003
+      - NP-IO-005
+      - NP-IO-006
+    given:
+      cwd: "/work/repo"
+      workspaces:
+        - path: "/work/repo/.np"
+          prefix: "APP"
+          tickets: []
+          deleted_tickets:
+            - id: "APP-d0001"
+      env: {}
+    when:
+      invocation:
+        argv: ["np", "ticket", "show", "APP-d0001"]
+    then:
+      exit_status: 3
+      stdout_empty: true
+      stderr_json:
+        category: "not_found"
+        title:
+          non_empty_string: true
+        detail:
+          non_empty_string: true
+        exit_code: 3
+    because: "Deleted tickets are never user-visible; NP-TICKET-003 requires failing with not_found (exit 3)."
+
+  - id: ticket-update-partial-patch-and-null-clearing-on-claimed-ticket
+    summary: "Updating a claimed ticket succeeds without a claim token, preserves omitted fields, clears null-cleared fields, and returns {}."
+    illustrates:
+      - NP-TICKET-004
+      - NP-IO-004
+    given:
+      cwd: "/work/repo"
+      workspaces:
+        - path: "/work/repo/.np"
+          prefix: "APP"
+          tickets:
+            - id: "APP-p0001"
+              title: "Parent"
+              state: "open"
+              priority: "P2"
+              author: "alice"
+              parent: null
+              created_at: "2026-12-01T08:00:00.000Z"
+            - id: "APP-a1b2c"
+              title: "Original title"
+              description: "Old description"
+              acceptance_criteria: "Keep me"
+              priority: "P3"
+              state: "open"
+              author: "alice"
+              parent: "APP-p0001"
+              created_at: "2026-12-01T09:00:00.000Z"
+              claim:
+                author: "agent-1"
+                token: "tok-secret-111"
+                claimed_at: "2026-12-01T09:05:00.000Z"
+      env:
+        NP_AUTHOR: "agent-2"
+      stdin:
+        utf8: '{"priority":"0","description":null,"parent":null}'
+    when:
+      invocation:
+        argv: ["np", "ticket", "update", "APP-a1b2c"]
+    then:
+      exit_status: 0
+      stderr_empty: true
+      stdout_json:
+        exact_object: {}
+      observable_workspace:
+        tickets:
+          - id: "APP-a1b2c"
+            title: "Original title"
+            description: ""
+            acceptance_criteria: "Keep me"
+            priority: "P0"
+            parent: null
+            claimed: true
+            claim_author: "agent-1"
+    because: "NP-TICKET-004 preserves omitted fields (title, acceptance_criteria), clears description to \"\" and parent to null on explicit JSON null, allows editing claimed tickets without a claim token, and emits {}."
+
+  - id: ticket-update-empty-object-rejected
+    summary: "Passing an empty JSON object {} to ticket update fails with validation_error (exit 2)."
+    illustrates:
+      - NP-TICKET-004
+      - NP-IO-006
+    given:
+      cwd: "/work/repo"
+      workspaces:
+        - path: "/work/repo/.np"
+          prefix: "APP"
+          tickets:
+            - id: "APP-a1b2c"
+              title: "Unchanged"
+              state: "open"
+              priority: "P2"
+              author: "alice"
+              created_at: "2026-12-01T09:00:00.000Z"
+      env:
+        NP_AUTHOR: "agent-1"
+      stdin:
+        utf8: '{}'
+    when:
+      invocation:
+        argv: ["np", "ticket", "update", "APP-a1b2c"]
+    then:
+      exit_status: 2
+      stdout_empty: true
+      stderr_json:
+        category: "validation_error"
+        title:
+          non_empty_string: true
+        detail:
+          non_empty_string: true
+        exit_code: 2
+    because: "NP-TICKET-004 item 1 requires rejecting an empty JSON patch object {} with validation_error (exit 2)."
+
+  - id: ticket-update-null-priority-rejected
+    summary: "Passing explicit null for priority in ticket update fails with validation_error (exit 2)."
+    illustrates:
+      - NP-TICKET-004
+      - NP-OPS-001
+    given:
+      cwd: "/work/repo"
+      workspaces:
+        - path: "/work/repo/.np"
+          prefix: "APP"
+          tickets:
+            - id: "APP-a1b2c"
+              title: "Has priority"
+              state: "open"
+              priority: "P1"
+              author: "alice"
+              created_at: "2026-12-01T09:00:00.000Z"
+      env:
+        NP_AUTHOR: "agent-1"
+      stdin:
+        utf8: '{"priority":null}'
+    when:
+      invocation:
+        argv: ["np", "ticket", "update", "APP-a1b2c"]
+    then:
+      exit_status: 2
+      stdout_empty: true
+      stderr_json:
+        category: "validation_error"
+        title:
+          non_empty_string: true
+        detail:
+          non_empty_string: true
+        exit_code: 2
+      observable_workspace:
+        tickets:
+          - id: "APP-a1b2c"
+            priority: "P1"
+    because: "NP-TICKET-004 item 3 permits explicit null only on description, acceptance_criteria, and parent; explicit null on title or priority fails with validation_error (exit 2)."
+
+  - id: ticket-update-idempotent-noop-writes-no-history
+    summary: "Patching a ticket with values identical to its current state succeeds with {} and appends zero durable audit entries."
+    illustrates:
+      - NP-TICKET-004
+      - NP-IO-008
+    given:
+      cwd: "/work/repo"
+      workspaces:
+        - path: "/work/repo/.np"
+          prefix: "APP"
+          tickets:
+            - id: "APP-a1b2c"
+              title: "Exact title"
+              priority: "P2"
+              state: "open"
+              author: "alice"
+              created_at: "2026-12-01T09:00:00.000Z"
+              history_length: 1
+      env:
+        NP_AUTHOR: "agent-1"
+      stdin:
+        utf8: '{"title":"Exact title"}'
+    when:
+      invocation:
+        argv: ["np", "ticket", "update", "APP-a1b2c"]
+    then:
+      exit_status: 0
+      stderr_empty: true
+      stdout_json:
+        exact_object: {}
+      observable_workspace:
+        tickets:
+          - id: "APP-a1b2c"
+            history_length: 1
+    because: "NP-IO-008 and NP-TICKET-004 item 5 require idempotent no-op patches to exit 0, emit {}, and produce zero durable CRDT mutations."
+
+  - id: ticket-history-deterministic-order-projects-incoming-rel-and-excludes-claims
+    summary: "Ticket history emits closed audit entries in operation-stamp order, projects incoming relationships, and omits all local claim activity."
+    illustrates:
+      - NP-TICKET-005
+      - NP-IO-010
+      - NP-IO-013
+    given:
+      cwd: "/work/repo"
+      workspaces:
+        - path: "/work/repo/.np"
+          prefix: "APP"
+          tickets:
+            - id: "APP-a1b2c"
+              title: "Tracked ticket"
+              description: ""
+              acceptance_criteria: ""
+              priority: "P2"
+              state: "open"
+              author: "alice"
+              parent: null
+              created_at: "2026-12-01T09:00:00.000Z"
+              claim:
+                author: "agent-1"
+                token: "tok-never-in-history"
+                claimed_at: "2026-12-01T09:05:00.000Z"
+            - id: "APP-b0001"
+              title: "Dependent ticket"
+              state: "open"
+              priority: "P2"
+              author: "alice"
+              created_at: "2026-12-01T09:01:00.000Z"
+          crdt_history_for_APP_a1b2c:
+            - op_id: "op-001"
+              op_type: "ticket_create"
+              author: "alice"
+              wall_time: "2026-12-01T09:00:00.000Z"
+              payload:
+                title: "Tracked ticket"
+                description: ""
+                acceptance_criteria: ""
+                priority: "P2"
+                state: "open"
+                parent: null
+            - op_id: "op-002"
+              op_type: "rel_add"
+              author: "bob"
+              wall_time: "2026-12-01T09:02:00.000Z"
+              note: "Created by adding APP-b0001 blocked_by APP-a1b2c, which projects onto APP-a1b2c as blocks APP-b0001."
+              payload:
+                rel_type: "blocks"
+                target_id: "APP-b0001"
+            - op_id: "op-003"
+              op_type: "comment_add"
+              author: "agent-1"
+              wall_time: "2026-12-01T09:10:00.000Z"
+              payload:
+                comment_id: "APP-a1b2c-c000100"
+                body: "Started work."
+      env: {}
+    when:
+      invocation:
+        argv: ["np", "ticket", "history", "APP-a1b2c"]
+    then:
+      exit_status: 0
+      stderr_empty: true
+      stdout_json:
+        exact_array:
+          - op_id: "op-001"
+            op_type: "ticket_create"
+            author: "alice"
+            wall_time: "2026-12-01T09:00:00.000Z"
+            payload:
+              title: "Tracked ticket"
+              description: ""
+              acceptance_criteria: ""
+              priority: "P2"
+              state: "open"
+              parent: null
+          - op_id: "op-002"
+            op_type: "rel_add"
+            author: "bob"
+            wall_time: "2026-12-01T09:02:00.000Z"
+            payload:
+              rel_type: "blocks"
+              target_id: "APP-b0001"
+          - op_id: "op-003"
+            op_type: "comment_add"
+            author: "agent-1"
+            wall_time: "2026-12-01T09:10:00.000Z"
+            payload:
+              comment_id: "APP-a1b2c-c000100"
+              body: "Started work."
+        must_not_contain_substring: "tok-never-in-history"
+    because: "NP-TICKET-005 emits each durable operation affecting APP-a1b2c in operation-stamp order using the closed five-field audit schema, projects incoming blocked_by as blocks per CORE-CRDT-005, and excludes all local claim events."
+
+  - id: ticket-progress-counts-all-non-deleted-descendants
+    summary: "Ticket progress reports open, deferred, closed, total descendant counts, and descendants_closed across multi-level descendants."
+    illustrates:
+      - NP-TICKET-006
+      - NP-IO-004
+    given:
+      cwd: "/work/repo"
+      workspaces:
+        - path: "/work/repo/.np"
+          prefix: "APP"
+          tickets:
+            - id: "APP-r00t1"
+              title: "Initiative"
+              state: "open"
+              priority: "P1"
+              author: "alice"
+              parent: null
+              created_at: "2026-12-01T08:00:00.000Z"
+            - id: "APP-ch001"
+              title: "Child closed"
+              state: "closed"
+              priority: "P2"
+              author: "alice"
+              parent: "APP-r00t1"
+              created_at: "2026-12-01T08:05:00.000Z"
+            - id: "APP-ch002"
+              title: "Child open"
+              state: "open"
+              priority: "P2"
+              author: "alice"
+              parent: "APP-r00t1"
+              created_at: "2026-12-01T08:10:00.000Z"
+            - id: "APP-gc001"
+              title: "Grandchild deferred"
+              state: "deferred"
+              priority: "P2"
+              author: "alice"
+              parent: "APP-ch002"
+              created_at: "2026-12-01T08:15:00.000Z"
+          deleted_tickets:
+            - id: "APP-de101"
+              former_parent: "APP-r00t1"
+      env: {}
+    when:
+      invocation:
+        argv: ["np", "ticket", "progress", "APP-r00t1"]
+    then:
+      exit_status: 0
+      stderr_empty: true
+      stdout_json:
+        exact_object:
+          ticket_id: "APP-r00t1"
+          open: 1
+          deferred: 1
+          closed: 1
+          total: 3
+          descendants_closed: false
+    because: "NP-TICKET-006 counts all non-deleted descendants across all depths (1 open, 1 deferred, 1 closed, total 3), excludes deleted descendants, and sets descendants_closed to false because open and deferred descendants exist."

@@ -1,0 +1,61 @@
+<svg xmlns='http://www.w3.org/2000/svg' style="font-size:initial;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif;" class="pikchr" width="1134" height="548" viewBox="0 0 1351.75 653.458" data-pikchr-date="20260102012653">
+<text x="293.039" y="30.96" text-anchor="middle" font-weight="bold" fill="rgb(255,255,255)" font-size="90%" dominant-baseline="central">A. Symmetric related_to Across Two Tickets</text>
+<path d="M49.7256,154.44L147.553,154.44A10.5 10.5 0 0 0 158.053 143.94L158.053,119.58A10.5 10.5 0 0 0 147.553 109.08L49.7256,109.08A10.5 10.5 0 0 0 39.2256 119.58L39.2256,143.94A10.5 10.5 0 0 0 49.7256 154.44Z"  style="fill:rgb(8,25,15);stroke-width:3.24;stroke:rgb(127,255,174);" />
+<text x="98.6394" y="122.688" text-anchor="middle" font-weight="bold" fill="rgb(127,255,174)" font-size="90%" dominant-baseline="central">ticket_create</text>
+<text x="98.6394" y="139.018" text-anchor="middle" fill="rgb(127,255,174)" font-size="72%" dominant-baseline="central">PRJ-a1b2c</text>
+<path d="M438.526,154.44L536.353,154.44A10.5 10.5 0 0 0 546.853 143.94L546.853,119.58A10.5 10.5 0 0 0 536.353 109.08L438.526,109.08A10.5 10.5 0 0 0 428.026 119.58L428.026,143.94A10.5 10.5 0 0 0 438.526 154.44Z"  style="fill:rgb(0,10,21);stroke-width:3.24;stroke:rgb(127,160,255);" />
+<text x="487.439" y="122.688" text-anchor="middle" font-weight="bold" fill="rgb(127,160,255)" font-size="90%" dominant-baseline="central">ticket_create</text>
+<text x="487.439" y="139.018" text-anchor="middle" fill="rgb(127,160,255)" font-size="72%" dominant-baseline="central">PRJ-d3e4f</text>
+<path d="M26.5565,327.298L170.722,327.298A9 9 0 0 0 179.722 318.298L179.722,276.422A9 9 0 0 0 170.722 267.422L26.5565,267.422A9 9 0 0 0 17.5565 276.422L17.5565,318.298A9 9 0 0 0 26.5565 327.298Z"  style="fill:rgb(9,10,12);stroke-width:2.16;stroke:rgb(127,169,255);stroke-dasharray:7.2,7.2;" />
+<text x="98.6394" y="281.03" text-anchor="middle" font-weight="bold" fill="rgb(127,169,255)" font-size="90%" dominant-baseline="central">Replica A: rel_add</text>
+<text x="98.6394" y="297.36" text-anchor="middle" fill="rgb(127,169,255)" font-size="72%" dominant-baseline="central">related_to PRJ-d3e4f</text>
+<text x="98.6394" y="311.875" text-anchor="middle" fill="rgb(127,169,255)" font-size="72%" dominant-baseline="central">(retired by rel_remove)</text>
+<path d="M415.185,327.298L559.693,327.298A9 9 0 0 0 568.693 318.298L568.693,276.422A9 9 0 0 0 559.693 267.422L415.185,267.422A9 9 0 0 0 406.185 276.422L406.185,318.298A9 9 0 0 0 415.185 327.298Z"  style="fill:rgb(0,10,21);stroke-width:3.24;stroke:rgb(127,160,255);" />
+<text x="487.439" y="281.03" text-anchor="middle" font-weight="bold" fill="rgb(127,160,255)" font-size="90%" dominant-baseline="central">Replica B: rel_add</text>
+<text x="487.439" y="297.36" text-anchor="middle" fill="rgb(127,160,255)" font-size="72%" dominant-baseline="central">related_to PRJ-a1b2c</text>
+<text x="487.439" y="311.875" text-anchor="middle" fill="rgb(127,160,255)" font-size="72%" dominant-baseline="central">★ SURVIVES (no child)</text>
+<path d="M11.16,485.64L186.119,485.64A9 9 0 0 0 195.119 476.64L195.119,449.28A9 9 0 0 0 186.119 440.28L11.16,440.28A9 9 0 0 0 2.16 449.28L2.16,476.64A9 9 0 0 0 11.16 485.64Z"  style="fill:rgb(23,3,7);stroke-width:3.24;stroke:rgb(255,127,158);" />
+<text x="98.6394" y="453.888" text-anchor="middle" font-weight="bold" fill="rgb(255,127,158)" font-size="90%" dominant-baseline="central">Replica A: rel_remove</text>
+<text x="98.6394" y="470.218" text-anchor="middle" fill="rgb(255,127,158)" font-size="72%" dominant-baseline="central">removes RelA only</text>
+<polygon points="98.6394,154.44 102.959,166.68 94.3194,166.68" style="fill:rgb(127,169,255)"/>
+<path d="M98.6394,267.422L98.6394,160.56"  style="fill:none;stroke-width:2.16;stroke:rgb(127,169,255);" />
+<polygon points="98.6394,327.298 102.959,339.538 94.3194,339.538" style="fill:rgb(255,127,158)"/>
+<path d="M98.6394,440.28L98.6394,333.418"  style="fill:none;stroke-width:2.16;stroke:rgb(255,127,158);" />
+<polygon points="487.439,154.44 491.759,166.68 483.119,166.68" style="fill:rgb(127,160,255)"/>
+<path d="M487.439,267.422L487.439,160.56"  style="fill:none;stroke-width:2.16;stroke:rgb(127,160,255);" />
+<path d="M118.37,651.298L467.709,651.298A9 9 0 0 0 476.709 642.298L476.709,600.422A9 9 0 0 0 467.709 591.422L118.37,591.422A9 9 0 0 0 109.37 600.422L109.37,642.298A9 9 0 0 0 118.37 651.298Z"  style="fill:rgb(23,21,1);stroke-width:2.16;stroke:rgb(255,202,127);stroke-dasharray:7.2,7.2;" />
+<text x="293.039" y="605.03" text-anchor="middle" font-weight="bold" fill="rgb(255,202,127)" font-size="90%" dominant-baseline="central">Result: {PRJ-a1b2c, PRJ-d3e4f} is ACTIVE.</text>
+<text x="293.039" y="621.36" text-anchor="middle" fill="rgb(255,202,127)" font-size="72%" dominant-baseline="central">A later RemoveRelationship emits rel_remove on</text>
+<text x="293.039" y="635.875" text-anchor="middle" fill="rgb(255,202,127)" font-size="72%" dominant-baseline="central">whichever ticket subtree owns each surviving rel_add.</text>
+<path d="M717.839,2.16L717.839,651.298"  style="fill:none;stroke-width:2.16;stroke:rgb(127,174,255);stroke-dasharray:2.16,7.2;" />
+<text x="1106.64" y="30.96" text-anchor="middle" font-weight="bold" fill="rgb(255,255,255)" font-size="90%" dominant-baseline="central">B. Comments (Immutable Grow-Only Set)</text>
+<path d="M1057.73,154.44L1155.55,154.44A10.5 10.5 0 0 0 1166.05 143.94L1166.05,119.58A10.5 10.5 0 0 0 1155.55 109.08L1057.73,109.08A10.5 10.5 0 0 0 1047.23 119.58L1047.23,143.94A10.5 10.5 0 0 0 1057.73 154.44Z"  style="fill:rgb(8,25,15);stroke-width:3.24;stroke:rgb(127,255,174);" />
+<text x="1106.64" y="122.688" text-anchor="middle" font-weight="bold" fill="rgb(127,255,174)" font-size="90%" dominant-baseline="central">ticket_create</text>
+<text x="1106.64" y="139.018" text-anchor="middle" fill="rgb(127,255,174)" font-size="72%" dominant-baseline="central">PRJ-a1b2c</text>
+<path d="M872.69,348.955L980.589,348.955A9 9 0 0 0 989.589 339.955L989.589,283.565A9 9 0 0 0 980.589 274.565L872.69,274.565A9 9 0 0 0 863.69 283.565L863.69,339.955A9 9 0 0 0 872.69 348.955Z"  style="fill:rgb(8,25,15);stroke-width:3.24;stroke:rgb(127,255,174);" />
+<text x="926.639" y="286.358" text-anchor="middle" fill="rgb(127,255,174)" font-size="72%" dominant-baseline="central">Replica A</text>
+<text x="926.639" y="302.688" text-anchor="middle" font-weight="bold" fill="rgb(127,255,174)" font-size="90%" dominant-baseline="central">comment_add</text>
+<text x="926.639" y="319.018" text-anchor="middle" fill="rgb(127,255,174)" font-size="72%" dominant-baseline="central">id: cmt_1</text>
+<text x="926.639" y="333.533" text-anchor="middle" fill="rgb(127,255,174)" font-size="72%" dominant-baseline="central">10:01Z</text>
+<path d="M1052.69,348.955L1160.59,348.955A9 9 0 0 0 1169.59 339.955L1169.59,283.565A9 9 0 0 0 1160.59 274.565L1052.69,274.565A9 9 0 0 0 1043.69 283.565L1043.69,339.955A9 9 0 0 0 1052.69 348.955Z"  style="fill:rgb(0,10,21);stroke-width:3.24;stroke:rgb(127,160,255);" />
+<text x="1106.64" y="286.358" text-anchor="middle" fill="rgb(127,160,255)" font-size="72%" dominant-baseline="central">Replica B</text>
+<text x="1106.64" y="302.688" text-anchor="middle" font-weight="bold" fill="rgb(127,160,255)" font-size="90%" dominant-baseline="central">comment_add</text>
+<text x="1106.64" y="319.018" text-anchor="middle" fill="rgb(127,160,255)" font-size="72%" dominant-baseline="central">id: cmt_2</text>
+<text x="1106.64" y="333.533" text-anchor="middle" fill="rgb(127,160,255)" font-size="72%" dominant-baseline="central">10:02Z</text>
+<path d="M1232.69,348.955L1340.59,348.955A9 9 0 0 0 1349.59 339.955L1349.59,283.565A9 9 0 0 0 1340.59 274.565L1232.69,274.565A9 9 0 0 0 1223.69 283.565L1223.69,339.955A9 9 0 0 0 1232.69 348.955Z"  style="fill:rgb(31,20,0);stroke-width:3.24;stroke:rgb(255,182,127);" />
+<text x="1286.64" y="286.358" text-anchor="middle" fill="rgb(255,182,127)" font-size="72%" dominant-baseline="central">Replica A</text>
+<text x="1286.64" y="302.688" text-anchor="middle" font-weight="bold" fill="rgb(255,182,127)" font-size="90%" dominant-baseline="central">comment_add</text>
+<text x="1286.64" y="319.018" text-anchor="middle" fill="rgb(255,182,127)" font-size="72%" dominant-baseline="central">id: cmt_3</text>
+<text x="1286.64" y="333.533" text-anchor="middle" fill="rgb(255,182,127)" font-size="72%" dominant-baseline="central">10:05Z (close)</text>
+<polygon points="1050.3,151.365 1054.62,163.605 1045.98,163.605" style="fill:rgb(127,255,174)"/>
+<path d="M926.639,274.565L926.639,238.565L1050.3,238.565L1050.3,157.485"  style="fill:none;stroke-width:2.16;stroke-linejoin:round;stroke:rgb(127,255,174);" />
+<polygon points="1106.64,154.44 1110.96,166.68 1102.32,166.68" style="fill:rgb(127,160,255)"/>
+<path d="M1106.64,274.565L1106.64,160.56"  style="fill:none;stroke-width:2.16;stroke:rgb(127,160,255);" />
+<polygon points="1162.98,151.365 1167.3,163.605 1158.66,163.605" style="fill:rgb(255,182,127)"/>
+<path d="M1286.64,274.565L1286.64,238.565L1162.98,238.565L1162.98,157.485"  style="fill:none;stroke-width:2.16;stroke-linejoin:round;stroke:rgb(255,182,127);" />
+<path d="M944.816,651.298L1268.46,651.298A9 9 0 0 0 1277.46 642.298L1277.46,600.422A9 9 0 0 0 1268.46 591.422L944.816,591.422A9 9 0 0 0 935.816 600.422L935.816,642.298A9 9 0 0 0 944.816 651.298Z"  style="fill:rgb(8,25,15);stroke-width:2.16;stroke:rgb(127,255,174);" />
+<text x="1106.64" y="605.03" text-anchor="middle" font-weight="bold" fill="rgb(127,255,174)" font-size="90%" dominant-baseline="central">Comments are never edited or deleted.</text>
+<text x="1106.64" y="621.36" text-anchor="middle" fill="rgb(127,255,174)" font-size="72%" dominant-baseline="central">All comment_add nodes attach directly to</text>
+<text x="1106.64" y="635.875" text-anchor="middle" fill="rgb(127,255,174)" font-size="72%" dominant-baseline="central">canonical ticket_create and sort by (wall_time, stamp).</text>
+</svg>
+

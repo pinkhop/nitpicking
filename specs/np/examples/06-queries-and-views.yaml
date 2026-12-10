@@ -1,0 +1,521 @@
+metadata:
+  version: "0.8.0"
+  version_date: "2026-12-08"
+  status: "Draft"
+  specification:
+    title: "Nitpicking CLI (np) — Behavioral Specification"
+    location: "specs/np/SPEC.md"
+    version: "0.8.0"
+    version_date: "2026-12-08"
+
+examples:
+  - id: query-list-composable-filters-and-created-by-independence
+    summary: "np query list combines repeatable --state, --priority, --label, --root, --unclaimed, and --created-by under AND semantics while ignoring NP_AUTHOR."
+    illustrates:
+      - NP-QUERY-001
+      - NP-CLI-006
+      - NP-IO-014
+      - NP-IO-015
+    given:
+      cwd: "/work/repo"
+      workspaces:
+        - path: "/work/repo/.np"
+          prefix: "APP"
+          tickets:
+            - id: "APP-t0001"
+              title: "Matching open root"
+              state: "open"
+              priority: "P1"
+              author: "alice"
+              parent: null
+              labels:
+                area: "cli"
+              created_at: "2026-12-01T09:00:00.000Z"
+              claim: null
+            - id: "APP-t0002"
+              title: "Matching deferred root"
+              state: "deferred"
+              priority: "P0"
+              author: "alice"
+              parent: null
+              labels:
+                area: "cli"
+              created_at: "2026-12-01T10:00:00.000Z"
+              claim: null
+            - id: "APP-t0003"
+              title: "Different creator excluded"
+              state: "open"
+              priority: "P1"
+              author: "bob"
+              parent: null
+              labels:
+                area: "cli"
+              created_at: "2026-12-01T08:00:00.000Z"
+              claim: null
+            - id: "APP-t0004"
+              title: "Dangling parent is not a root"
+              state: "open"
+              priority: "P1"
+              author: "alice"
+              parent: "APP-d9999"
+              labels:
+                area: "cli"
+              created_at: "2026-12-01T08:30:00.000Z"
+              claim: null
+          deleted_tickets:
+            - id: "APP-d9999"
+      env:
+        NP_AUTHOR: "bob"
+    when:
+      invocation:
+        argv:
+          - "np"
+          - "query"
+          - "list"
+          - "--state"
+          - "open"
+          - "--state"
+          - "deferred"
+          - "--priority"
+          - "0"
+          - "--priority"
+          - "p1"
+          - "--label"
+          - "area:cli"
+          - "--root"
+          - "--unclaimed"
+          - "--created-by"
+          - "alice"
+    then:
+      exit_status: 0
+      stderr_empty: true
+      stdout_json:
+        exact_array:
+          - ticket_id: "APP-t0002"
+            title: "Matching deferred root"
+            priority: "P0"
+            state: "deferred"
+            ready: false
+            claimed: false
+          - ticket_id: "APP-t0001"
+            title: "Matching open root"
+            priority: "P1"
+            state: "open"
+            ready: true
+            claimed: false
+    because: "NP-QUERY-001 combines all filters with AND semantics (multiple values within --state and --priority match any of those values), accepts 0 and p1 for P0/P1, excludes APP-t0004 because a ticket with a dangling parent is not a root, and filters by --created-by alice independently of NP_AUTHOR=bob."
+
+  - id: query-list-unknown-same-prefix-parent-returns-empty-array
+    summary: "Passing a valid same-prefix unknown or deleted ticket ID to query list --parent returns [] with exit 0."
+    illustrates:
+      - NP-QUERY-001
+      - NP-IO-006
+    given:
+      cwd: "/work/repo"
+      workspaces:
+        - path: "/work/repo/.np"
+          prefix: "APP"
+          tickets:
+            - id: "APP-a1b2c"
+              title: "Root ticket"
+              state: "open"
+              priority: "P2"
+              author: "alice"
+              parent: null
+              created_at: "2026-12-01T09:00:00.000Z"
+      env: {}
+    when:
+      invocation:
+        argv: ["np", "query", "list", "--parent", "APP-zzzzz"]
+    then:
+      exit_status: 0
+      stderr_empty: true
+      stdout_json:
+        exact_array: []
+    because: "NP-QUERY-001 item 4 treats --parent as a list filter consistent with CORE-QUERY-002, returning [] with exit 0 for an unknown or deleted same-prefix ticket ID (in contrast to np comment search --parent, which fails with exit 3)."
+
+  - id: query-list-mutually-exclusive-flags-rejected
+    summary: "Passing both --ready and --not-ready to np query list fails with validation_error (exit 2)."
+    illustrates:
+      - NP-QUERY-001
+      - NP-CLI-011
+      - NP-IO-006
+    given:
+      cwd: "/work/repo"
+      workspaces:
+        - path: "/work/repo/.np"
+          prefix: "APP"
+          tickets: []
+      env: {}
+    when:
+      invocation:
+        argv: ["np", "query", "list", "--ready", "--not-ready"]
+    then:
+      exit_status: 2
+      stdout_empty: true
+      stderr_json:
+        category: "validation_error"
+        title:
+          non_empty_string: true
+        detail:
+          non_empty_string: true
+        exit_code: 2
+    because: "NP-QUERY-001 item 6 makes --ready and --not-ready mutually exclusive (just as --parent/--root and --claimed/--unclaimed are), failing with validation_error (exit 2)."
+
+  - id: query-blocked-separates-direct-and-inherited-sorted-blockers
+    summary: "np query blocked lists open blocked tickets with sorted, deduplicated direct_blocker_ids and inherited_blocker_ids."
+    illustrates:
+      - NP-QUERY-002
+      - NP-IO-014
+    given:
+      cwd: "/work/repo"
+      workspaces:
+        - path: "/work/repo/.np"
+          prefix: "APP"
+          tickets:
+            - id: "APP-b0001"
+              title: "Open blocker 1"
+              state: "open"
+              priority: "P2"
+              author: "alice"
+              created_at: "2026-12-01T08:00:00.000Z"
+            - id: "APP-b0002"
+              title: "Deferred blocker 2"
+              state: "deferred"
+              priority: "P2"
+              author: "alice"
+              created_at: "2026-12-01T08:01:00.000Z"
+            - id: "APP-b0003"
+              title: "Closed non-blocker"
+              state: "closed"
+              priority: "P2"
+              author: "alice"
+              created_at: "2026-12-01T08:02:00.000Z"
+            - id: "APP-p0001"
+              title: "Open blocked parent"
+              state: "open"
+              priority: "P1"
+              author: "alice"
+              parent: null
+              blocked_by: ["APP-b0002", "APP-b0003"]
+              created_at: "2026-12-01T08:10:00.000Z"
+            - id: "APP-c0001"
+              title: "Open blocked child"
+              state: "open"
+              priority: "P2"
+              author: "alice"
+              parent: "APP-p0001"
+              blocked_by: ["APP-b0001"]
+              created_at: "2026-12-01T08:20:00.000Z"
+              claim:
+                author: "agent-1"
+                token: "tok-c1"
+                claimed_at: "2026-12-01T08:25:00.000Z"
+      env: {}
+    when:
+      invocation:
+        argv: ["np", "query", "blocked"]
+    then:
+      exit_status: 0
+      stderr_empty: true
+      stdout_json:
+        exact_array:
+          - ticket_id: "APP-p0001"
+            title: "Open blocked parent"
+            priority: "P1"
+            claimed: false
+            direct_blocker_ids: ["APP-b0002"]
+            inherited_blocker_ids: []
+          - ticket_id: "APP-c0001"
+            title: "Open blocked child"
+            priority: "P2"
+            claimed: true
+            direct_blocker_ids: ["APP-b0001"]
+            inherited_blocker_ids: ["APP-b0002"]
+    because: "NP-QUERY-002 returns open tickets with unresolved direct or inherited blockers in default ticket order, ignoring closed blocker APP-b0003 and separating direct from inherited blocker IDs."
+
+  - id: query-closable-includes-claimed-open-parents-with-closed-descendants
+    summary: "np query closable returns open parent tickets whose reasons_not_ready contains descendants_closed, including claimed parents."
+    illustrates:
+      - NP-QUERY-003
+      - NP-IO-014
+      - NP-IO-015
+    given:
+      cwd: "/work/repo"
+      workspaces:
+        - path: "/work/repo/.np"
+          prefix: "APP"
+          tickets:
+            - id: "APP-p0001"
+              title: "Claimed closable parent"
+              state: "open"
+              priority: "P1"
+              author: "alice"
+              parent: null
+              labels:
+                area: "api"
+              created_at: "2026-12-01T08:00:00.000Z"
+              claim:
+                author: "agent-1"
+                token: "tok-p1"
+                claimed_at: "2026-12-01T08:05:00.000Z"
+            - id: "APP-c0001"
+              title: "Closed child of p0001"
+              state: "closed"
+              priority: "P2"
+              author: "alice"
+              parent: "APP-p0001"
+              created_at: "2026-12-01T08:10:00.000Z"
+            - id: "APP-p0002"
+              title: "Open parent with open child"
+              state: "open"
+              priority: "P0"
+              author: "alice"
+              parent: null
+              labels:
+                area: "api"
+              created_at: "2026-12-01T08:00:00.000Z"
+            - id: "APP-c0002"
+              title: "Open child of p0002"
+              state: "open"
+              priority: "P2"
+              author: "alice"
+              parent: "APP-p0002"
+              created_at: "2026-12-01T08:15:00.000Z"
+            - id: "APP-1eaf1"
+              title: "Ready leaf excluded"
+              state: "open"
+              priority: "P0"
+              author: "alice"
+              parent: null
+              labels:
+                area: "api"
+              created_at: "2026-12-01T08:00:00.000Z"
+      env: {}
+    when:
+      invocation:
+        argv: ["np", "query", "closable", "--label", "area:api"]
+    then:
+      exit_status: 0
+      stderr_empty: true
+      stdout_json:
+        exact_array:
+          - ticket_id: "APP-p0001"
+            title: "Claimed closable parent"
+            priority: "P1"
+            state: "open"
+            ready: false
+            claimed: true
+    because: "NP-QUERY-003 returns open tickets whose reasons_not_ready contains descendants_closed — explicitly including claimed open parent APP-p0001 while excluding APP-p0002 (open child) and APP-1eaf1 (no children)."
+
+  - id: query-search-default-excludes-comments
+    summary: "np query search excludes comment-only matches by default when --include-comments is omitted."
+    illustrates:
+      - NP-QUERY-004
+      - NP-IO-015
+    given:
+      cwd: "/work/repo"
+      workspaces:
+        - path: "/work/repo/.np"
+          prefix: "APP"
+          tickets:
+            - id: "APP-t0001"
+              title: "Handle timeout cleanly"
+              description: "Connection retry handling."
+              state: "open"
+              priority: "P2"
+              author: "alice"
+              created_at: "2026-12-01T09:00:00.000Z"
+              comments: []
+            - id: "APP-t0002"
+              title: "Unrelated title"
+              description: "No match here."
+              state: "open"
+              priority: "P1"
+              author: "alice"
+              created_at: "2026-12-01T09:05:00.000Z"
+              comments:
+                - comment_id: "APP-t0002-c000001"
+                  author: "bob"
+                  body: "Observed a timeout during load testing."
+                  created_at: "2026-12-01T09:10:00.000Z"
+      env: {}
+    when:
+      invocation:
+        argv: ["np", "query", "search", "timeout"]
+    then:
+      exit_status: 0
+      stderr_empty: true
+      stdout_json:
+        includes_items:
+          - ticket_id: "APP-t0001"
+            title: "Handle timeout cleanly"
+            priority: "P2"
+            state: "open"
+            ready: true
+            claimed: false
+        excludes_ticket_ids:
+          - "APP-t0002"
+    because: "NP-QUERY-004 defaults --include-comments to false so APP-t0002 (matching only inside a comment) is excluded while whole-word match APP-t0001 is returned; result ordering across multiple hits remains implementation-defined."
+
+  - id: query-search-include-comments-matches-comment-body
+    summary: "Passing --include-comments to np query search includes tickets matching strictly in comment bodies."
+    illustrates:
+      - NP-QUERY-004
+      - NP-CLI-011
+      - NP-IO-015
+    given:
+      cwd: "/work/repo"
+      workspaces:
+        - path: "/work/repo/.np"
+          prefix: "APP"
+          tickets:
+            - id: "APP-t0001"
+              title: "Handle timeout cleanly"
+              description: ""
+              state: "open"
+              priority: "P2"
+              author: "alice"
+              created_at: "2026-12-01T09:00:00.000Z"
+              comments: []
+            - id: "APP-t0002"
+              title: "Unrelated title"
+              description: ""
+              state: "open"
+              priority: "P1"
+              author: "alice"
+              created_at: "2026-12-01T09:05:00.000Z"
+              comments:
+                - comment_id: "APP-t0002-c000001"
+                  author: "bob"
+                  body: "Observed a timeout during load testing."
+                  created_at: "2026-12-01T09:10:00.000Z"
+      env: {}
+    when:
+      invocation:
+        argv: ["np", "query", "search", "timeout", "--include-comments"]
+    then:
+      exit_status: 0
+      stderr_empty: true
+      stdout_json:
+        includes_items:
+          - ticket_id: "APP-t0001"
+            title: "Handle timeout cleanly"
+            priority: "P2"
+            state: "open"
+            ready: true
+            claimed: false
+          - ticket_id: "APP-t0002"
+            title: "Unrelated title"
+            priority: "P1"
+            state: "open"
+            ready: true
+            claimed: false
+    because: "With --include-comments enabled, NP-QUERY-004 searches comment bodies as well as ticket text fields; because search ordering is implementation-defined, the assertion checks inclusion of both summaries without prescribing order."
+
+  - id: query-search-whitespace-query-rejected
+    summary: "Passing a whitespace-only <query> to np query search fails with validation_error (exit 2)."
+    illustrates:
+      - NP-QUERY-004
+      - NP-IO-006
+    given:
+      cwd: "/work/repo"
+      workspaces:
+        - path: "/work/repo/.np"
+          prefix: "APP"
+          tickets: []
+      env: {}
+    when:
+      invocation:
+        argv: ["np", "query", "search", "   \t "]
+    then:
+      exit_status: 2
+      stdout_empty: true
+      stderr_json:
+        category: "validation_error"
+        title:
+          non_empty_string: true
+        detail:
+          non_empty_string: true
+        exit_code: 2
+    because: "NP-QUERY-004 requires rejecting empty or whitespace-only <query> strings with validation_error (exit 2)."
+
+  - id: query-tally-distinguishes-all-state-claimed-from-open-reason-claimed
+    summary: "np query tally counts claimed tickets across all states in top-level claimed while counting only claimed open tickets in reasons_not_ready.claimed."
+    illustrates:
+      - NP-QUERY-005
+      - NP-IO-004
+    given:
+      cwd: "/work/repo"
+      workspaces:
+        - path: "/work/repo/.np"
+          prefix: "APP"
+          tickets:
+            - id: "APP-n0001"
+              title: "Ready open leaf"
+              state: "open"
+              priority: "P2"
+              author: "alice"
+              parent: null
+              created_at: "2026-12-01T08:00:00.000Z"
+              claim: null
+            - id: "APP-n0002"
+              title: "Claimed open leaf"
+              state: "open"
+              priority: "P2"
+              author: "alice"
+              parent: null
+              created_at: "2026-12-01T08:05:00.000Z"
+              claim:
+                author: "agent-1"
+                token: "tok-o2"
+                claimed_at: "2026-12-01T08:06:00.000Z"
+            - id: "APP-d0001"
+              title: "Claimed deferred leaf"
+              state: "deferred"
+              priority: "P2"
+              author: "alice"
+              parent: null
+              created_at: "2026-12-01T08:10:00.000Z"
+              claim:
+                author: "agent-2"
+                token: "tok-d1"
+                claimed_at: "2026-12-01T08:11:00.000Z"
+            - id: "APP-x0001"
+              title: "Unclaimed closed leaf"
+              state: "closed"
+              priority: "P2"
+              author: "alice"
+              parent: null
+              created_at: "2026-12-01T08:15:00.000Z"
+              claim: null
+      env: {}
+    when:
+      invocation:
+        argv: ["np", "query", "tally"]
+    then:
+      exit_status: 0
+      stderr_empty: true
+      stdout_json:
+        exact_object:
+          total: 4
+          by_state:
+            open: 2
+            deferred: 1
+            closed: 1
+          ready: 1
+          claimed: 2
+          reasons_not_ready:
+            claimed: 1
+            blocked: 0
+            ancestor_blocked: 0
+            ancestor_closed: 0
+            ancestor_deferred: 0
+            ancestor_missing: 0
+            ancestor_cycle: 0
+            descendants_open: 0
+            descendants_deferred: 0
+            descendants_closed: 0
+            deferred: 1
+            closed: 1
+    because: "NP-QUERY-005 counts both claimed tickets (open APP-n0002 and deferred APP-d0001) in top-level claimed=2, while reasons_not_ready.claimed=1 counts only claimed open ticket APP-n0002 (deferred tickets report only reasons_not_ready: [\"deferred\"])."

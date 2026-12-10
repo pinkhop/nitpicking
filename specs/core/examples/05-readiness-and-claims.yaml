@@ -1,0 +1,1565 @@
+metadata:
+  version: "0.8.0"
+  version_date: "2026-12-08"
+  status: "Draft"
+  specification:
+    title: "Nitpicking Core Library (core) — Behavioral Specification"
+    location: "specs/core/SPEC.md"
+    version: "0.8.0"
+    version_date: "2026-12-08"
+
+examples:
+  - id: ready-open-leaf-is-ready
+    summary: "An unclaimed, unblocked open leaf ticket with no non-open ancestors reports ready true and empty reasons_not_ready."
+    illustrates:
+      - CORE-READY-001
+      - CORE-READY-004
+      - CORE-QUERY-001
+    given:
+      workspace:
+        prefix: "APP"
+        tickets:
+          - id: "APP-p0001"
+            title: "Parent workstream"
+            state: "open"
+            priority: "P2"
+            parent: null
+            blocked_by: []
+            claim: null
+            created_at: "2026-12-01T09:00:00.000Z"
+          - id: "APP-a0001"
+            title: "Implement token parser"
+            state: "open"
+            priority: "P2"
+            parent: "APP-p0001"
+            blocked_by: []
+            claim: null
+            created_at: "2026-12-01T09:05:00.000Z"
+    when:
+      operation: GetTicket
+      input:
+        ticket_id: "APP-a0001"
+    then:
+      result:
+        id: "APP-a0001"
+        state: "open"
+        claimed: false
+        claim_author: null
+        claimed_at: null
+        child_count: 0
+        ready: true
+        reasons_not_ready: []
+    because: "APP-a0001 is open, has zero non-deleted children, holds no active claim, has no unresolved direct blockers, and its only ancestor APP-p0001 is open and unblocked, so zero CORE-READY-003 tokens apply and ready is true."
+
+  - id: ready-deferred-masks-other-conditions
+    summary: "A deferred ticket reports strictly ready false and reasons_not_ready [\"deferred\"] even when also claimed, blocked, and a parent."
+    illustrates:
+      - CORE-READY-002
+      - CORE-READY-004
+      - CORE-CLAIM-007
+    given:
+      workspace:
+        prefix: "APP"
+        tickets:
+          - id: "APP-b0001"
+            title: "Active blocker"
+            state: "open"
+            priority: "P1"
+            parent: null
+            blocked_by: []
+            claim: null
+            created_at: "2026-12-01T09:00:00.000Z"
+          - id: "APP-d0001"
+            title: "Deferred feature"
+            state: "deferred"
+            priority: "P2"
+            parent: null
+            blocked_by:
+              - "APP-b0001"
+            claim:
+              author: "agent-1"
+              claimed_at: "2026-12-01T09:30:00.000Z"
+              token: "tok_fixture_deferred0123456789abcd"
+            created_at: "2026-12-01T09:05:00.000Z"
+          - id: "APP-c0001"
+            title: "Open child under deferred parent"
+            state: "open"
+            priority: "P2"
+            parent: "APP-d0001"
+            blocked_by: []
+            claim: null
+            created_at: "2026-12-01T09:10:00.000Z"
+    when:
+      operation: GetTicket
+      input:
+        ticket_id: "APP-d0001"
+    then:
+      result:
+        id: "APP-d0001"
+        state: "deferred"
+        claimed: true
+        claim_author: "agent-1"
+        claimed_at: "2026-12-01T09:30:00.000Z"
+        claim_token: omitted
+        ready: false
+        reasons_not_ready:
+          - "deferred"
+    because: "CORE-READY-002 fixes reasons_not_ready to [\"deferred\"] for every deferred ticket; the multi-token evaluation in CORE-READY-003 applies strictly to open tickets."
+
+  - id: ready-closed-masks-other-conditions
+    summary: "A closed ticket reports strictly ready false and reasons_not_ready [\"closed\"] even when claimed and a parent of open work."
+    illustrates:
+      - CORE-READY-002
+      - CORE-READY-004
+      - CORE-CLAIM-007
+    given:
+      workspace:
+        prefix: "APP"
+        tickets:
+          - id: "APP-c0001"
+            title: "Closed parent ticket"
+            state: "closed"
+            priority: "P2"
+            parent: null
+            blocked_by: []
+            claim:
+              author: "reviewer-1"
+              claimed_at: "2026-12-01T10:00:00.000Z"
+              token: "tok_fixture_closed0123456789abcdef"
+            created_at: "2026-12-01T09:00:00.000Z"
+          - id: "APP-k0001"
+            title: "Remaining open child"
+            state: "open"
+            priority: "P2"
+            parent: "APP-c0001"
+            blocked_by: []
+            claim: null
+            created_at: "2026-12-01T09:05:00.000Z"
+    when:
+      operation: GetTicket
+      input:
+        ticket_id: "APP-c0001"
+    then:
+      result:
+        id: "APP-c0001"
+        state: "closed"
+        claimed: true
+        claim_author: "reviewer-1"
+        claimed_at: "2026-12-01T10:00:00.000Z"
+        claim_token: omitted
+        ready: false
+        reasons_not_ready:
+          - "closed"
+    because: "CORE-READY-002 fixes reasons_not_ready to [\"closed\"] for every closed ticket regardless of active claims, relationships, or descendants."
+
+  - id: ready-simultaneous-tokens-canonical-order
+    summary: "An open ticket with multiple active readiness blockers reports every applicable token simultaneously in exact canonical order."
+    illustrates:
+      - CORE-READY-003
+      - CORE-READY-005
+    given:
+      workspace:
+        prefix: "APP"
+        tickets:
+          - id: "APP-b0001"
+            title: "Direct open blocker"
+            state: "open"
+            priority: "P1"
+            parent: null
+            blocked_by: []
+            claim: null
+            created_at: "2026-12-01T08:00:00.000Z"
+          - id: "APP-b0002"
+            title: "Deferred blocker on open ancestor"
+            state: "deferred"
+            priority: "P2"
+            parent: null
+            blocked_by: []
+            claim: null
+            created_at: "2026-12-01T08:05:00.000Z"
+          - id: "APP-p0001"
+            title: "Blocked open parent"
+            state: "open"
+            priority: "P2"
+            parent: null
+            blocked_by:
+              - "APP-b0002"
+            claim: null
+            created_at: "2026-12-01T08:10:00.000Z"
+          - id: "APP-t0001"
+            title: "Target open ticket with five active conditions"
+            state: "open"
+            priority: "P1"
+            parent: "APP-p0001"
+            blocked_by:
+              - "APP-b0001"
+            claim:
+              author: "agent-1"
+              claimed_at: "2026-12-01T09:00:00.000Z"
+              token: "tok_fixture_multi0123456789abcdef0"
+            created_at: "2026-12-01T08:15:00.000Z"
+          - id: "APP-k0001"
+            title: "Open child"
+            state: "open"
+            priority: "P2"
+            parent: "APP-t0001"
+            blocked_by: []
+            claim: null
+            created_at: "2026-12-01T08:20:00.000Z"
+          - id: "APP-k0002"
+            title: "Deferred child"
+            state: "deferred"
+            priority: "P3"
+            parent: "APP-t0001"
+            blocked_by: []
+            claim: null
+            created_at: "2026-12-01T08:25:00.000Z"
+          - id: "APP-k0003"
+            title: "Closed child"
+            state: "closed"
+            priority: "P2"
+            parent: "APP-t0001"
+            blocked_by: []
+            claim: null
+            created_at: "2026-12-01T08:30:00.000Z"
+    when:
+      operation: GetTicket
+      input:
+        ticket_id: "APP-t0001"
+    then:
+      result:
+        id: "APP-t0001"
+        state: "open"
+        ready: false
+        reasons_not_ready:
+          - "claimed"
+          - "blocked"
+          - "ancestor_blocked"
+          - "descendants_open"
+          - "descendants_deferred"
+    because: "All five conditions hold simultaneously without precedence masking: active claim (1), direct open blocker APP-b0001 (2), open parent APP-p0001 blocked by deferred ticket APP-b0002 (3), open child APP-k0001 (8), and deferred child APP-k0002 (9). descendants_closed (10) does not apply because not all descendants are closed."
+
+  - id: ready-closed-and-deleted-blockers-ignored
+    summary: "Direct and inherited blocked_by edges targeting closed or deleted tickets do not trigger blocked or ancestor_blocked."
+    illustrates:
+      - CORE-READY-003
+      - CORE-READY-005
+      - CORE-TICKET-020
+      - CORE-QUERY-001
+    given:
+      workspace:
+        prefix: "APP"
+        tickets:
+          - id: "APP-c0001"
+            title: "Closed direct blocker"
+            state: "closed"
+            priority: "P2"
+            parent: null
+            blocked_by: []
+            claim: null
+            created_at: "2026-12-01T08:00:00.000Z"
+          - id: "APP-c0002"
+            title: "Closed ancestor blocker"
+            state: "closed"
+            priority: "P2"
+            parent: null
+            blocked_by: []
+            claim: null
+            created_at: "2026-12-01T08:05:00.000Z"
+          - id: "APP-p0001"
+            title: "Open parent with resolved and deleted blockers"
+            state: "open"
+            priority: "P2"
+            parent: null
+            blocked_by:
+              - "APP-c0002"
+              - "APP-d0001"
+            claim: null
+            created_at: "2026-12-01T08:10:00.000Z"
+          - id: "APP-t0001"
+            title: "Open leaf with resolved and deleted blockers"
+            state: "open"
+            priority: "P2"
+            parent: "APP-p0001"
+            blocked_by:
+              - "APP-c0001"
+              - "APP-d0001"
+            claim: null
+            created_at: "2026-12-01T08:15:00.000Z"
+        deleted_tickets:
+          - id: "APP-d0001"
+            note: "Previously existed and was permanently deleted (tombstoned); edges targeting APP-d0001 remain in CRDT history as inactive."
+    when:
+      operation: GetTicket
+      input:
+        ticket_id: "APP-t0001"
+    then:
+      result:
+        id: "APP-t0001"
+        state: "open"
+        blocked_by:
+          - "APP-c0001"
+        ready: true
+        reasons_not_ready: []
+    because: "Only non-deleted open or deferred targets trigger blocked or ancestor_blocked (CORE-READY-003, CORE-READY-005). The closed non-deleted target APP-c0001 remains visible in GetTicket.blocked_by without blocking readiness, while the deleted target APP-d0001 is omitted from both user-visible relationships and blocking calculations (CORE-TICKET-020, CORE-QUERY-001)."
+
+  - id: ready-ancestor-walk-stops-before-non-open
+    summary: "Upward ancestor_blocked evaluation stops before the nearest non-open ancestor and does not inherit blockers above it."
+    illustrates:
+      - CORE-READY-003
+    given:
+      workspace:
+        prefix: "APP"
+        tickets:
+          - id: "APP-b0001"
+            title: "Active blocker on grandparent"
+            state: "open"
+            priority: "P1"
+            parent: null
+            blocked_by: []
+            claim: null
+            created_at: "2026-12-01T08:00:00.000Z"
+          - id: "APP-g0001"
+            title: "Blocked open grandparent"
+            state: "open"
+            priority: "P2"
+            parent: null
+            blocked_by:
+              - "APP-b0001"
+            claim: null
+            created_at: "2026-12-01T08:05:00.000Z"
+          - id: "APP-p0001"
+            title: "Deferred parent"
+            state: "deferred"
+            priority: "P2"
+            parent: "APP-g0001"
+            blocked_by: []
+            claim: null
+            created_at: "2026-12-01T08:10:00.000Z"
+          - id: "APP-c0001"
+            title: "Open leaf under deferred parent"
+            state: "open"
+            priority: "P2"
+            parent: "APP-p0001"
+            blocked_by: []
+            claim: null
+            created_at: "2026-12-01T08:15:00.000Z"
+    when:
+      operation: GetTicket
+      input:
+        ticket_id: "APP-c0001"
+    then:
+      result:
+        id: "APP-c0001"
+        state: "open"
+        ready: false
+        reasons_not_ready:
+          - "ancestor_deferred"
+    because: "Walking parent links upward from APP-c0001 encounters deferred parent APP-p0001 immediately. CORE-READY-003 stops the ancestor_blocked walk before any non-open ancestor, so grandparent APP-g0001's blocker does not trigger ancestor_blocked and only ancestor_deferred is reported."
+
+  - id: ready-nearest-ancestor-closed
+    summary: "An open leaf whose nearest non-open ancestor is closed reports ancestor_closed and ignores non-open ancestors further up."
+    illustrates:
+      - CORE-READY-003
+    given:
+      workspace:
+        prefix: "APP"
+        tickets:
+          - id: "APP-g0001"
+            title: "Deferred grandparent"
+            state: "deferred"
+            priority: "P2"
+            parent: null
+            blocked_by: []
+            claim: null
+            created_at: "2026-12-01T08:00:00.000Z"
+          - id: "APP-p0001"
+            title: "Closed parent"
+            state: "closed"
+            priority: "P2"
+            parent: "APP-g0001"
+            blocked_by: []
+            claim: null
+            created_at: "2026-12-01T08:05:00.000Z"
+          - id: "APP-c0001"
+            title: "Open child under closed parent"
+            state: "open"
+            priority: "P2"
+            parent: "APP-p0001"
+            blocked_by: []
+            claim: null
+            created_at: "2026-12-01T08:10:00.000Z"
+    when:
+      operation: GetTicket
+      input:
+        ticket_id: "APP-c0001"
+    then:
+      result:
+        id: "APP-c0001"
+        state: "open"
+        ready: false
+        reasons_not_ready:
+          - "ancestor_closed"
+    because: "The nearest non-open ancestor along APP-c0001's upward parent walk is closed parent APP-p0001, so CORE-READY-003 reports ancestor_closed and does not report ancestor_deferred for grandparent APP-g0001."
+
+  - id: ready-ancestor-missing-stops-at-deleted-parent
+    summary: "An open leaf whose parent was deleted in dangling mode reports ancestor_missing without traversing through the tombstoned parent."
+    illustrates:
+      - CORE-READY-003
+      - CORE-HIER-001
+    given:
+      workspace:
+        prefix: "APP"
+        tickets:
+          - id: "APP-g0001"
+            title: "Closed grandparent"
+            state: "closed"
+            priority: "P2"
+            parent: null
+            blocked_by: []
+            claim: null
+            created_at: "2026-12-01T08:00:00.000Z"
+          - id: "APP-c0001"
+            title: "Open child with dangling parent reference"
+            state: "open"
+            priority: "P2"
+            parent: "APP-p0001"
+            blocked_by: []
+            claim: null
+            created_at: "2026-12-01T08:10:00.000Z"
+        deleted_tickets:
+          - id: "APP-p0001"
+            prior_parent: "APP-g0001"
+            note: "Previously existed under APP-g0001 and was deleted with child_mode: \"dangling\", leaving APP-c0001.parent pointing to APP-p0001."
+    when:
+      operation: GetTicket
+      input:
+        ticket_id: "APP-c0001"
+    then:
+      result:
+        id: "APP-c0001"
+        state: "open"
+        parent: "APP-p0001"
+        ready: false
+        reasons_not_ready:
+          - "ancestor_missing"
+    because: "CORE-HIER-001 forbids traversing through tombstoned ticket APP-p0001; the upward walk stops at the deleted parent reference and reports ancestor_missing rather than traversing further to closed grandparent APP-g0001."
+
+  - id: ready-post-merge-ancestor-cycle-and-open-descendant
+    summary: "An open ticket in a post-merge parent cycle of open tickets reports both ancestor_cycle and descendants_open without infinite recursion."
+    illustrates:
+      - CORE-READY-003
+      - CORE-HIER-002
+    given:
+      workspace:
+        prefix: "APP"
+        note: "Post-merge workspace state where concurrent replica edits converged to a two-ticket parent cycle APP-a0001 -> APP-b0001 -> APP-a0001."
+        tickets:
+          - id: "APP-a0001"
+            title: "Cycle member A"
+            state: "open"
+            priority: "P2"
+            parent: "APP-b0001"
+            blocked_by: []
+            claim: null
+            created_at: "2026-12-01T08:00:00.000Z"
+          - id: "APP-b0001"
+            title: "Cycle member B"
+            state: "open"
+            priority: "P2"
+            parent: "APP-a0001"
+            blocked_by: []
+            claim: null
+            created_at: "2026-12-01T08:05:00.000Z"
+    when:
+      operation: GetTicket
+      input:
+        ticket_id: "APP-a0001"
+    then:
+      result:
+        id: "APP-a0001"
+        state: "open"
+        parent: "APP-b0001"
+        child_count: 1
+        ready: false
+        reasons_not_ready:
+          - "ancestor_cycle"
+          - "descendants_open"
+    because: "Initializing visited = {APP-a0001} per CORE-HIER-002, the upward walk visits open APP-b0001 and then encounters APP-a0001 already in visited (triggering ancestor_cycle, order 7). The downward walk finds direct non-deleted open child APP-b0001 and stops upon reaching APP-a0001 already in visited (triggering descendants_open, order 8)."
+
+  - id: ready-descendants-all-closed-not-ready
+    summary: "An open parent whose non-deleted descendants are all closed remains non-ready with reasons_not_ready [\"descendants_closed\"]."
+    illustrates:
+      - CORE-READY-003
+      - CORE-READY-004
+    given:
+      workspace:
+        prefix: "APP"
+        tickets:
+          - id: "APP-p0001"
+            title: "Open parent awaiting closure"
+            state: "open"
+            priority: "P2"
+            parent: null
+            blocked_by: []
+            claim: null
+            created_at: "2026-12-01T08:00:00.000Z"
+          - id: "APP-c0001"
+            title: "Closed child"
+            state: "closed"
+            priority: "P2"
+            parent: "APP-p0001"
+            blocked_by: []
+            claim: null
+            created_at: "2026-12-01T08:05:00.000Z"
+          - id: "APP-g0001"
+            title: "Closed grandchild"
+            state: "closed"
+            priority: "P2"
+            parent: "APP-c0001"
+            blocked_by: []
+            claim: null
+            created_at: "2026-12-01T08:10:00.000Z"
+    when:
+      operation: GetTicket
+      input:
+        ticket_id: "APP-p0001"
+    then:
+      result:
+        id: "APP-p0001"
+        state: "open"
+        child_count: 1
+        ready: false
+        reasons_not_ready:
+          - "descendants_closed"
+    because: "Readiness is strictly leaf-only (CORE-READY-004). APP-p0001 has non-deleted descendants and every non-deleted descendant is closed, so CORE-READY-003 reports descendants_closed."
+
+  - id: ready-parent-becomes-leaf-on-sole-child-deletion
+    summary: "Deleting the only non-deleted child of an open parent restores the parent to a leaf with ready true."
+    illustrates:
+      - CORE-READY-004
+      - CORE-HIER-001
+      - CORE-TICKET-015
+      - CORE-TICKET-017
+    given:
+      workspace:
+        prefix: "APP"
+        clock: "2026-12-01T10:00:00.000Z"
+        tickets:
+          - id: "APP-p0001"
+            title: "Open parent with one child"
+            state: "open"
+            priority: "P2"
+            parent: null
+            blocked_by: []
+            claim: null
+            created_at: "2026-12-01T08:00:00.000Z"
+          - id: "APP-c0001"
+            title: "Sole open child"
+            state: "open"
+            priority: "P2"
+            parent: "APP-p0001"
+            blocked_by: []
+            claim: null
+            created_at: "2026-12-01T08:05:00.000Z"
+    when:
+      operation: DeleteTicket
+      input:
+        ticket_id: "APP-c0001"
+        author: "alice"
+    then:
+      result:
+        ticket_id: "APP-c0001"
+        deleted_ids:
+          - "APP-c0001"
+        detached_ids: []
+        dangling_ids: []
+        applied_child_mode: null
+      observable_ticket:
+        ticket_id: "APP-p0001"
+        child_count: 0
+        ready: true
+        reasons_not_ready: []
+      observable_workspace:
+        deleted_ticket_lookup:
+          ticket_id: "APP-c0001"
+          error_category: "not_found"
+    because: "Once APP-c0001 is tombstoned, parent-child traversals ignore deleted tickets (CORE-HIER-001), leaving APP-p0001 with zero non-deleted children and ready true (CORE-READY-004)."
+
+  - id: claim-by-id-closed-ticket
+    summary: "ClaimByID succeeds on a closed ticket, returning an unpredictable claim_token and preserving closed readiness without writing audit history."
+    illustrates:
+      - CORE-CLAIM-001
+      - CORE-CLAIM-002
+      - CORE-CLAIM-003
+      - CORE-CLAIM-007
+      - CORE-DET-003
+      - CORE-READY-002
+      - CORE-TICKET-024
+    given:
+      workspace:
+        prefix: "APP"
+        clock: "2026-12-01T14:00:00.000Z"
+        tickets:
+          - id: "APP-c0001"
+            title: "Closed ticket for post-close audit"
+            state: "closed"
+            priority: "P2"
+            parent: null
+            blocked_by: []
+            claim: null
+            created_at: "2026-12-01T09:00:00.000Z"
+            history_entry_count: 3
+    when:
+      operation: ClaimByID
+      input:
+        ticket_id: "APP-c0001"
+        author: "auditor-1"
+    then:
+      result:
+        author: "auditor-1"
+        claimed_at: "2026-12-01T14:00:00.000Z"
+        claim_token:
+          present: true
+          non_empty: true
+          printable_non_whitespace_ascii: true
+          satisfies_CORE_DET_003_encoding_length_floor: true
+          unpredictable: true
+        ticket:
+          id: "APP-c0001"
+          state: "closed"
+          claimed: true
+          claim_author: "auditor-1"
+          claimed_at: "2026-12-01T14:00:00.000Z"
+          claim_token: omitted
+          ready: false
+          reasons_not_ready:
+            - "closed"
+      observable_history:
+        ticket_id: "APP-c0001"
+        entry_count: 3
+        contains_claim_events: false
+    because: "Any non-deleted ticket (open, deferred, or closed) is claimable (CORE-CLAIM-001). CORE-DET-003 requires at least 128 bits of unpredictable randomness formatted as printable non-whitespace ASCII (0x21-0x7E) with encoding-conditional minimum length, while CORE-CLAIM-007 omits claim_token from the returned ticket view. Because APP-c0001 is closed, CORE-READY-002 keeps reasons_not_ready strictly [\"closed\"], and CORE-CLAIM-002 excludes local claim acquisitions from audit history."
+
+  - id: claim-by-id-matching-label-filters
+    summary: "ClaimByID succeeds when the target ticket satisfies all supplied optional_label_filters under AND semantics with ASCII case-insensitive keys."
+    illustrates:
+      - CORE-CLAIM-003
+      - CORE-TYPE-015
+      - CORE-DET-003
+    given:
+      workspace:
+        prefix: "APP"
+        clock: "2026-12-01T14:10:00.000Z"
+        tickets:
+          - id: "APP-a0001"
+            title: "Refactor query planner"
+            state: "open"
+            priority: "P1"
+            parent: null
+            labels:
+              Team: "core"
+              area: "storage"
+            blocked_by: []
+            claim: null
+            created_at: "2026-12-01T09:00:00.000Z"
+    when:
+      operation: ClaimByID
+      input:
+        ticket_id: "APP-a0001"
+        author: "agent-1"
+        optional_label_filters:
+          - "team:core"
+          - "AREA:storage"
+    then:
+      result:
+        author: "agent-1"
+        claimed_at: "2026-12-01T14:10:00.000Z"
+        claim_token:
+          present: true
+          non_empty: true
+          printable_non_whitespace_ascii: true
+          satisfies_CORE_DET_003_encoding_length_floor: true
+          unpredictable: true
+        ticket:
+          id: "APP-a0001"
+          claimed: true
+          claim_author: "agent-1"
+          claimed_at: "2026-12-01T14:10:00.000Z"
+          claim_token: omitted
+          ready: false
+          reasons_not_ready:
+            - "claimed"
+    because: "Both supplied label filters match APP-a0001 under ASCII case-insensitive key comparison (CORE-TYPE-015) and AND semantics (CORE-CLAIM-003). CORE-DET-003 requires at least 128 bits of unpredictable randomness formatted as printable non-whitespace ASCII (0x21-0x7E) with encoding-conditional minimum length."
+
+  - id: claim-by-id-label-filter-mismatch
+    summary: "ClaimByID fails with validation_error when any optional_label_filters entry does not match, even when the ticket is unclaimed."
+    illustrates:
+      - CORE-CLAIM-003
+      - CORE-ERR-003
+    given:
+      workspace:
+        prefix: "APP"
+        clock: "2026-12-01T14:15:00.000Z"
+        tickets:
+          - id: "APP-a0001"
+            title: "Refactor query planner"
+            state: "open"
+            priority: "P1"
+            parent: null
+            labels:
+              team: "core"
+              area: "storage"
+            blocked_by: []
+            claim: null
+            created_at: "2026-12-01T09:00:00.000Z"
+    when:
+      operation: ClaimByID
+      input:
+        ticket_id: "APP-a0001"
+        author: "agent-1"
+        optional_label_filters:
+          - "team:core"
+          - "area:cli"
+    then:
+      error:
+        category: "validation_error"
+        message_non_empty: true
+      observable_ticket:
+        ticket_id: "APP-a0001"
+        claimed: false
+        claim_author: null
+        claimed_at: null
+        ready: true
+        reasons_not_ready: []
+    because: "Under CORE-CLAIM-003, a label-filter guardrail mismatch is classified as validation_error (not claim_conflict or not_found) and leaves the ticket unclaimed (CORE-ERR-003)."
+
+  - id: claim-by-id-label-filter-mismatch-beats-claim-conflict
+    summary: "ClaimByID on an already-claimed ticket that fails optional_label_filters reports validation_error ahead of claim_conflict and redacts the active claim_token."
+    illustrates:
+      - CORE-CLAIM-003
+      - CORE-CLAIM-007
+      - CORE-ERR-004
+      - CORE-ERR-002
+      - CORE-ERR-003
+    given:
+      workspace:
+        prefix: "APP"
+        clock: "2026-12-01T14:18:00.000Z"
+        tickets:
+          - id: "APP-a0001"
+            title: "Claimed ticket failing label filter"
+            state: "open"
+            priority: "P1"
+            parent: null
+            labels:
+              team: "core"
+              area: "storage"
+            blocked_by: []
+            claim:
+              author: "agent-1"
+              claimed_at: "2026-12-01T13:00:00.000Z"
+              token: "tok_fixture_precedence0123456789ab"
+            created_at: "2026-12-01T09:00:00.000Z"
+    when:
+      operation: ClaimByID
+      input:
+        ticket_id: "APP-a0001"
+        author: "agent-2"
+        optional_label_filters:
+          - "team:core"
+          - "area:cli"
+    then:
+      error:
+        category: "validation_error"
+        message_non_empty: true
+        omits_claim_tokens: true
+        must_not_contain:
+          - "tok_fixture_precedence0123456789ab"
+      observable_ticket:
+        ticket_id: "APP-a0001"
+        claimed: true
+        claim_author: "agent-1"
+        claimed_at: "2026-12-01T13:00:00.000Z"
+        claim_token: omitted
+        ready: false
+        reasons_not_ready:
+          - "claimed"
+    because: "Both a label-filter mismatch (CORE-CLAIM-003, CORE-ERR-004 Step 5: validation_error) and an existing active claim (CORE-ERR-004 Step 6: claim_conflict) apply. CORE-ERR-004 mandates reporting Step 5 validation_error ahead of Step 6 claim_conflict while leaving the existing claim untouched (CORE-ERR-003) and redacting the active claim_token from the error and ticket view (CORE-ERR-002, CORE-CLAIM-007)."
+
+  - id: claim-by-id-already-claimed-conflict
+    summary: "ClaimByID on an already-claimed ticket fails with claim_conflict without mutating the existing claim or leaking its claim_token."
+    illustrates:
+      - CORE-CLAIM-001
+      - CORE-CLAIM-003
+      - CORE-CLAIM-007
+      - CORE-ERR-002
+      - CORE-ERR-003
+    given:
+      workspace:
+        prefix: "APP"
+        clock: "2026-12-01T14:20:00.000Z"
+        tickets:
+          - id: "APP-a0001"
+            title: "Active claimed work"
+            state: "open"
+            priority: "P1"
+            parent: null
+            blocked_by: []
+            claim:
+              author: "agent-1"
+              claimed_at: "2026-12-01T13:00:00.000Z"
+              token: "tok_fixture_existing0123456789abcd"
+            created_at: "2026-12-01T09:00:00.000Z"
+    when:
+      operation: ClaimByID
+      input:
+        ticket_id: "APP-a0001"
+        author: "agent-2"
+    then:
+      error:
+        category: "claim_conflict"
+        message_non_empty: true
+        omits_claim_tokens: true
+        must_not_contain:
+          - "tok_fixture_existing0123456789abcd"
+      observable_ticket:
+        ticket_id: "APP-a0001"
+        claimed: true
+        claim_author: "agent-1"
+        claimed_at: "2026-12-01T13:00:00.000Z"
+        claim_token: omitted
+        ready: false
+        reasons_not_ready:
+          - "claimed"
+    because: "At most one active local claim may exist per ticket (CORE-CLAIM-001). ClaimByID rejects the second claim with claim_conflict (CORE-CLAIM-003), leaves the prior claim intact (CORE-ERR-003), and never exposes the active claim_token in the error (CORE-ERR-002, CORE-CLAIM-007)."
+
+  - id: claim-next-ready-priority-filters-and-skip-non-ready
+    summary: "ClaimNextReady skips non-ready and filter-mismatched higher-priority tickets, claiming the highest-urgency matching ready ticket."
+    illustrates:
+      - CORE-CLAIM-004
+      - CORE-TYPE-015
+      - CORE-DET-003
+    given:
+      workspace:
+        prefix: "APP"
+        clock: "2026-12-01T15:00:00.000Z"
+        tickets:
+          - id: "APP-b0001"
+            title: "Unlabelled blocker"
+            state: "open"
+            priority: "P4"
+            parent: null
+            labels: {}
+            blocked_by: []
+            claim: null
+            created_at: "2026-12-01T07:00:00.000Z"
+          - id: "APP-p0001"
+            title: "P0 ready but lacks required label"
+            state: "open"
+            priority: "P0"
+            parent: null
+            labels:
+              team: "docs"
+            blocked_by: []
+            claim: null
+            created_at: "2026-12-01T08:00:00.000Z"
+          - id: "APP-p0002"
+            title: "P0 matching label but already claimed"
+            state: "open"
+            priority: "P0"
+            parent: null
+            labels:
+              team: "core"
+            blocked_by: []
+            claim:
+              author: "agent-other"
+              claimed_at: "2026-12-01T08:30:00.000Z"
+              token: "tok_fixture_claimedp0123456789abcd"
+            created_at: "2026-12-01T08:05:00.000Z"
+          - id: "APP-p0003"
+            title: "P0 matching label but blocked"
+            state: "open"
+            priority: "P0"
+            parent: null
+            labels:
+              team: "core"
+            blocked_by:
+              - "APP-b0001"
+            claim: null
+            created_at: "2026-12-01T08:10:00.000Z"
+          - id: "APP-p0004"
+            title: "P0 matching label but non-leaf parent"
+            state: "open"
+            priority: "P0"
+            parent: null
+            labels:
+              team: "core"
+            blocked_by: []
+            claim: null
+            created_at: "2026-12-01T08:15:00.000Z"
+          - id: "APP-k0001"
+            title: "Child under P0 parent"
+            state: "open"
+            priority: "P3"
+            parent: "APP-p0004"
+            labels:
+              team: "core"
+            blocked_by: []
+            claim: null
+            created_at: "2026-12-01T08:20:00.000Z"
+          - id: "APP-p2001"
+            title: "Older P2 matching ready leaf"
+            state: "open"
+            priority: "P2"
+            parent: null
+            labels:
+              team: "core"
+            blocked_by: []
+            claim: null
+            created_at: "2026-12-01T08:00:00.000Z"
+          - id: "APP-p1001"
+            title: "Newer P1 matching ready leaf"
+            state: "open"
+            priority: "P1"
+            parent: null
+            labels:
+              Team: "core"
+            blocked_by: []
+            claim: null
+            created_at: "2026-12-01T11:00:00.000Z"
+    when:
+      operation: ClaimNextReady
+      input:
+        author: "worker-1"
+        optional_label_filters:
+          - "team:core"
+    then:
+      result:
+        author: "worker-1"
+        claimed_at: "2026-12-01T15:00:00.000Z"
+        claim_token:
+          present: true
+          non_empty: true
+          printable_non_whitespace_ascii: true
+          satisfies_CORE_DET_003_encoding_length_floor: true
+          unpredictable: true
+        ticket:
+          id: "APP-p1001"
+          priority: "P1"
+          claimed: true
+          claim_author: "worker-1"
+          claimed_at: "2026-12-01T15:00:00.000Z"
+          claim_token: omitted
+          ready: false
+          reasons_not_ready:
+            - "claimed"
+    because: "APP-p0001 fails the label filter; APP-p0002 (claimed), APP-p0003 (blocked), and APP-p0004 (parent of APP-k0001) are not ready. Among the eligible matching ready leaves (APP-p1001, APP-p2001, APP-k0001), priority urgency ranks P1 ahead of older P2 and P3 tickets (CORE-CLAIM-004). CORE-DET-003 requires at least 128 bits of unpredictable randomness formatted as printable non-whitespace ASCII (0x21-0x7E) with encoding-conditional minimum length."
+
+  - id: claim-next-ready-utc-instant-and-id-tiebreak
+    status: "Retired"
+
+  - id: claim-next-ready-id-tiebreak-ignores-created-at
+    summary: "ClaimNextReady breaks equal-priority ties strictly by canonical ticket_id ascending, ignoring created_at."
+    illustrates:
+      - CORE-CLAIM-004
+      - CORE-DET-003
+    given:
+      workspace:
+        prefix: "APP"
+        clock: "2026-12-01T16:00:00.000Z"
+        tickets:
+          - id: "APP-t0001"
+            title: "Smallest canonical ID with newest created_at"
+            state: "open"
+            priority: "P1"
+            parent: null
+            blocked_by: []
+            claim: null
+            created_at: "2026-12-01T10:05:00.000Z"
+          - id: "APP-t0002"
+            title: "Middle canonical ID with middle created_at"
+            state: "open"
+            priority: "P1"
+            parent: null
+            blocked_by: []
+            claim: null
+            created_at: "2026-12-01T10:00:00.000Z"
+          - id: "APP-t0003"
+            title: "Largest canonical ID with oldest created_at"
+            state: "open"
+            priority: "P1"
+            parent: null
+            blocked_by: []
+            claim: null
+            created_at: "2026-12-01T09:00:00.000Z"
+    when:
+      operation: ClaimNextReady
+      input:
+        author: "worker-2"
+    then:
+      result:
+        author: "worker-2"
+        claimed_at: "2026-12-01T16:00:00.000Z"
+        claim_token:
+          present: true
+          non_empty: true
+          printable_non_whitespace_ascii: true
+          satisfies_CORE_DET_003_encoding_length_floor: true
+          unpredictable: true
+        ticket:
+          id: "APP-t0001"
+          claimed: true
+          claim_author: "worker-2"
+          claimed_at: "2026-12-01T16:00:00.000Z"
+          claim_token: omitted
+          ready: false
+          reasons_not_ready:
+            - "claimed"
+    because: "All three tickets have priority P1. Under CORE-CLAIM-004, equal-priority ties break strictly by canonical ticket_id ascending ignoring created_at, selecting \"APP-t0001\" despite its newer created_at (10:05:00Z > 10:00:00Z > 09:00:00Z). CORE-DET-003 requires at least 128 bits of unpredictable randomness formatted as printable non-whitespace ASCII (0x21-0x7E) with encoding-conditional minimum length."
+
+  - id: claim-next-ready-no-matching-ticket-not-found
+    summary: "ClaimNextReady fails with not_found when no ticket is both ready and matches optional_label_filters."
+    illustrates:
+      - CORE-CLAIM-004
+      - CORE-ERR-001
+      - CORE-ERR-003
+    given:
+      workspace:
+        prefix: "APP"
+        clock: "2026-12-01T16:10:00.000Z"
+        tickets:
+          - id: "APP-b0001"
+            title: "Ready ticket with non-matching label"
+            state: "open"
+            priority: "P1"
+            parent: null
+            labels:
+              area: "docs"
+            blocked_by: []
+            claim: null
+            created_at: "2026-12-01T08:00:00.000Z"
+          - id: "APP-a0001"
+            title: "Matching label but blocked"
+            state: "open"
+            priority: "P0"
+            parent: null
+            labels:
+              area: "security"
+            blocked_by:
+              - "APP-b0001"
+            claim: null
+            created_at: "2026-12-01T08:05:00.000Z"
+    when:
+      operation: ClaimNextReady
+      input:
+        author: "worker-1"
+        optional_label_filters:
+          - "area:security"
+    then:
+      error:
+        category: "not_found"
+        message_non_empty: true
+      observable_workspace:
+        claimed_ticket_ids: []
+    because: "APP-b0001 fails the area:security filter and APP-a0001 is blocked (ready: false), so zero matching ready tickets exist and ClaimNextReady fails with not_found (CORE-CLAIM-004)."
+
+  - id: claim-handoff-token-authorizes-different-author
+    summary: "Presenting the valid claim_token authorizes a different worker author to close a claimed ticket and attributes durable mutations to that worker."
+    illustrates:
+      - CORE-CLAIM-001
+      - CORE-CLAIM-002
+      - CORE-TICKET-009
+      - CORE-TICKET-010
+      - CORE-TICKET-024
+    given:
+      workspace:
+        prefix: "APP"
+        clock: "2026-12-01T17:00:00.000Z"
+        tickets:
+          - id: "APP-a0001"
+            title: "Handoff ticket claimed by orchestrator"
+            state: "open"
+            priority: "P1"
+            parent: null
+            blocked_by: []
+            claim:
+              author: "orchestrator"
+              claimed_at: "2026-12-01T16:00:00.000Z"
+              token: "tok_fixture_handoff0123456789abcde"
+            created_at: "2026-12-01T15:00:00.000Z"
+    when:
+      operation: TransitionState
+      input:
+        ticket_id: "APP-a0001"
+        target_state: "closed"
+        author: "worker-1"
+        options:
+          claim_token: "tok_fixture_handoff0123456789abcde"
+          closing_reason: "Completed handoff work"
+    then:
+      outcome: "success"
+      observable_ticket:
+        ticket_id: "APP-a0001"
+        state: "closed"
+        claimed: false
+        claim_author: null
+        claimed_at: null
+        ready: false
+        reasons_not_ready:
+          - "closed"
+        comments_includes:
+          - author: "worker-1"
+            body: "Completed handoff work"
+            created_at: "2026-12-01T17:00:00.000Z"
+      observable_history:
+        ticket_id: "APP-a0001"
+        includes_entries:
+          - op_type: "state_set"
+            author: "worker-1"
+            wall_time: "2026-12-01T17:00:00.000Z"
+            payload:
+              state: "closed"
+          - op_type: "comment_add"
+            author: "worker-1"
+            wall_time: "2026-12-01T17:00:00.000Z"
+            payload:
+              body: "Completed handoff work"
+        contains_claim_events: false
+    because: "Claim authorization validates only claim_token and does not require author to match claim_author (CORE-CLAIM-001). The durable state_set and closing comment are attributed to worker-1 (CORE-TICKET-009), and the claim is released by default on transition (CORE-TICKET-010)."
+
+  - id: claim-never-expires-over-elapsed-time
+    summary: "An active local claim remains in force with no automatic expiration even after more than a year of elapsed clock time."
+    illustrates:
+      - CORE-CLAIM-002
+      - CORE-CLAIM-003
+      - CORE-DET-001
+      - CORE-ERR-002
+    given:
+      workspace:
+        prefix: "APP"
+        clock: "2027-06-01T00:00:00.000Z"
+        tickets:
+          - id: "APP-a0001"
+            title: "Long-held claimed ticket"
+            state: "open"
+            priority: "P2"
+            parent: null
+            blocked_by: []
+            claim:
+              author: "agent-1"
+              claimed_at: "2026-01-01T00:00:00.000Z"
+              token: "tok_fixture_noexpire0123456789abcd"
+            created_at: "2025-12-31T23:00:00.000Z"
+    when:
+      operation: ClaimByID
+      input:
+        ticket_id: "APP-a0001"
+        author: "agent-2"
+    then:
+      error:
+        category: "claim_conflict"
+        message_non_empty: true
+        omits_claim_tokens: true
+        must_not_contain:
+          - "tok_fixture_noexpire0123456789abcd"
+      observable_ticket:
+        ticket_id: "APP-a0001"
+        claimed: true
+        claim_author: "agent-1"
+        claimed_at: "2026-01-01T00:00:00.000Z"
+        claim_token: omitted
+        ready: false
+        reasons_not_ready:
+          - "claimed"
+    because: "Local claims never expire automatically based on elapsed time (CORE-CLAIM-002), so advancing the supplied workspace clock by 17 months leaves agent-1's claim active and continues to reject competing ClaimByID calls with claim_conflict."
+
+  - id: claim-token-redacted-in-get-ticket
+    summary: "GetTicket on a claimed ticket exposes non-secret claim metadata while strictly omitting claim_token."
+    illustrates:
+      - CORE-CLAIM-007
+      - CORE-QUERY-001
+    given:
+      workspace:
+        prefix: "APP"
+        tickets:
+          - id: "APP-a0001"
+            title: "Claimed ticket inspected via GetTicket"
+            state: "open"
+            priority: "P2"
+            parent: null
+            blocked_by: []
+            claim:
+              author: "agent-1"
+              claimed_at: "2026-12-01T12:00:00.000Z"
+              token: "tok_fixture_secret0123456789abcdef"
+            created_at: "2026-12-01T09:00:00.000Z"
+    when:
+      operation: GetTicket
+      input:
+        ticket_id: "APP-a0001"
+    then:
+      result:
+        id: "APP-a0001"
+        claimed: true
+        claim_author: "agent-1"
+        claimed_at: "2026-12-01T12:00:00.000Z"
+        claim_token: omitted
+        must_not_contain_token: "tok_fixture_secret0123456789abcdef"
+        ready: false
+        reasons_not_ready:
+          - "claimed"
+    because: "CORE-CLAIM-007 restricts claim_token disclosure exclusively to the claim-creating operation while requiring read-only views like GetTicket (CORE-QUERY-001) to expose claimed, claim_author, and claimed_at."
+
+  - id: claim-release-restores-readiness
+    summary: "ReleaseClaim with the active claim_token atomically removes the local claim and restores ready true on an eligible open leaf."
+    illustrates:
+      - CORE-CLAIM-005
+      - CORE-CLAIM-002
+      - CORE-READY-004
+    given:
+      workspace:
+        prefix: "APP"
+        tickets:
+          - id: "APP-a0001"
+            title: "Claimed open leaf"
+            state: "open"
+            priority: "P2"
+            parent: null
+            blocked_by: []
+            claim:
+              author: "agent-1"
+              claimed_at: "2026-12-01T12:00:00.000Z"
+              token: "tok_fixture_release0123456789abcde"
+            created_at: "2026-12-01T09:00:00.000Z"
+            history_entry_count: 1
+    when:
+      operation: ReleaseClaim
+      input:
+        ticket_id: "APP-a0001"
+        claim_token: "tok_fixture_release0123456789abcde"
+    then:
+      outcome: "success"
+      observable_ticket:
+        ticket_id: "APP-a0001"
+        claimed: false
+        claim_author: null
+        claimed_at: null
+        ready: true
+        reasons_not_ready: []
+      observable_history:
+        ticket_id: "APP-a0001"
+        entry_count: 1
+        contains_claim_events: false
+    because: "Presenting the matching claim_token removes the local claim (CORE-CLAIM-005) without recording a durable history event (CORE-CLAIM-002), leaving zero active reasons_not_ready on APP-a0001 (CORE-READY-004)."
+
+  - id: claim-release-wrong-token-conflict
+    summary: "ReleaseClaim with a mismatched claim_token fails with claim_conflict, leaves the claim intact, and omits tokens from the error."
+    illustrates:
+      - CORE-CLAIM-005
+      - CORE-CLAIM-007
+      - CORE-ERR-002
+      - CORE-ERR-003
+    given:
+      workspace:
+        prefix: "APP"
+        tickets:
+          - id: "APP-a0001"
+            title: "Claimed open leaf"
+            state: "open"
+            priority: "P2"
+            parent: null
+            blocked_by: []
+            claim:
+              author: "agent-1"
+              claimed_at: "2026-12-01T12:00:00.000Z"
+              token: "tok_fixture_actual0123456789abcdef"
+            created_at: "2026-12-01T09:00:00.000Z"
+    when:
+      operation: ReleaseClaim
+      input:
+        ticket_id: "APP-a0001"
+        claim_token: "tok_fixture_wrong0123456789abcdef0"
+    then:
+      error:
+        category: "claim_conflict"
+        message_non_empty: true
+        omits_claim_tokens: true
+        must_not_contain:
+          - "tok_fixture_actual0123456789abcdef"
+          - "tok_fixture_wrong0123456789abcdef0"
+      observable_ticket:
+        ticket_id: "APP-a0001"
+        claimed: true
+        claim_author: "agent-1"
+        claimed_at: "2026-12-01T12:00:00.000Z"
+        claim_token: omitted
+        ready: false
+        reasons_not_ready:
+          - "claimed"
+    because: "A mismatched token fails ReleaseClaim with claim_conflict without removing the active claim (CORE-CLAIM-005, CORE-ERR-003), and CORE-ERR-002 / CORE-CLAIM-007 prohibit echoing any claim_token in errors."
+
+  - id: claim-release-unclaimed-conflict
+    summary: "ReleaseClaim on an unclaimed ticket fails with claim_conflict rather than succeeding idempotently."
+    illustrates:
+      - CORE-CLAIM-005
+      - CORE-ERR-001
+    given:
+      workspace:
+        prefix: "APP"
+        tickets:
+          - id: "APP-a0001"
+            title: "Unclaimed open leaf"
+            state: "open"
+            priority: "P2"
+            parent: null
+            blocked_by: []
+            claim: null
+            created_at: "2026-12-01T09:00:00.000Z"
+    when:
+      operation: ReleaseClaim
+      input:
+        ticket_id: "APP-a0001"
+        claim_token: "tok_fixture_unused0123456789abcdef"
+    then:
+      error:
+        category: "claim_conflict"
+        message_non_empty: true
+        omits_claim_tokens: true
+        must_not_contain:
+          - "tok_fixture_unused0123456789abcdef"
+      observable_ticket:
+        ticket_id: "APP-a0001"
+        claimed: false
+        ready: true
+        reasons_not_ready: []
+    because: "Unlike BreakClaim, ReleaseClaim requires the ticket to hold an active claim and fails with claim_conflict when the ticket is unclaimed (CORE-CLAIM-005)."
+
+  - id: claim-break-active-claim-without-token
+    summary: "BreakClaim removes an active local claim without a claim_token and returns the prior claim metadata while omitting the secret token."
+    illustrates:
+      - CORE-CLAIM-006
+      - CORE-CLAIM-007
+      - CORE-CLAIM-002
+      - CORE-READY-004
+    given:
+      workspace:
+        prefix: "APP"
+        tickets:
+          - id: "APP-a0001"
+            title: "Stuck ticket from crashed session"
+            state: "open"
+            priority: "P1"
+            parent: null
+            blocked_by: []
+            claim:
+              author: "crashed-agent"
+              claimed_at: "2026-12-01T09:30:00.000Z"
+              token: "tok_fixture_stuck0123456789abcdef0"
+            created_at: "2026-12-01T09:00:00.000Z"
+            history_entry_count: 1
+    when:
+      operation: BreakClaim
+      input:
+        ticket_id: "APP-a0001"
+    then:
+      result:
+        broken: true
+        prior_claim:
+          author: "crashed-agent"
+          claimed_at: "2026-12-01T09:30:00.000Z"
+          claim_token: omitted
+        must_not_contain_token: "tok_fixture_stuck0123456789abcdef0"
+      observable_ticket:
+        ticket_id: "APP-a0001"
+        claimed: false
+        claim_author: null
+        claimed_at: null
+        ready: true
+        reasons_not_ready: []
+      observable_history:
+        ticket_id: "APP-a0001"
+        entry_count: 1
+        contains_claim_events: false
+    because: "BreakClaim force-releases an active local claim without requiring claim_token, returns that a claim was broken along with prior author and claimed_at while redacting claim_token (CORE-CLAIM-006, CORE-CLAIM-007), and records no durable audit event (CORE-CLAIM-002); host-language bindings may surface prior_claim as flat nullable fields or a nested present-or-absent record (CORE-COMPAT-002)."
+
+  - id: claim-break-unclaimed-returns-not-broken
+    summary: "BreakClaim on an existing unclaimed ticket succeeds reporting that no active claim was broken."
+    illustrates:
+      - CORE-CLAIM-006
+    given:
+      workspace:
+        prefix: "APP"
+        tickets:
+          - id: "APP-a0001"
+            title: "Unclaimed ticket"
+            state: "open"
+            priority: "P2"
+            parent: null
+            blocked_by: []
+            claim: null
+            created_at: "2026-12-01T09:00:00.000Z"
+    when:
+      operation: BreakClaim
+      input:
+        ticket_id: "APP-a0001"
+    then:
+      result:
+        broken: false
+        prior_claim: absent
+      observable_ticket:
+        ticket_id: "APP-a0001"
+        claimed: false
+        ready: true
+        reasons_not_ready: []
+    because: "CORE-CLAIM-006 requires verifying ticket existence (not_found otherwise) and returning whether an active claim was broken; breaking an unclaimed ticket succeeds with broken false and no prior claim metadata, whether represented via flat nullable fields or an absent nested record (CORE-COMPAT-002)."
+
+  - id: claim-concurrent-by-id-single-winner
+    summary: "Concurrent ClaimByID calls targeting the same ticket allow at most one winner while every losing caller fails with claim_conflict."
+    illustrates:
+      - CORE-CONC-002
+      - CORE-CLAIM-001
+      - CORE-CLAIM-003
+      - CORE-CLAIM-007
+      - CORE-DET-003
+    given:
+      workspace:
+        prefix: "APP"
+        tickets:
+          - id: "APP-a0001"
+            title: "Contested ticket"
+            state: "open"
+            priority: "P1"
+            parent: null
+            blocked_by: []
+            claim: null
+            created_at: "2026-12-01T09:00:00.000Z"
+      concurrent_handles:
+        - handle: "H1"
+          author: "agent-1"
+        - handle: "H2"
+          author: "agent-2"
+    when:
+      operation: ConcurrentExecution
+      concurrent_calls:
+        - handle: "H1"
+          operation: ClaimByID
+          input:
+            ticket_id: "APP-a0001"
+            author: "agent-1"
+        - handle: "H2"
+          operation: ClaimByID
+          input:
+            ticket_id: "APP-a0001"
+            author: "agent-2"
+    then:
+      result:
+        winner_count: 1
+        loser_count: 1
+        winner:
+          author_in:
+            - "agent-1"
+            - "agent-2"
+          claim_token:
+            present: true
+            non_empty: true
+            printable_non_whitespace_ascii: true
+            satisfies_CORE_DET_003_encoding_length_floor: true
+            unpredictable: true
+          ticket:
+            id: "APP-a0001"
+            claimed: true
+            ready: false
+            reasons_not_ready:
+              - "claimed"
+        loser:
+          error:
+            category: "claim_conflict"
+            message_non_empty: true
+            omits_claim_tokens: true
+      observable_ticket:
+        ticket_id: "APP-a0001"
+        claimed: true
+        claim_author_equals: "winner.author"
+        claim_token: omitted
+        ready: false
+        reasons_not_ready:
+          - "claimed"
+    because: "CORE-CONC-002 guarantees atomic single-winner execution across concurrent threads and independent OS processes for ClaimByID on the same ticket; either caller may win, and the losing caller fails cleanly with claim_conflict. CORE-DET-003 requires at least 128 bits of unpredictable randomness formatted as printable non-whitespace ASCII (0x21-0x7E) with encoding-conditional minimum length."
+    observation_note: "Witnessing true multi-thread or multi-process contention externally requires synchronizing independent handles or OS processes on a shared .np/ workspace (for example, via a start barrier across repeated trials); implementors may verify this at the concurrency or integration test layer."
+
+  - id: claim-concurrent-next-ready-distinct-or-not-found
+    summary: "Concurrent ClaimNextReady callers exceeding the number of ready tickets receive distinct tickets for winners and not_found for surplus callers."
+    illustrates:
+      - CORE-CONC-002
+      - CORE-CLAIM-004
+      - CORE-DET-003
+    given:
+      workspace:
+        prefix: "APP"
+        tickets:
+          - id: "APP-a0001"
+            title: "First ready ticket"
+            state: "open"
+            priority: "P1"
+            parent: null
+            blocked_by: []
+            claim: null
+            created_at: "2026-12-01T09:00:00.000Z"
+          - id: "APP-a0002"
+            title: "Second ready ticket"
+            state: "open"
+            priority: "P1"
+            parent: null
+            blocked_by: []
+            claim: null
+            created_at: "2026-12-01T09:05:00.000Z"
+      concurrent_handles:
+        - handle: "H1"
+          author: "worker-1"
+        - handle: "H2"
+          author: "worker-2"
+        - handle: "H3"
+          author: "worker-3"
+    when:
+      operation: ConcurrentExecution
+      concurrent_calls:
+        - handle: "H1"
+          operation: ClaimNextReady
+          input:
+            author: "worker-1"
+        - handle: "H2"
+          operation: ClaimNextReady
+          input:
+            author: "worker-2"
+        - handle: "H3"
+          operation: ClaimNextReady
+          input:
+            author: "worker-3"
+    then:
+      result:
+        winner_count: 2
+        loser_count: 1
+        winners:
+          claimed_ticket_id_set:
+            - "APP-a0001"
+            - "APP-a0002"
+          distinct_ticket_ids: true
+          distinct_claim_tokens: true
+          each_winner_ticket:
+            claimed: true
+            ready: false
+            reasons_not_ready:
+              - "claimed"
+        loser:
+          error:
+            category: "not_found"
+            message_non_empty: true
+            omits_claim_tokens: true
+      observable_workspace:
+        ready_ticket_ids: []
+        claimed_ticket_ids:
+          - "APP-a0001"
+          - "APP-a0002"
+    because: "CORE-CONC-002 requires atomic ClaimNextReady execution such that each ready ticket is awarded to at most one caller, another concurrent caller receives the remaining distinct ready ticket, and any caller finding zero remaining ready tickets fails cleanly with not_found."
+    observation_note: "Witnessing true multi-thread or multi-process contention externally requires coordinating concurrent workspace handles or independent OS processes against the same .np/ directory across repeated trials; which two callers win is unconstrained by the contract."

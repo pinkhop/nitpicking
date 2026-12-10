@@ -1,0 +1,51 @@
+# Diagram 2: Step-by-Step Tree Construction on a Single Ticket (Replica A)
+scale = 0.84
+fontscale = 0.90
+arrowht = 0.085
+arrowwid = 0.06
+
+# --- Step 1 ---
+T1: text "Step 1: CreateTicket" bold at (0in, 0in)
+C_1: box "A@1  ticket_create" bold "title: \"Login bug\"" small "state: open" small fit rad 7px \
+    fill 0xe6f7ed color 0x15803d thick at (T1.x, T1.y - 0.70in)
+
+# --- Step 2 ---
+T2: text "Step 2: Update title + SetLabel" bold at (2.8in, 0in)
+C_2: box "A@1  ticket_create" bold "title: \"Login bug\"" small "state: open" small fit rad 7px \
+    fill 0xe6f7ed color 0x15803d at (T2.x, T2.y - 0.70in)
+F1_2: box "A@2  field_update" bold "title: \"OAuth bug\"" small fit rad 6px \
+    fill 0xe6f7ed color 0x15803d thick at (C_2.x - 0.85in, C_2.y - 1.15in)
+L1_2: box "A@3  label_set" bold "env:dev" small fit rad 6px \
+    fill 0xe6f7ed color 0x15803d thick at (C_2.x + 0.85in, C_2.y - 1.15in)
+arrow from F1_2.n up 0.25in then right until even with C_2.sw then to C_2.sw color 0x15803d
+arrow from L1_2.n up 0.25in then left until even with C_2.se then to C_2.se color 0x15803d
+
+# --- Step 3 ---
+T3: text "Step 3: Second title edit + Defer" bold at (6.75in, 0in)
+C_3: box "A@1  ticket_create" bold "title: \"Login bug\"" small "state: open" small fit rad 7px \
+    fill 0xe6f7ed color 0x15803d at (T3.x, T3.y - 0.70in)
+F1_3: box "A@2  field_update" bold "title: \"OAuth bug\"" small fit rad 6px \
+    fill 0xe6f7ed color 0x15803d at (C_3.x - 1.35in, C_3.y - 1.15in)
+S1_3: box "A@5  state_set" bold "state: deferred" small fit rad 6px \
+    fill 0xfff4e0 color 0xb45309 thick at (C_3.x, C_3.y - 1.15in)
+L1_3: box "A@3  label_set" bold "env:dev" small fit rad 6px \
+    fill 0xe6f7ed color 0x15803d at (C_3.x + 1.35in, C_3.y - 1.15in)
+F2_3: box "A@4  field_update" bold "title: \"OAuth 2\"" small fit rad 6px \
+    fill 0xe6f7ed color 0x15803d thick at (F1_3.x, F1_3.y - 0.95in)
+
+arrow from F1_3.n up 0.25in then right until even with C_3.sw then to C_3.sw color 0x15803d
+arrow from S1_3.n to C_3.s color 0xb45309
+arrow from L1_3.n up 0.25in then left until even with C_3.se then to C_3.se color 0x15803d
+arrow from F2_3.n to F1_3.s color 0x15803d
+
+# Progression arrows between panels
+arrow from (1.25in, -0.70in) to (1.75in, -0.70in) color 0x6b7280 thick
+arrow from (4.25in, -0.70in) to (4.85in, -0.70in) color 0x6b7280 thick
+
+# Explanatory callout box under Steps 1-2
+BoxNote: box "Why A@5 points to A@1 (not A@4):" bold \
+    "causal_parent points to the previous operation on the" small \
+    "SAME aspect (state -> A@1, title -> A@2, env -> A@1)," small \
+    "not merely the most recent chronological op on the ticket." small \
+    fit rad 6px fill 0xfefce8 color 0xa16207 dashed \
+    at (1.95in, F2_3.y)

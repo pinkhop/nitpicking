@@ -1,0 +1,16 @@
+[settings]
+lockfile = true
+
+[tools]
+go = "1.27.5"
+"go:github.com/golangci/misspell/cmd/misspell" = "0.8.0"
+"go:github.com/gordonklaus/ineffassign" = "0.2.0"
+"go:github.com/kisielk/errcheck" = "1.30.0"
+"go:github.com/nishanths/exhaustive/cmd/exhaustive" = "0.18.0"
+"go:github.com/polyfloyd/go-errorlint" = "1.8.0"
+"go:github.com/securego/gosec/v2/cmd/gosec" = "2.30.0"
+"go:golang.org/x/tools/cmd/goimports" = "0.53.0"
+"go:golang.org/x/vuln/cmd/govulncheck" = "1.10.0"
+gofumpt = "0.12.0"
+staticcheck = "2026.2.2"
+typos = "1.53.0"

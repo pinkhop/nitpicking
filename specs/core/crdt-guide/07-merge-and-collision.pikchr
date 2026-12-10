@@ -1,0 +1,59 @@
+# Diagram 7: Merging Two Workspaces Under Shared ∅ (Including TicketID Collision)
+scale = 0.84
+fontscale = 0.88
+arrowht = 0.085
+arrowwid = 0.06
+
+Root: oval "Shared Workspace Root  ∅" bold "(implicit, prefix: PRJ)" small fit \
+    fill 0xf1ecff color 0x6d28d9 thick at (0in, 0in)
+
+# Left: Disjoint ticket from Replica A
+T1: box "ticket_create" bold "PRJ-11111" small "(Replica A only)" small fit rad 7px \
+    fill 0xe6f7ed color 0x15803d thick at (-3.55in, -1.35in)
+
+# Mid-left: Shared ticket updated on both replicas
+T2: box "ticket_create" bold "PRJ-a1b2c" small "(shared ticket)" small fit rad 7px \
+    fill 0xf3f4f6 color 0x4b5563 thick at (-1.35in, -1.35in)
+T2A: box "A: field_update" bold "priority: P1" small fit rad 6px \
+    fill 0xe6f7ed color 0x15803d at (T2.x - 0.80in, T2.y - 1.15in)
+T2B: box "B: label_set" bold "team:core" small fit rad 6px \
+    fill 0xeaf4ff color 0x1d4ed8 at (T2.x + 0.78in, T2.y - 1.15in)
+
+# Mid-right: Disjoint ticket from Replica B
+T3: box "ticket_create" bold "PRJ-22222" small "(Replica B only)" small fit rad 7px \
+    fill 0xeaf4ff color 0x1d4ed8 thick at (0.85in, -1.35in)
+
+# Far-right: 1-in-33-million TicketID collision (two sibling ticket_create ops under ∅)
+CA: box "ticket_create (A)" bold "PRJ-99999" small "title: \"Fix API\"" small fit rad 7px \
+    fill 0xe6f7ed color 0xbe123c thick at (2.80in, -1.35in)
+CB: box "ticket_create (B)" bold "PRJ-99999" small "title: \"Dark UI\"" small fit rad 7px \
+    fill 0xeaf4ff color 0xbe123c thick at (4.55in, -1.35in)
+
+# Highlight box around collision pair
+box width 3.45in height 1.05in rad 8px fill 0xfce8ec color 0xbe123c dashed \
+    at (0.5*(CA.x + CB.x), CA.y) behind CA
+
+# Arrows up to Root
+arrow from T1.n up 0.42in then right until even with Root.w then to Root.sw color 0x15803d
+arrow from T2.n up 0.25in then right until even with (Root.x - 0.35in, 0in) then to (Root.x - 0.35in, Root.s.y) color 0x4b5563
+arrow from T3.n up 0.25in then left until even with (Root.x + 0.35in, 0in) then to (Root.x + 0.35in, Root.s.y) color 0x1d4ed8
+arrow from CA.n up 0.42in then left until even with Root.se then to Root.se color 0xbe123c
+arrow from CB.n up 0.56in then left until even with Root.e then to Root.e color 0xbe123c
+
+# Subtree arrows for shared ticket
+arrow from T2A.n up 0.24in then right until even with T2.sw then to T2.sw color 0x15803d
+arrow from T2B.n up 0.24in then left until even with T2.se then to T2.se color 0x1d4ed8
+
+# Collision explanation box
+ColNote: box "1-in-33,554,432 Collision: ticket_id_collision" bold \
+    "Both ticket_create ops sit as siblings under ∅," small \
+    "so the workspace stays ONE single rooted tree." small \
+    "Earliest stamp sets created_at/author; LWW picks fields;" small \
+    "MergeReport flags ticket_id_collision explicitly." small \
+    fit rad 6px fill 0xfefce8 color 0xa16207 dashed \
+    at (0.5*(CA.x + CB.x) - 0.15in, T2A.y - 0.12in)
+
+# Legend at bottom left (clear of T2A)
+Legend: box "Green = Replica A   |   Blue = Replica B   |   Gray = Shared prior state" small \
+    fit rad 5px fill 0xf3f4f6 color 0x6b7280 \
+    with .w at (T1.w.x, T2A.s.y - 0.50in)

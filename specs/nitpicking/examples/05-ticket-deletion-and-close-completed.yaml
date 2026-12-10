@@ -1,0 +1,1460 @@
+metadata:
+  version: "0.8.0"
+  version_date: "2026-12-08"
+  status: "Draft"
+  specification:
+    title: "Nitpicking Human-Oriented CLI (nitpicking) — Behavioral Specification"
+    location: "specs/nitpicking/SPEC.md"
+    version: "0.8.0"
+    version_date: "2026-12-08"
+
+examples:
+  - id: ticket-delete-closed-leaf-ignores-valid-children-mode
+    summary: "Deleting an unclaimed closed leaf ticket canonicalizes the ticket ID, cleanly ignores a valid --children value, removes the ticket from visible queries, and preserves its internal tombstone."
+    illustrates:
+      - NTPK-TICKET-002
+      - NTPK-CLI-005
+      - NTPK-CLI-006
+      - NTPK-IO-002
+      - NTPK-IO-004
+    given:
+      cwd: "/work/repo"
+      workspaces:
+        - path: "/work/repo/.np"
+          prefix: "APP"
+          tickets:
+            - id: "APP-a1b20"
+              title: "Archive old deployment checklist"
+              state: "closed"
+              priority: "P3"
+              author: "bob"
+              created_at: "2026-12-01T08:00:00.000Z"
+              parent: null
+            - id: "APP-k0009"
+              title: "Keep active task"
+              state: "open"
+              priority: "P2"
+              author: "bob"
+              created_at: "2026-12-01T08:05:00.000Z"
+              parent: null
+      env:
+        NP_AUTHOR: "alice"
+    when:
+      invocation:
+        argv:
+          - "nitpicking"
+          - "ticket"
+          - "delete"
+          - "APP-A1B2O"
+          - "--children"
+          - "detach"
+    then:
+      exit_status: 0
+      stderr_empty: true
+      stdout_text:
+        non_empty: true
+        valid_utf8: true
+        must_contain_substrings:
+          - "APP-a1b20"
+        must_cover_topics:
+          - "confirms permanent deletion of APP-a1b20"
+      observable_workspace:
+        path: "/work/repo/.np"
+        visible_ticket_ids: ["APP-k0009"]
+        absent_ticket_ids: ["APP-a1b20"]
+        tombstone_ticket_ids: ["APP-a1b20"]
+        tombstone_authors:
+          APP-a1b20: "alice"
+        tickets:
+          - id: "APP-k0009"
+            state: "open"
+            ready: true
+    because: "NTPK-TICKET-002 allows permanent deletion in any state including closed, accepts caller identity from NP_AUTHOR (NTPK-CLI-006), normalizes APP-A1B2O to canonical APP-a1b20 (CORE-TYPE-005), cleanly ignores valid --children detach on a leaf ticket, removes APP-a1b20 from all visible queries, and preserves its internal CRDT tombstone authored by alice."
+
+  - id: ticket-delete-claimed-leaf-with-token-and-different-author
+    summary: "Deleting a claimed leaf ticket succeeds with its matching --claim-token even when --author differs from claim_author, atomically removing the ticket and local claim without leaking the token."
+    illustrates:
+      - NTPK-TICKET-002
+      - NTPK-CLI-006
+      - NTPK-CLI-008
+      - NTPK-IO-002
+      - NTPK-IO-004
+      - NTPK-IO-008
+    given:
+      cwd: "/work/repo"
+      workspaces:
+        - path: "/work/repo/.np"
+          prefix: "APP"
+          tickets:
+            - id: "APP-c0001"
+              title: "Remove obsolete worker spike"
+              state: "open"
+              priority: "P2"
+              author: "bob"
+              created_at: "2026-12-01T09:00:00.000Z"
+              parent: null
+              claim:
+                author: "agent-worker"
+                token: "tok-leaf-secret-42"
+                claimed_at: "2026-12-01T09:05:00.000Z"
+      env: {}
+    when:
+      invocation:
+        argv:
+          - "nitpicking"
+          - "ticket"
+          - "delete"
+          - "APP-c0001"
+          - "--claim-token"
+          - "tok-leaf-secret-42"
+          - "--author"
+          - "ops-admin"
+    then:
+      exit_status: 0
+      stderr_empty: true
+      stdout_text:
+        non_empty: true
+        valid_utf8: true
+        must_contain_substrings:
+          - "APP-c0001"
+        must_cover_topics:
+          - "confirms permanent deletion of APP-c0001"
+        must_not_contain_substrings:
+          - "tok-leaf-secret-42"
+      observable_workspace:
+        path: "/work/repo/.np"
+        visible_ticket_ids: []
+        absent_ticket_ids: ["APP-c0001"]
+        tombstone_ticket_ids: ["APP-c0001"]
+        tombstone_authors:
+          APP-c0001: "ops-admin"
+        active_claim_ticket_ids: []
+    because: "Per CORE-CLAIM-001 and NTPK-TICKET-002, claim authorization validates only the secret --claim-token rather than requiring --author to match claim_author; deletion atomically removes the local claim, attributes the tombstone to ops-admin, and omits tok-leaf-secret-42 from output (NTPK-IO-008)."
+
+  - id: ticket-delete-claimed-leaf-wrong-token-conflict
+    summary: "Deleting a claimed leaf ticket with a mismatched --claim-token fails with claim_conflict (exit 4) without mutating workspace state or leaking any token."
+    illustrates:
+      - NTPK-TICKET-002
+      - NTPK-CLI-008
+      - NTPK-IO-003
+      - NTPK-IO-004
+      - NTPK-IO-008
+      - NTPK-OPS-001
+    given:
+      cwd: "/work/repo"
+      workspaces:
+        - path: "/work/repo/.np"
+          prefix: "APP"
+          tickets:
+            - id: "APP-d0001"
+              title: "Deferred migration task"
+              state: "deferred"
+              priority: "P2"
+              author: "alice"
+              created_at: "2026-12-01T09:00:00.000Z"
+              parent: null
+              claim:
+                author: "agent-1"
+                token: "tok-real-secret-99"
+                claimed_at: "2026-12-01T09:10:00.000Z"
+      env: {}
+    when:
+      invocation:
+        argv:
+          - "nitpicking"
+          - "ticket"
+          - "delete"
+          - "APP-d0001"
+          - "--claim-token"
+          - "tok-wrong-guess-00"
+          - "--author"
+          - "alice"
+    then:
+      exit_status: 4
+      stdout_empty: true
+      stderr_text:
+        non_empty: true
+        valid_utf8: true
+        must_cover_topics:
+          - "reports claim conflict preventing deletion of APP-d0001"
+        must_not_contain_substrings:
+          - "tok-real-secret-99"
+          - "tok-wrong-guess-00"
+      observable_workspace:
+        path: "/work/repo/.np"
+        unchanged: true
+        visible_ticket_ids: ["APP-d0001"]
+        active_claim_ticket_ids: ["APP-d0001"]
+        tickets:
+          - id: "APP-d0001"
+            state: "deferred"
+            claimed: true
+            claim_author: "agent-1"
+    because: "NTPK-TICKET-002 item 2 rejects a mismatched --claim-token on a claimed ticket with claim_conflict (exit 4), NTPK-OPS-001 preserves workspace and claim state unchanged, and NTPK-IO-008 forbids emitting any claim token on stderr."
+
+  - id: ticket-delete-unclaimed-empty-claim-token-conflict
+    summary: "Passing an explicitly empty --claim-token \"\" when deleting an unclaimed ticket forwards it as an opaque token and fails with claim_conflict (exit 4) rather than validation_error."
+    illustrates:
+      - NTPK-CLI-008
+      - NTPK-TICKET-002
+      - NTPK-IO-003
+      - NTPK-IO-004
+      - NTPK-IO-005
+      - NTPK-OPS-001
+    given:
+      cwd: "/work/repo"
+      workspaces:
+        - path: "/work/repo/.np"
+          prefix: "APP"
+          tickets:
+            - id: "APP-e0001"
+              title: "Unclaimed leaf ticket"
+              state: "open"
+              priority: "P2"
+              author: "alice"
+              created_at: "2026-12-01T09:00:00.000Z"
+              parent: null
+      env: {}
+    when:
+      invocation:
+        argv:
+          - "nitpicking"
+          - "ticket"
+          - "delete"
+          - "APP-e0001"
+          - "--claim-token"
+          - ""
+          - "--author"
+          - "alice"
+    then:
+      exit_status: 4
+      stdout_empty: true
+      stderr_text:
+        non_empty: true
+        valid_utf8: true
+        must_cover_topics:
+          - "reports claim conflict because --claim-token was supplied for an unclaimed ticket"
+      observable_workspace:
+        path: "/work/repo/.np"
+        unchanged: true
+        visible_ticket_ids: ["APP-e0001"]
+        active_claim_ticket_ids: []
+        tickets:
+          - id: "APP-e0001"
+            state: "open"
+            claimed: false
+    because: "NTPK-CLI-008 and NTPK-IO-005 step 1 explicitly exclude --claim-token (including empty \"\") from syntax validation so it is passed directly as an opaque bearer token to core.DeleteTicket, which fails with claim_conflict (exit 4) when any token is supplied for an unclaimed ticket."
+
+  - id: ticket-delete-parent-missing-children-flag
+    summary: "Deleting a ticket with non-deleted children while omitting --children fails with validation_error (exit 2), prints actionable child-mode guidance to stderr, and leaves the workspace unchanged."
+    illustrates:
+      - NTPK-TICKET-003
+      - NTPK-IO-003
+      - NTPK-IO-004
+      - NTPK-OPS-001
+    given:
+      cwd: "/work/repo"
+      workspaces:
+        - path: "/work/repo/.np"
+          prefix: "APP"
+          tickets:
+            - id: "APP-p0001"
+              title: "Parent workstream"
+              state: "open"
+              priority: "P1"
+              author: "alice"
+              created_at: "2026-12-01T08:00:00.000Z"
+              parent: null
+            - id: "APP-c0002"
+              title: "Child work item"
+              state: "open"
+              priority: "P2"
+              author: "alice"
+              created_at: "2026-12-01T08:05:00.000Z"
+              parent: "APP-p0001"
+      env: {}
+    when:
+      invocation:
+        argv:
+          - "nitpicking"
+          - "ticket"
+          - "delete"
+          - "APP-p0001"
+          - "--author"
+          - "alice"
+    then:
+      exit_status: 2
+      stdout_empty: true
+      stderr_text:
+        non_empty: true
+        valid_utf8: true
+        must_contain_substrings:
+          - "--children"
+          - "delete"
+          - "detach"
+          - "dangling"
+        must_cover_topics:
+          - "explains that --children (delete, detach, or dangling) is required because APP-p0001 has non-deleted children"
+      observable_workspace:
+        path: "/work/repo/.np"
+        unchanged: true
+        visible_ticket_ids: ["APP-c0002", "APP-p0001"]
+        tickets:
+          - id: "APP-p0001"
+            state: "open"
+            parent: null
+          - id: "APP-c0002"
+            state: "open"
+            parent: "APP-p0001"
+    because: "NTPK-TICKET-003 item 1 and NTPK-IO-003 require omitting --children on a non-leaf ticket to fail with validation_error (exit 2), write actionable guidance naming --children and its modes (delete, detach, dangling) to stderr, and leave all tickets unmodified."
+
+  - id: ticket-delete-parent-children-delete-subtree
+    summary: "Deleting an unclaimed parent with --children delete atomically deletes the parent and all descendants across nesting levels while leaving unrelated tickets intact."
+    illustrates:
+      - NTPK-TICKET-002
+      - NTPK-TICKET-003
+      - NTPK-IO-002
+      - NTPK-IO-004
+      - NTPK-OPS-001
+    given:
+      cwd: "/work/repo"
+      workspaces:
+        - path: "/work/repo/.np"
+          prefix: "APP"
+          tickets:
+            - id: "APP-p0001"
+              title: "Deprecated feature tree"
+              state: "open"
+              priority: "P2"
+              author: "bob"
+              created_at: "2026-12-01T08:00:00.000Z"
+              parent: null
+            - id: "APP-c0001"
+              title: "Deferred sub-feature"
+              state: "deferred"
+              priority: "P2"
+              author: "bob"
+              created_at: "2026-12-01T08:01:00.000Z"
+              parent: "APP-p0001"
+            - id: "APP-g0001"
+              title: "Closed implementation leaf"
+              state: "closed"
+              priority: "P3"
+              author: "bob"
+              created_at: "2026-12-01T08:02:00.000Z"
+              parent: "APP-c0001"
+            - id: "APP-k0009"
+              title: "Unrelated root task"
+              state: "open"
+              priority: "P1"
+              author: "bob"
+              created_at: "2026-12-01T08:03:00.000Z"
+              parent: null
+      env: {}
+    when:
+      invocation:
+        argv:
+          - "nitpicking"
+          - "ticket"
+          - "delete"
+          - "APP-p0001"
+          - "--children"
+          - "delete"
+          - "--author"
+          - "alice"
+    then:
+      exit_status: 0
+      stderr_empty: true
+      stdout_text:
+        non_empty: true
+        valid_utf8: true
+        must_contain_substrings:
+          - "APP-p0001"
+          - "delete"
+        must_cover_topics:
+          - "confirms permanent deletion of APP-p0001"
+          - "reports applied child-handling mode delete"
+      observable_workspace:
+        path: "/work/repo/.np"
+        visible_ticket_ids: ["APP-k0009"]
+        absent_ticket_ids: ["APP-c0001", "APP-g0001", "APP-p0001"]
+        tombstone_ticket_ids: ["APP-c0001", "APP-g0001", "APP-p0001"]
+        tombstone_authors:
+          APP-p0001: "alice"
+          APP-c0001: "alice"
+          APP-g0001: "alice"
+        tickets:
+          - id: "APP-k0009"
+            state: "open"
+            ready: true
+    because: "NTPK-TICKET-003 item 2 delegates --children delete to core.DeleteTicket, atomically tombstoning APP-p0001 and every non-deleted descendant regardless of state while reporting canonical APP-p0001 and mode delete on stdout (NTPK-TICKET-002 item 5)."
+
+  - id: ticket-delete-parent-children-delete-claimed-descendants-conflict
+    summary: "Deleting a parent with --children delete when descendants hold active claims aborts atomically with claim_conflict (exit 4), listing all claimed descendant IDs in sorted canonical order on stderr without leaking tokens."
+    illustrates:
+      - NTPK-TICKET-003
+      - NTPK-IO-003
+      - NTPK-IO-004
+      - NTPK-IO-008
+      - NTPK-OPS-001
+    given:
+      cwd: "/work/repo"
+      workspaces:
+        - path: "/work/repo/.np"
+          prefix: "APP"
+          tickets:
+            - id: "APP-p0001"
+              title: "Parent workstream"
+              state: "open"
+              priority: "P1"
+              author: "alice"
+              created_at: "2026-12-01T08:00:00.000Z"
+              parent: null
+            - id: "APP-d0003"
+              title: "Claimed child"
+              state: "open"
+              priority: "P2"
+              author: "alice"
+              created_at: "2026-12-01T08:01:00.000Z"
+              parent: "APP-p0001"
+              claim:
+                author: "agent-b"
+                token: "tok-desc-secret-b"
+                claimed_at: "2026-12-01T09:00:00.000Z"
+            - id: "APP-d0002"
+              title: "Unclaimed child"
+              state: "open"
+              priority: "P2"
+              author: "alice"
+              created_at: "2026-12-01T08:02:00.000Z"
+              parent: "APP-p0001"
+            - id: "APP-d0001"
+              title: "Claimed grandchild"
+              state: "closed"
+              priority: "P3"
+              author: "alice"
+              created_at: "2026-12-01T08:03:00.000Z"
+              parent: "APP-d0003"
+              claim:
+                author: "agent-a"
+                token: "tok-desc-secret-a"
+                claimed_at: "2026-12-01T09:01:00.000Z"
+      env: {}
+    when:
+      invocation:
+        argv:
+          - "nitpicking"
+          - "ticket"
+          - "delete"
+          - "APP-p0001"
+          - "--children"
+          - "delete"
+          - "--author"
+          - "alice"
+    then:
+      exit_status: 4
+      stdout_empty: true
+      stderr_text:
+        non_empty: true
+        valid_utf8: true
+        must_contain_substrings:
+          - "APP-d0001"
+          - "APP-d0003"
+        ordered_substrings:
+          - "APP-d0001"
+          - "APP-d0003"
+        must_not_contain_substrings:
+          - "APP-d0002"
+          - "tok-desc-secret-a"
+          - "tok-desc-secret-b"
+        must_cover_topics:
+          - "reports claim conflict naming all claimed descendants blocking --children delete"
+      observable_workspace:
+        path: "/work/repo/.np"
+        unchanged: true
+        visible_ticket_ids: ["APP-d0001", "APP-d0002", "APP-d0003", "APP-p0001"]
+        active_claim_ticket_ids: ["APP-d0001", "APP-d0003"]
+    because: "NTPK-TICKET-003 item 2 and NTPK-IO-003 require --children delete to abort atomically with exit 4 when any non-deleted descendant is claimed, listing every claimed descendant ticket ID across all depths in sorted canonical order (APP-d0001 before APP-d0003) on stderr while omitting secret tokens (NTPK-IO-008) and modifying zero tickets or claims."
+
+  - id: ticket-delete-parent-children-detach-with-claimed-child
+    summary: "Deleting a parent with --children detach clears parent on direct children — succeeding even when a direct child is claimed — while preserving grandchild links and reporting detach mode."
+    illustrates:
+      - NTPK-TICKET-002
+      - NTPK-TICKET-003
+      - NTPK-IO-002
+      - NTPK-IO-004
+      - NTPK-IO-008
+      - NTPK-OPS-001
+    given:
+      cwd: "/work/repo"
+      workspaces:
+        - path: "/work/repo/.np"
+          prefix: "APP"
+          tickets:
+            - id: "APP-p0001"
+              title: "Retiring umbrella ticket"
+              state: "open"
+              priority: "P2"
+              author: "bob"
+              created_at: "2026-12-01T08:00:00.000Z"
+              parent: null
+            - id: "APP-c0001"
+              title: "Actively claimed direct child"
+              state: "open"
+              priority: "P1"
+              author: "bob"
+              created_at: "2026-12-01T08:01:00.000Z"
+              parent: "APP-p0001"
+              claim:
+                author: "agent-1"
+                token: "tok-child-keep-77"
+                claimed_at: "2026-12-01T09:00:00.000Z"
+            - id: "APP-c0002"
+              title: "Unclaimed direct child with subtree"
+              state: "open"
+              priority: "P2"
+              author: "bob"
+              created_at: "2026-12-01T08:02:00.000Z"
+              parent: "APP-p0001"
+            - id: "APP-g0001"
+              title: "Grandchild stays under APP-c0002"
+              state: "open"
+              priority: "P2"
+              author: "bob"
+              created_at: "2026-12-01T08:03:00.000Z"
+              parent: "APP-c0002"
+      env: {}
+    when:
+      invocation:
+        argv:
+          - "nitpicking"
+          - "ticket"
+          - "delete"
+          - "APP-p0001"
+          - "--children"
+          - "detach"
+          - "--author"
+          - "alice"
+    then:
+      exit_status: 0
+      stderr_empty: true
+      stdout_text:
+        non_empty: true
+        valid_utf8: true
+        must_contain_substrings:
+          - "APP-p0001"
+          - "detach"
+        must_not_contain_substrings:
+          - "tok-child-keep-77"
+        must_cover_topics:
+          - "confirms permanent deletion of APP-p0001"
+          - "reports applied child-handling mode detach"
+      observable_workspace:
+        path: "/work/repo/.np"
+        visible_ticket_ids: ["APP-c0001", "APP-c0002", "APP-g0001"]
+        absent_ticket_ids: ["APP-p0001"]
+        tombstone_ticket_ids: ["APP-p0001"]
+        active_claim_ticket_ids: ["APP-c0001"]
+        tickets:
+          - id: "APP-c0001"
+            state: "open"
+            parent: null
+            claimed: true
+            claim_author: "agent-1"
+            ready: false
+            reasons_not_ready: ["claimed"]
+          - id: "APP-c0002"
+            state: "open"
+            parent: null
+            claimed: false
+          - id: "APP-g0001"
+            state: "open"
+            parent: "APP-c0002"
+            ready: true
+    because: "NTPK-TICKET-003 item 3 clears parent on every direct non-deleted child (permitted on claimed children without a claim token per CORE-TICKET-005) while preserving each child's active claim and deeper parent links, deletes APP-p0001, and reports detach mode on stdout."
+
+  - id: ticket-delete-parent-children-dangling-leaves-ancestor-missing
+    summary: "Deleting a parent with --children dangling deletes only the parent, leaving direct children untouched with a dangling parent reference and ancestor_missing readiness reason."
+    illustrates:
+      - NTPK-TICKET-002
+      - NTPK-TICKET-003
+      - NTPK-IO-002
+      - NTPK-IO-004
+      - NTPK-OPS-001
+    given:
+      cwd: "/work/repo"
+      workspaces:
+        - path: "/work/repo/.np"
+          prefix: "APP"
+          tickets:
+            - id: "APP-p0001"
+              title: "Parent to remove in dangling mode"
+              state: "open"
+              priority: "P2"
+              author: "bob"
+              created_at: "2026-12-01T08:00:00.000Z"
+              parent: null
+            - id: "APP-c0001"
+              title: "Child retaining dangling parent"
+              state: "open"
+              priority: "P2"
+              author: "bob"
+              created_at: "2026-12-01T08:01:00.000Z"
+              parent: "APP-p0001"
+      env: {}
+    when:
+      invocation:
+        argv:
+          - "nitpicking"
+          - "ticket"
+          - "delete"
+          - "APP-p0001"
+          - "--children"
+          - "dangling"
+          - "--author"
+          - "alice"
+    then:
+      exit_status: 0
+      stderr_empty: true
+      stdout_text:
+        non_empty: true
+        valid_utf8: true
+        must_contain_substrings:
+          - "APP-p0001"
+          - "dangling"
+        must_cover_topics:
+          - "confirms permanent deletion of APP-p0001"
+          - "reports applied child-handling mode dangling"
+      observable_workspace:
+        path: "/work/repo/.np"
+        visible_ticket_ids: ["APP-c0001"]
+        absent_ticket_ids: ["APP-p0001"]
+        tombstone_ticket_ids: ["APP-p0001"]
+        tickets:
+          - id: "APP-c0001"
+            state: "open"
+            parent: "APP-p0001"
+            ready: false
+            reasons_not_ready: ["ancestor_missing"]
+    because: "NTPK-TICKET-003 item 4 tombstones only APP-p0001 without modifying APP-c0001's parent field, leaving APP-c0001 with a dangling parent reference that causes core readiness evaluation to report ancestor_missing."
+
+  - id: ticket-delete-already-deleted-not-found
+    summary: "Attempting to delete an already-deleted (tombstoned) ticket fails with not_found (exit 3) and leaves workspace operations unchanged."
+    illustrates:
+      - NTPK-TICKET-002
+      - NTPK-IO-003
+      - NTPK-IO-004
+      - NTPK-IO-005
+      - NTPK-OPS-001
+    given:
+      cwd: "/work/repo"
+      workspaces:
+        - path: "/work/repo/.np"
+          prefix: "APP"
+          replica_id: "rep-local"
+          hlc: [1796115600000, 0]
+          operations:
+            - op_id: "op-create-t1"
+              causal_parent: null
+              replica_id: "rep-local"
+              hlc: [1796112000000, 0]
+              wall_time: "2026-12-01T08:00:00.000Z"
+              author: "alice"
+              ticket_id: "APP-t0001"
+              op_type: "ticket_create"
+              payload:
+                title: "Previously deleted ticket"
+                description: ""
+                acceptance_criteria: ""
+                priority: "P2"
+                state: "open"
+                parent: null
+            - op_id: "op-delete-t1"
+              causal_parent: "op-create-t1"
+              replica_id: "rep-local"
+              hlc: [1796115600000, 0]
+              wall_time: "2026-12-01T09:00:00.000Z"
+              author: "alice"
+              ticket_id: "APP-t0001"
+              op_type: "ticket_delete"
+              payload:
+                observed_leaf_ops: ["op-create-t1"]
+      env: {}
+    when:
+      invocation:
+        argv:
+          - "nitpicking"
+          - "ticket"
+          - "delete"
+          - "APP-t0001"
+          - "--author"
+          - "alice"
+    then:
+      exit_status: 3
+      stdout_empty: true
+      stderr_text:
+        non_empty: true
+        valid_utf8: true
+        must_cover_topics:
+          - "reports that APP-t0001 was not found"
+      observable_workspace:
+        path: "/work/repo/.np"
+        unchanged: true
+        operation_ids: ["op-create-t1", "op-delete-t1"]
+        visible_ticket_ids: []
+    because: "Under NTPK-TICKET-002 items 1 and 4 (CORE-TICKET-017), a tombstoned ticket is permanently invisible to all operations, so a subsequent ticket delete fails with not_found (exit 3) without emitting another tombstone."
+
+  - id: ticket-delete-children-delete-parent-cycle-terminates-safely
+    summary: "Deleting a ticket participating in a post-merge parent cycle with --children delete terminates cleanly, atomically deletes both cyclic tickets, and leaves unrelated tickets visible."
+    illustrates:
+      - NTPK-TICKET-002
+      - NTPK-TICKET-003
+      - NTPK-IO-002
+      - NTPK-IO-004
+      - NTPK-OPS-001
+    given:
+      cwd: "/work/repo"
+      workspaces:
+        - path: "/work/repo/.np"
+          prefix: "APP"
+          tickets:
+            - id: "APP-a0001"
+              title: "Cycle node A"
+              state: "open"
+              priority: "P2"
+              author: "bob"
+              created_at: "2026-12-01T08:00:00.000Z"
+              parent: "APP-b0002"
+            - id: "APP-b0002"
+              title: "Cycle node B"
+              state: "open"
+              priority: "P2"
+              author: "bob"
+              created_at: "2026-12-01T08:01:00.000Z"
+              parent: "APP-a0001"
+            - id: "APP-c0003"
+              title: "Unrelated root task"
+              state: "open"
+              priority: "P1"
+              author: "bob"
+              created_at: "2026-12-01T08:02:00.000Z"
+              parent: null
+      env: {}
+    when:
+      invocation:
+        argv:
+          - "nitpicking"
+          - "ticket"
+          - "delete"
+          - "APP-a0001"
+          - "--children"
+          - "delete"
+          - "--author"
+          - "ops-admin"
+    then:
+      exit_status: 0
+      stderr_empty: true
+      stdout_text:
+        non_empty: true
+        valid_utf8: true
+        must_contain_substrings:
+          - "APP-a0001"
+          - "delete"
+        must_cover_topics:
+          - "confirms permanent deletion of APP-a0001"
+          - "reports applied child-handling mode delete"
+      observable_workspace:
+        path: "/work/repo/.np"
+        visible_ticket_ids: ["APP-c0003"]
+        absent_ticket_ids: ["APP-a0001", "APP-b0002"]
+        tombstone_ticket_ids: ["APP-a0001", "APP-b0002"]
+        tombstone_authors:
+          APP-a0001: "ops-admin"
+          APP-b0002: "ops-admin"
+        tickets:
+          - id: "APP-c0003"
+            state: "open"
+            ready: true
+    because: "NTPK-TICKET-003 item 2 (CORE-TICKET-016) requires --children delete to traverse descendants cycle-safely, atomically tombstoning both APP-a0001 and APP-b0002 authored by ops-admin without looping infinitely, leaving unrelated root APP-c0003 visible and ready, and confirming canonical APP-a0001 and mode delete on stdout (NTPK-TICKET-002 item 5)."
+
+  - id: state-close-completed-dry-run-preview-with-claimed
+    summary: "state close-completed --dry-run previews single-pass descendants_closed candidates in sorted canonical order and identifies claimed candidates without failing under default --on-claimed fail or mutating state."
+    illustrates:
+      - NTPK-STATE-001
+      - NTPK-STATE-002
+      - NTPK-CLI-006
+      - NTPK-IO-002
+      - NTPK-IO-004
+      - NTPK-IO-008
+      - NTPK-OPS-001
+    given:
+      cwd: "/work/repo"
+      workspaces:
+        - path: "/work/repo/.np"
+          prefix: "APP"
+          tickets:
+            - id: "APP-g0001"
+              title: "Open grandparent not yet descendants_closed"
+              state: "open"
+              priority: "P1"
+              author: "alice"
+              created_at: "2026-12-01T08:00:00.000Z"
+              parent: null
+              comments: []
+            - id: "APP-p0003"
+              title: "Completed unclaimed parent"
+              state: "open"
+              priority: "P2"
+              author: "alice"
+              created_at: "2026-12-01T08:01:00.000Z"
+              parent: "APP-g0001"
+              comments: []
+            - id: "APP-c0003"
+              title: "Closed child of APP-p0003"
+              state: "closed"
+              priority: "P2"
+              author: "alice"
+              created_at: "2026-12-01T08:02:00.000Z"
+              parent: "APP-p0003"
+            - id: "APP-p0001"
+              title: "Completed claimed parent"
+              state: "open"
+              priority: "P2"
+              author: "alice"
+              created_at: "2026-12-01T08:03:00.000Z"
+              parent: null
+              comments: []
+              claim:
+                author: "agent-1"
+                token: "tok-preview-secret-1"
+                claimed_at: "2026-12-01T09:00:00.000Z"
+            - id: "APP-c0001"
+              title: "Closed child of APP-p0001"
+              state: "closed"
+              priority: "P2"
+              author: "alice"
+              created_at: "2026-12-01T08:04:00.000Z"
+              parent: "APP-p0001"
+            - id: "APP-p0002"
+              title: "Parent with open child"
+              state: "open"
+              priority: "P2"
+              author: "alice"
+              created_at: "2026-12-01T08:05:00.000Z"
+              parent: null
+              comments: []
+            - id: "APP-c0002"
+              title: "Still open child of APP-p0002"
+              state: "open"
+              priority: "P2"
+              author: "alice"
+              created_at: "2026-12-01T08:06:00.000Z"
+              parent: "APP-p0002"
+      env:
+        NP_AUTHOR: "alice"
+    when:
+      invocation:
+        argv:
+          - "nitpicking"
+          - "state"
+          - "close-completed"
+          - "--reason"
+          - "Sprint 12 wrap-up"
+          - "--dry-run"
+    then:
+      exit_status: 0
+      stderr_empty: true
+      stdout_text:
+        non_empty: true
+        valid_utf8: true
+        must_cover_topics:
+          - "clearly indicates dry-run preview mode (no workspace changes committed)"
+          - "lists all single-pass descendants_closed candidate IDs in sorted canonical order (APP-p0001, APP-p0003)"
+          - "identifies APP-p0001 as a claimed candidate"
+        must_contain_substrings:
+          - "APP-p0001"
+          - "APP-p0003"
+        ordered_substrings:
+          - "APP-p0001"
+          - "APP-p0003"
+        must_not_contain_substrings:
+          - "APP-g0001"
+          - "APP-p0002"
+          - "APP-c0001"
+          - "APP-c0002"
+          - "APP-c0003"
+          - "tok-preview-secret-1"
+      observable_workspace:
+        path: "/work/repo/.np"
+        unchanged: true
+        active_claim_ticket_ids: ["APP-p0001"]
+        tickets:
+          - id: "APP-g0001"
+            state: "open"
+            comment_count: 0
+          - id: "APP-p0001"
+            state: "open"
+            claimed: true
+            claim_author: "agent-1"
+            comment_count: 0
+          - id: "APP-p0002"
+            state: "open"
+            comment_count: 0
+          - id: "APP-p0003"
+            state: "open"
+            comment_count: 0
+    because: "NTPK-STATE-001 and NTPK-STATE-002 item 1 validate NP_AUTHOR and --reason, select only open tickets already carrying descendants_closed prior to the call (excluding APP-g0001 and APP-p0002), succeed with exit 0 even when APP-p0001 is claimed under default --on-claimed fail, omit tok-preview-secret-1 (NTPK-IO-008), and leave workspace state and claims untouched."
+
+  - id: state-close-completed-single-pass-with-label-filter
+    summary: "state close-completed with --label closes matching descendants_closed parents in a single pass — without closing an open grandparent in the same pass — records --reason as an atomic comment, and lists closed IDs in sorted order."
+    illustrates:
+      - NTPK-STATE-001
+      - NTPK-STATE-002
+      - NTPK-CLI-006
+      - NTPK-IO-002
+      - NTPK-IO-004
+      - NTPK-OPS-001
+    given:
+      cwd: "/work/repo"
+      workspaces:
+        - path: "/work/repo/.np"
+          prefix: "APP"
+          tickets:
+            - id: "APP-g0001"
+              title: "Release v1 grandparent"
+              state: "open"
+              priority: "P1"
+              author: "alice"
+              created_at: "2026-12-01T08:00:00.000Z"
+              parent: null
+              labels:
+                release: "v1"
+              comments: []
+            - id: "APP-p0002"
+              title: "Release v1 completed parent created earlier"
+              state: "open"
+              priority: "P2"
+              author: "alice"
+              created_at: "2026-12-01T08:01:00.000Z"
+              parent: "APP-g0001"
+              labels:
+                release: "v1"
+              comments: []
+            - id: "APP-c0002"
+              title: "Closed child of APP-p0002"
+              state: "closed"
+              priority: "P2"
+              author: "alice"
+              created_at: "2026-12-01T08:02:00.000Z"
+              parent: "APP-p0002"
+            - id: "APP-p0001"
+              title: "Release v1 completed parent created later"
+              state: "open"
+              priority: "P3"
+              author: "alice"
+              created_at: "2026-12-01T08:03:00.000Z"
+              parent: null
+              labels:
+                Release: "v1"
+              comments: []
+            - id: "APP-c0001"
+              title: "Closed child of APP-p0001"
+              state: "closed"
+              priority: "P3"
+              author: "alice"
+              created_at: "2026-12-01T08:04:00.000Z"
+              parent: "APP-p0001"
+            - id: "APP-p0004"
+              title: "Release v2 completed parent excluded by filter"
+              state: "open"
+              priority: "P1"
+              author: "alice"
+              created_at: "2026-12-01T08:05:00.000Z"
+              parent: null
+              labels:
+                release: "v2"
+              comments: []
+            - id: "APP-c0004"
+              title: "Closed child of APP-p0004"
+              state: "closed"
+              priority: "P1"
+              author: "alice"
+              created_at: "2026-12-01T08:06:00.000Z"
+              parent: "APP-p0004"
+      env: {}
+    when:
+      invocation:
+        argv:
+          - "nitpicking"
+          - "state"
+          - "close-completed"
+          - "--reason"
+          - "All release v1 tasks complete."
+          - "--label"
+          - "release:v1"
+          - "--author"
+          - "release-mgr"
+    then:
+      exit_status: 0
+      stderr_empty: true
+      stdout_text:
+        non_empty: true
+        valid_utf8: true
+        must_contain_substrings:
+          - "APP-p0001"
+          - "APP-p0002"
+        ordered_substrings:
+          - "APP-p0001"
+          - "APP-p0002"
+        must_not_contain_substrings:
+          - "APP-g0001"
+          - "APP-p0004"
+        must_cover_topics:
+          - "reports closed ticket IDs APP-p0001 and APP-p0002 in sorted canonical order"
+      observable_workspace:
+        path: "/work/repo/.np"
+        tickets:
+          - id: "APP-p0001"
+            state: "closed"
+            comments_contains:
+              author: "release-mgr"
+              body: "All release v1 tasks complete."
+          - id: "APP-p0002"
+            state: "closed"
+            comments_contains:
+              author: "release-mgr"
+              body: "All release v1 tasks complete."
+          - id: "APP-g0001"
+            state: "open"
+            reasons_not_ready: ["descendants_closed"]
+            comment_count: 0
+          - id: "APP-p0004"
+            state: "open"
+            reasons_not_ready: ["descendants_closed"]
+            comment_count: 0
+    because: "NTPK-STATE-001 selects matching tickets in a single pass against pre-call descendants_closed state (matching Release:v1 case-insensitively on key per CORE-TYPE-017 and excluding release:v2), so APP-g0001 remains open after its child APP-p0002 closes; NTPK-STATE-002 records --reason atomically as a comment on each closed ticket and prints closed IDs in sorted canonical order (APP-p0001 before APP-p0002)."
+
+  - id: state-close-completed-fail-on-claimed-atomic-abort
+    summary: "state close-completed under default --on-claimed fail aborts atomically with claim_conflict (exit 4), listing all claimed candidate IDs in sorted canonical order on stderr without closing any ticket."
+    illustrates:
+      - NTPK-STATE-001
+      - NTPK-STATE-002
+      - NTPK-IO-003
+      - NTPK-IO-004
+      - NTPK-IO-008
+      - NTPK-OPS-001
+    given:
+      cwd: "/work/repo"
+      workspaces:
+        - path: "/work/repo/.np"
+          prefix: "APP"
+          tickets:
+            - id: "APP-p0003"
+              title: "Claimed completed parent B"
+              state: "open"
+              priority: "P2"
+              author: "alice"
+              created_at: "2026-12-01T08:00:00.000Z"
+              parent: null
+              comments: []
+              claim:
+                author: "agent-b"
+                token: "tok-close-secret-b"
+                claimed_at: "2026-12-01T09:05:00.000Z"
+            - id: "APP-c0003"
+              title: "Closed child B"
+              state: "closed"
+              priority: "P2"
+              author: "alice"
+              created_at: "2026-12-01T08:01:00.000Z"
+              parent: "APP-p0003"
+            - id: "APP-p0001"
+              title: "Claimed completed parent A"
+              state: "open"
+              priority: "P2"
+              author: "alice"
+              created_at: "2026-12-01T08:02:00.000Z"
+              parent: null
+              comments: []
+              claim:
+                author: "agent-a"
+                token: "tok-close-secret-a"
+                claimed_at: "2026-12-01T09:06:00.000Z"
+            - id: "APP-c0001"
+              title: "Closed child A"
+              state: "closed"
+              priority: "P2"
+              author: "alice"
+              created_at: "2026-12-01T08:03:00.000Z"
+              parent: "APP-p0001"
+            - id: "APP-p0002"
+              title: "Unclaimed completed parent"
+              state: "open"
+              priority: "P2"
+              author: "alice"
+              created_at: "2026-12-01T08:04:00.000Z"
+              parent: null
+              comments: []
+            - id: "APP-c0002"
+              title: "Closed child of unclaimed parent"
+              state: "closed"
+              priority: "P2"
+              author: "alice"
+              created_at: "2026-12-01T08:05:00.000Z"
+              parent: "APP-p0002"
+      env: {}
+    when:
+      invocation:
+        argv:
+          - "nitpicking"
+          - "state"
+          - "close-completed"
+          - "--reason"
+          - "Batch cleanup"
+          - "--author"
+          - "alice"
+    then:
+      exit_status: 4
+      stdout_empty: true
+      stderr_text:
+        non_empty: true
+        valid_utf8: true
+        must_contain_substrings:
+          - "APP-p0001"
+          - "APP-p0003"
+        ordered_substrings:
+          - "APP-p0001"
+          - "APP-p0003"
+        must_not_contain_substrings:
+          - "APP-p0002"
+          - "tok-close-secret-a"
+          - "tok-close-secret-b"
+        must_cover_topics:
+          - "reports claim conflict naming all conflicting claimed candidates in sorted canonical order"
+      observable_workspace:
+        path: "/work/repo/.np"
+        unchanged: true
+        active_claim_ticket_ids: ["APP-p0001", "APP-p0003"]
+        tickets:
+          - id: "APP-p0001"
+            state: "open"
+            claimed: true
+            comment_count: 0
+          - id: "APP-p0002"
+            state: "open"
+            claimed: false
+            comment_count: 0
+          - id: "APP-p0003"
+            state: "open"
+            claimed: true
+            comment_count: 0
+    because: "NTPK-STATE-001 defaults --on-claimed to fail (core fail_on_claimed); NTPK-STATE-002 item 2 and NTPK-IO-003 abort atomically with exit 4, naming both claimed candidates in sorted canonical order (APP-p0001 before APP-p0003) on stderr while omitting secret tokens (NTPK-IO-008) and leaving unclaimed APP-p0002 open."
+
+  - id: state-close-completed-skip-claimed
+    summary: "state close-completed --on-claimed skip closes unclaimed matches with --reason, leaves claimed matches untouched, and lists both closed and skipped IDs in sorted canonical order."
+    illustrates:
+      - NTPK-STATE-001
+      - NTPK-STATE-002
+      - NTPK-IO-002
+      - NTPK-IO-004
+      - NTPK-IO-008
+      - NTPK-OPS-001
+    given:
+      cwd: "/work/repo"
+      workspaces:
+        - path: "/work/repo/.np"
+          prefix: "APP"
+          tickets:
+            - id: "APP-p0004"
+              title: "Unclaimed completed parent 4"
+              state: "open"
+              priority: "P2"
+              author: "alice"
+              created_at: "2026-12-01T08:00:00.000Z"
+              parent: null
+              comments: []
+            - id: "APP-c0004"
+              title: "Closed child 4"
+              state: "closed"
+              priority: "P2"
+              author: "alice"
+              created_at: "2026-12-01T08:01:00.000Z"
+              parent: "APP-p0004"
+            - id: "APP-p0002"
+              title: "Unclaimed completed parent 2"
+              state: "open"
+              priority: "P2"
+              author: "alice"
+              created_at: "2026-12-01T08:02:00.000Z"
+              parent: null
+              comments: []
+            - id: "APP-c0002"
+              title: "Closed child 2"
+              state: "closed"
+              priority: "P2"
+              author: "alice"
+              created_at: "2026-12-01T08:03:00.000Z"
+              parent: "APP-p0002"
+            - id: "APP-p0003"
+              title: "Claimed completed parent 3"
+              state: "open"
+              priority: "P2"
+              author: "alice"
+              created_at: "2026-12-01T08:04:00.000Z"
+              parent: null
+              comments: []
+              claim:
+                author: "agent-2"
+                token: "tok-skip-secret-2"
+                claimed_at: "2026-12-01T09:10:00.000Z"
+            - id: "APP-c0003"
+              title: "Closed child 3"
+              state: "closed"
+              priority: "P2"
+              author: "alice"
+              created_at: "2026-12-01T08:05:00.000Z"
+              parent: "APP-p0003"
+            - id: "APP-p0001"
+              title: "Claimed completed parent 1"
+              state: "open"
+              priority: "P2"
+              author: "alice"
+              created_at: "2026-12-01T08:06:00.000Z"
+              parent: null
+              comments: []
+              claim:
+                author: "agent-1"
+                token: "tok-skip-secret-1"
+                claimed_at: "2026-12-01T09:11:00.000Z"
+            - id: "APP-c0001"
+              title: "Closed child 1"
+              state: "closed"
+              priority: "P2"
+              author: "alice"
+              created_at: "2026-12-01T08:07:00.000Z"
+              parent: "APP-p0001"
+      env: {}
+    when:
+      invocation:
+        argv:
+          - "nitpicking"
+          - "state"
+          - "close-completed"
+          - "--reason"
+          - "Close finished parents"
+          - "--on-claimed"
+          - "skip"
+          - "--author"
+          - "alice"
+    then:
+      exit_status: 0
+      stderr_empty: true
+      stdout_text:
+        non_empty: true
+        valid_utf8: true
+        must_contain_substrings:
+          - "APP-p0001"
+          - "APP-p0002"
+          - "APP-p0003"
+          - "APP-p0004"
+        ordered_substrings:
+          - "APP-p0002"
+          - "APP-p0004"
+        must_not_contain_substrings:
+          - "tok-skip-secret-1"
+          - "tok-skip-secret-2"
+        must_cover_topics:
+          - "lists closed ticket IDs in sorted canonical order (APP-p0002 before APP-p0004)"
+          - "lists skipped claimed ticket IDs in sorted canonical order (APP-p0001 before APP-p0003), clearly distinguished from closed tickets"
+      observable_workspace:
+        path: "/work/repo/.np"
+        active_claim_ticket_ids: ["APP-p0001", "APP-p0003"]
+        tickets:
+          - id: "APP-p0002"
+            state: "closed"
+            comments_contains:
+              author: "alice"
+              body: "Close finished parents"
+          - id: "APP-p0004"
+            state: "closed"
+            comments_contains:
+              author: "alice"
+              body: "Close finished parents"
+          - id: "APP-p0001"
+            state: "open"
+            claimed: true
+            claim_author: "agent-1"
+            comment_count: 0
+          - id: "APP-p0003"
+            state: "open"
+            claimed: true
+            claim_author: "agent-2"
+            comment_count: 0
+    because: "NTPK-STATE-002 items 2 and 3 close all unclaimed matches atomically with --reason as a comment, leave claimed matches and their claims untouched, report both closed and skipped IDs in sorted canonical order without dictating section ordering, and omit secret claim tokens (NTPK-IO-008)."
+
+  - id: state-close-completed-zero-matches
+    summary: "state close-completed succeeds cleanly with exit 0 when zero open parent tickets have descendants_closed."
+    illustrates:
+      - NTPK-STATE-001
+      - NTPK-STATE-002
+      - NTPK-IO-002
+      - NTPK-IO-004
+    given:
+      cwd: "/work/repo"
+      workspaces:
+        - path: "/work/repo/.np"
+          prefix: "APP"
+          tickets:
+            - id: "APP-p0001"
+              title: "Parent with open child"
+              state: "open"
+              priority: "P2"
+              author: "alice"
+              created_at: "2026-12-01T08:00:00.000Z"
+              parent: null
+              comments: []
+            - id: "APP-c0001"
+              title: "Open child"
+              state: "open"
+              priority: "P2"
+              author: "alice"
+              created_at: "2026-12-01T08:01:00.000Z"
+              parent: "APP-p0001"
+              comments: []
+            - id: "APP-a0001"
+              title: "Open leaf"
+              state: "open"
+              priority: "P2"
+              author: "alice"
+              created_at: "2026-12-01T08:02:00.000Z"
+              parent: null
+              comments: []
+      env: {}
+    when:
+      invocation:
+        argv:
+          - "nitpicking"
+          - "state"
+          - "close-completed"
+          - "--reason"
+          - "Sweep completed parents"
+          - "--author"
+          - "alice"
+    then:
+      exit_status: 0
+      stderr_empty: true
+      stdout_text:
+        non_empty: true
+        valid_utf8: true
+        must_cover_topics:
+          - "clearly indicates that zero tickets were closed"
+        must_not_contain_substrings:
+          - "APP-p0001"
+          - "APP-c0001"
+          - "APP-a0001"
+      observable_workspace:
+        path: "/work/repo/.np"
+        unchanged: true
+        tickets:
+          - id: "APP-p0001"
+            state: "open"
+            comment_count: 0
+          - id: "APP-c0001"
+            state: "open"
+            comment_count: 0
+          - id: "APP-a0001"
+            state: "open"
+            comment_count: 0
+    because: "NTPK-STATE-002 item 3 treats zero matching descendants_closed parents as a clean exit 0 no-op, indicating zero tickets were closed without emitting unrelated ticket IDs or modifying workspace state."
+
+  - id: state-close-completed-whitespace-reason-fails-with-dry-run
+    summary: "state close-completed rejects a whitespace-only --reason with validation_error (exit 2) even when --dry-run is enabled."
+    illustrates:
+      - NTPK-STATE-001
+      - NTPK-IO-003
+      - NTPK-IO-004
+      - NTPK-IO-005
+    given:
+      cwd: "/work/repo"
+      workspaces:
+        - path: "/work/repo/.np"
+          prefix: "APP"
+          tickets:
+            - id: "APP-p0001"
+              title: "Completed parent"
+              state: "open"
+              priority: "P2"
+              author: "alice"
+              created_at: "2026-12-01T08:00:00.000Z"
+              parent: null
+              comments: []
+            - id: "APP-c0001"
+              title: "Closed child"
+              state: "closed"
+              priority: "P2"
+              author: "alice"
+              created_at: "2026-12-01T08:01:00.000Z"
+              parent: "APP-p0001"
+      env:
+        NP_AUTHOR: "alice"
+    when:
+      invocation:
+        argv:
+          - "nitpicking"
+          - "state"
+          - "close-completed"
+          - "--reason"
+          - "   "
+          - "--dry-run"
+    then:
+      exit_status: 2
+      stdout_empty: true
+      stderr_text:
+        non_empty: true
+        valid_utf8: true
+        must_cover_topics:
+          - "reports invalid empty or whitespace-only --reason"
+      observable_workspace:
+        path: "/work/repo/.np"
+        unchanged: true
+        tickets:
+          - id: "APP-p0001"
+            state: "open"
+            comment_count: 0
+    because: "NTPK-STATE-001 and NTPK-IO-005 step 1 require --reason to satisfy CORE-TYPE-013 (containing at least one non-whitespace Unicode code point) and validate all parameters even when --dry-run is true."
+
+  - id: state-close-completed-dry-run-requires-author
+    summary: "state close-completed --dry-run fails with validation_error (exit 2) before workspace discovery when neither --author nor NP_AUTHOR is set."
+    illustrates:
+      - NTPK-CLI-006
+      - NTPK-STATE-001
+      - NTPK-IO-003
+      - NTPK-IO-004
+      - NTPK-IO-005
+      - NTPK-OPS-001
+    given:
+      cwd: "/work/empty-dir"
+      filesystem:
+        directories:
+          - "/work/empty-dir"
+        note: "No .np directory exists in /work/empty-dir or any ancestor directory."
+      workspaces: []
+      env: {}
+    when:
+      invocation:
+        argv:
+          - "nitpicking"
+          - "state"
+          - "close-completed"
+          - "--reason"
+          - "Batch wrap-up"
+          - "--dry-run"
+    then:
+      exit_status: 2
+      stdout_empty: true
+      stderr_text:
+        non_empty: true
+        valid_utf8: true
+        must_cover_topics:
+          - "reports missing required caller identity (--author or NP_AUTHOR)"
+    because: "NTPK-CLI-006 item 1, NTPK-STATE-001 (CORE-TICKET-013), and NTPK-IO-005 step 1 require state close-completed to validate caller identity (--author or NP_AUTHOR) even when --dry-run is enabled and before workspace discovery or any mutation (NTPK-OPS-001), producing exit 2 (validation_error) rather than exit 3 (not_found)."

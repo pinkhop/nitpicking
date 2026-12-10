@@ -1,0 +1,680 @@
+metadata:
+  version: "0.8.0"
+  version_date: "2026-12-08"
+  status: "Draft"
+  specification:
+    title: "Nitpicking Human-Oriented CLI (nitpicking) — Behavioral Specification"
+    location: "specs/nitpicking/SPEC.md"
+    version: "0.8.0"
+    version_date: "2026-12-08"
+
+examples:
+  - id: workspace-init-default-cwd-cli-overrides-env
+    summary: "workspace init in default cwd creates .np/ with positional [<prefix>] overriding --prefix and NP_PREFIX, treats empty NP_WORKSPACE as unset so cwd is used, and ignores invalid NP_AUTHOR and --author."
+    illustrates:
+      - NTPK-WS-001
+      - NTPK-CLI-005
+      - NTPK-CLI-006
+      - NTPK-IO-002
+      - NTPK-IO-004
+    given:
+      cwd: "/work/repo"
+      filesystem:
+        directories:
+          - "/work/repo"
+      env:
+        NP_WORKSPACE: ""
+        NP_PREFIX: "ENV"
+        NP_AUTHOR: "   "
+    when:
+      invocation:
+        argv:
+          - "nitpicking"
+          - "workspace"
+          - "init"
+          - "APP"
+          - "--prefix"
+          - "CLI"
+          - "--author"
+          - ""
+    then:
+      exit_status: 0
+      stderr_empty: true
+      stdout_text:
+        non_empty: true
+        valid_utf8: true
+        must_contain_substrings:
+          - "/work/repo/.np"
+          - "APP"
+        must_cover_topics:
+          - "displays the canonical absolute created workspace path /work/repo/.np"
+          - "displays the permanent prefix APP"
+          - "displays the generated non-empty workspace replica_id matching observable_workspace.replica_id"
+      observable_workspace:
+        path: "/work/repo/.np"
+        initialized: true
+        prefix: "APP"
+        replica_id:
+          non_empty_string: true
+        ticket_count: 0
+        claim_count: 0
+    because: "NTPK-WS-001 resolves prefix in strict precedence order (positional [<prefix>] > --prefix > NP_PREFIX), letting positional APP override both --prefix CLI and NP_PREFIX=ENV; NTPK-CLI-005 item 2 treats empty-string NP_WORKSPACE as unset so the target root_dir defaults to cwd (/work/repo), and per NTPK-CLI-006 item 2 ignores NP_AUTHOR and --author without validation; on success it exits 0 and writes valid UTF-8 output reporting the canonical .np path, prefix, and fresh replica_id (NTPK-IO-002)."
+
+  - id: workspace-init-relative-workspace-dot-np-creates-workspace
+    summary: "workspace init with a relative --workspace ending in /.np overrides NP_WORKSPACE, resolves against cwd, strips the trailing .np segment to select root_dir, and creates .np/ there."
+    illustrates:
+      - NTPK-WS-001
+      - NTPK-CLI-005
+      - NTPK-IO-002
+      - NTPK-IO-004
+    given:
+      cwd: "/work"
+      filesystem:
+        directories:
+          - "/work"
+          - "/work/subproj"
+          - "/work/envproj"
+      env:
+        NP_WORKSPACE: "/work/envproj"
+    when:
+      invocation:
+        argv:
+          - "nitpicking"
+          - "workspace"
+          - "init"
+          - "--prefix"
+          - "SVC"
+          - "--workspace"
+          - "subproj/.np"
+    then:
+      exit_status: 0
+      stderr_empty: true
+      stdout_text:
+        non_empty: true
+        valid_utf8: true
+        must_contain_substrings:
+          - "/work/subproj/.np"
+          - "SVC"
+        must_not_contain_substrings:
+          - "/work/subproj/.np/.np"
+          - "/work/envproj/.np"
+        must_cover_topics:
+          - "displays the canonical absolute created workspace path /work/subproj/.np"
+          - "displays the permanent prefix SVC"
+          - "displays the generated non-empty workspace replica_id matching observable_workspace.replica_id"
+      observable_workspace:
+        path: "/work/subproj/.np"
+        initialized: true
+        prefix: "SVC"
+        replica_id:
+          non_empty_string: true
+        ticket_count: 0
+        claim_count: 0
+      observable_files:
+        - path: "/work/.np"
+          exists: false
+        - path: "/work/envproj/.np"
+          exists: false
+        - path: "/work/subproj/.np/.np"
+          exists: false
+    because: "NTPK-CLI-005 item 2 lets explicit --workspace subproj/.np override NP_WORKSPACE=/work/envproj and resolves the relative path against cwd (/work -> /work/subproj/.np); NTPK-WS-001 takes the parent directory (/work/subproj) as root_dir when the lexically cleaned path ends in .np and initializes /work/subproj/.np without doubling /.np or touching cwd or NP_WORKSPACE."
+
+  - id: workspace-init-already-initialized-exits-six
+    summary: "workspace init targeting an already initialized workspace fails with already_exists (exit 7) and leaves existing tickets and replica_id untouched."
+    illustrates:
+      - NTPK-WS-001
+      - NTPK-IO-003
+      - NTPK-IO-004
+      - NTPK-OPS-001
+    given:
+      cwd: "/work/repo"
+      workspaces:
+        - path: "/work/repo/.np"
+          prefix: "APP"
+          replica_id: "rep-existing-01"
+          tickets:
+            - id: "APP-a0001"
+              title: "Existing ticket"
+              state: "open"
+              priority: "P2"
+              author: "alice"
+              parent: null
+              created_at: "2026-12-01T08:00:00.000Z"
+      env: {}
+    when:
+      invocation:
+        argv:
+          - "nitpicking"
+          - "workspace"
+          - "init"
+          - "--prefix"
+          - "NEW"
+    then:
+      exit_status: 7
+      stdout_empty: true
+      stderr_text:
+        non_empty: true
+        valid_utf8: true
+        must_cover_topics:
+          - "reports that the target directory already contains an initialized workspace (already_exists)"
+      observable_workspace:
+        path: "/work/repo/.np"
+        prefix: "APP"
+        replica_id: "rep-existing-01"
+        tickets:
+          - id: "APP-a0001"
+            title: "Existing ticket"
+            state: "open"
+            priority: "P2"
+    because: "NTPK-WS-001 item 1 delegates to core.Init (CORE-ENV-002), which fails with already_exists (exit 7 per NTPK-IO-004) without altering the existing prefix, replica_id, or tickets (NTPK-OPS-001)."
+
+  - id: workspace-init-missing-target-dir-exits-one
+    summary: "workspace init with --workspace pointing to a nonexistent directory fails with storage_error (exit 1) without creating the missing directory."
+    illustrates:
+      - NTPK-WS-001
+      - NTPK-IO-003
+      - NTPK-IO-004
+      - NTPK-OPS-001
+    given:
+      cwd: "/work/repo"
+      filesystem:
+        directories:
+          - "/work/repo"
+      env: {}
+    when:
+      invocation:
+        argv:
+          - "nitpicking"
+          - "workspace"
+          - "init"
+          - "--prefix"
+          - "APP"
+          - "--workspace"
+          - "/work/does-not-exist"
+    then:
+      exit_status: 1
+      stdout_empty: true
+      stderr_text:
+        non_empty: true
+        valid_utf8: true
+        must_cover_topics:
+          - "reports a storage error because the target --workspace directory does not exist"
+      observable_files:
+        - path: "/work/does-not-exist"
+          exists: false
+        - path: "/work/does-not-exist/.np"
+          exists: false
+        - path: "/work/repo/.np"
+          exists: false
+    because: "NTPK-WS-001 item 2 (CORE-ENV-001) requires root_dir to be an existing directory and fails with storage_error (exit 1) without creating missing parent or target directories."
+
+  - id: workspace-init-existing-dot-np-file-exits-one
+    summary: "workspace init when .np is an existing regular non-directory file fails with storage_error (exit 1), not already_exists (exit 7), and leaves the file intact."
+    illustrates:
+      - NTPK-WS-001
+      - NTPK-IO-003
+      - NTPK-IO-004
+      - NTPK-IO-005
+      - NTPK-OPS-001
+    given:
+      cwd: "/work/repo"
+      filesystem:
+        directories:
+          - "/work/repo"
+        files:
+          - path: "/work/repo/.np"
+            content_utf8: "not a workspace\n"
+      env: {}
+    when:
+      invocation:
+        argv:
+          - "nitpicking"
+          - "workspace"
+          - "init"
+          - "--prefix"
+          - "APP"
+    then:
+      exit_status: 1
+      stdout_empty: true
+      stderr_text:
+        non_empty: true
+        valid_utf8: true
+        must_cover_topics:
+          - "reports a storage error because /work/repo/.np is an existing non-directory file rather than an initialized workspace"
+      observable_files:
+        - path: "/work/repo/.np"
+          exists: true
+          exact_content_utf8: "not a workspace\n"
+    because: "NTPK-WS-001 item 2, NTPK-IO-004, and NTPK-IO-005 distinguish an existing regular non-directory .np file from an initialized .np/ workspace: core.Init fails with storage_error (exit 1), not already_exists (exit 7), leaving the pre-existing file intact (NTPK-OPS-001)."
+
+  - id: workspace-init-invalid-prefix-rejected-before-filesystem
+    summary: "workspace init rejects an invalid --prefix containing lowercase letters or digits with validation_error (exit 2) before inspecting the filesystem."
+    illustrates:
+      - NTPK-WS-001
+      - NTPK-IO-003
+      - NTPK-IO-004
+      - NTPK-IO-005
+      - NTPK-OPS-001
+    given:
+      cwd: "/work/repo"
+      filesystem:
+        directories:
+          - "/work/repo"
+      env: {}
+    when:
+      invocation:
+        argv:
+          - "nitpicking"
+          - "workspace"
+          - "init"
+          - "--prefix"
+          - "app1"
+          - "--workspace"
+          - "/work/does-not-exist"
+    then:
+      exit_status: 2
+      stdout_empty: true
+      stderr_text:
+        non_empty: true
+        valid_utf8: true
+        must_cover_topics:
+          - "reports a validation error indicating that --prefix app1 is invalid"
+      observable_files:
+        - path: "/work/does-not-exist"
+          exists: false
+        - path: "/work/does-not-exist/.np"
+          exists: false
+        - path: "/work/repo/.np"
+          exists: false
+    because: "NTPK-IO-005 step 1 and NTPK-WS-001 (CORE-ENV-001) validate --prefix syntax (CORE-TYPE-003: 1-10 uppercase ASCII letters only) before inspecting --workspace on the filesystem, so validation_error (exit 2) takes precedence over storage_error (exit 1) for the missing directory."
+
+  - id: workspace-doctor-healthy-workspace
+    summary: "workspace doctor on a healthy workspace exits 0 and displays the canonical .np path and an unambiguous healthy status without mutating workspace state."
+    illustrates:
+      - NTPK-WS-002
+      - NTPK-WS-003
+      - NTPK-IO-002
+      - NTPK-IO-004
+    given:
+      cwd: "/work/repo/sub"
+      filesystem:
+        directories:
+          - "/work/repo/sub"
+      workspaces:
+        - path: "/work/repo/.np"
+          prefix: "APP"
+          tickets:
+            - id: "APP-a0001"
+              title: "Parent work item"
+              state: "open"
+              priority: "P1"
+              author: "alice"
+              parent: null
+              created_at: "2026-12-01T09:00:00.000Z"
+            - id: "APP-a0002"
+              title: "Child work item"
+              state: "open"
+              priority: "P2"
+              author: "alice"
+              parent: "APP-a0001"
+              created_at: "2026-12-01T09:05:00.000Z"
+      env: {}
+    when:
+      invocation:
+        argv:
+          - "nitpicking"
+          - "workspace"
+          - "doctor"
+    then:
+      exit_status: 0
+      stderr_empty: true
+      stdout_text:
+        non_empty: true
+        valid_utf8: true
+        must_contain_substrings:
+          - "/work/repo/.np"
+        must_not_contain_substrings:
+          - "workspace_integrity"
+          - "dangling_parent"
+          - "priority_inversion"
+          - "stale_deferred"
+        must_cover_topics:
+          - "displays the canonical inspected workspace path /work/repo/.np"
+          - "unambiguously conveys healthy status with zero findings in implementation-defined form"
+      observable_workspace:
+        path: "/work/repo/.np"
+        unchanged: true
+    because: "NTPK-WS-002 walks upward to /work/repo/.np and invokes core.Diagnose read-only; because zero integrity, graph_health, or lifecycle_hygiene findings exist, NTPK-WS-003 exits 0 reporting /work/repo/.np and healthy status."
+
+  - id: workspace-doctor-findings-ordered-reference-time-floored-and-fixable
+    summary: "workspace doctor floors non-UTC RFC 3339 --reference-time to whole milliseconds, orders error/warning/info findings deterministically, reflects core.Diagnose fixable status without masking it, and exits 0."
+    illustrates:
+      - NTPK-WS-002
+      - NTPK-WS-003
+      - NTPK-CLI-009
+      - NTPK-IO-002
+      - NTPK-IO-004
+      - NTPK-IO-007
+    given:
+      cwd: "/work/repo"
+      workspaces:
+        - path: "/work/repo/.np"
+          prefix: "APP"
+          tickets:
+            - id: "APP-a0001"
+              title: "Ticket with deleted parent"
+              state: "open"
+              priority: "P2"
+              author: "alice"
+              parent: "APP-de101"
+              created_at: "2026-12-01T08:00:00.000Z"
+            - id: "APP-p0001"
+              title: "Lower-urgency open parent"
+              state: "open"
+              priority: "P3"
+              author: "alice"
+              parent: null
+              created_at: "2026-12-01T08:00:00.000Z"
+            - id: "APP-p0002"
+              title: "Higher-urgency open child"
+              state: "open"
+              priority: "P1"
+              author: "alice"
+              parent: "APP-p0001"
+              created_at: "2026-12-01T08:01:00.000Z"
+            - id: "APP-d0001"
+              title: "Deferred 1ms past floored 10-day cutoff"
+              state: "deferred"
+              priority: "P3"
+              author: "alice"
+              parent: null
+              created_at: "2026-12-01T07:59:59.999Z"
+            - id: "APP-d0002"
+              title: "Deferred at exact floored 10-day cutoff"
+              state: "deferred"
+              priority: "P3"
+              author: "alice"
+              parent: null
+              created_at: "2026-12-01T08:00:00.000Z"
+          deleted_tickets:
+            - id: "APP-de101"
+      env: {}
+    when:
+      invocation:
+        argv:
+          - "nitpicking"
+          - "workspace"
+          - "doctor"
+          - "--stale-deferred-days"
+          - "10"
+          - "--reference-time"
+          - "2026-12-11T02:00:00.0009-06:00"
+    then:
+      exit_status: 0
+      stderr_empty: true
+      stdout_text:
+        non_empty: true
+        valid_utf8: true
+        must_contain_substrings:
+          - "/work/repo/.np"
+          - "error"
+          - "integrity"
+          - "dangling_parent"
+          - "APP-a0001"
+          - "warning"
+          - "graph_health"
+          - "priority_inversion"
+          - "APP-p0002"
+          - "info"
+          - "lifecycle_hygiene"
+          - "stale_deferred"
+          - "APP-d0001"
+        ordered_substrings:
+          - "dangling_parent"
+          - "priority_inversion"
+          - "stale_deferred"
+        must_not_contain_substrings:
+          - "APP-d0002"
+        must_cover_topics:
+          - "displays canonical inspected workspace path /work/repo/.np"
+          - "unambiguously conveys unhealthy status with 3 findings in implementation-defined form"
+          - "reports dangling_parent (integrity, error, ticket APP-a0001) with message, why_it_matters, remediation, and conveys that dangling_parent is fixable, reflecting core.Diagnose's fixable value in implementation-defined form"
+          - "reports priority_inversion (graph_health, warning, child ticket APP-p0002) with message, why_it_matters, remediation, and conveys whether priority_inversion is fixable in implementation-defined form reflecting core.Diagnose without masking it (not fixable under the minimum CORE-DIAG-003 fix set, or fixable if core exposes an optional automated fix for this check)"
+          - "reports stale_deferred (lifecycle_hygiene, info, ticket APP-d0001 only) with message, why_it_matters, remediation, and conveys whether stale_deferred is fixable in implementation-defined form reflecting core.Diagnose without masking it (not fixable under the minimum CORE-DIAG-003 fix set, or fixable if core exposes an optional automated fix for this check)"
+      observable_workspace:
+        path: "/work/repo/.np"
+        unchanged: true
+    because: "NTPK-IO-007 converts 2026-12-11T02:00:00.0009-06:00 to UTC 2026-12-11T08:00:00.0009Z and floors toward 1970-01-01T00:00:00Z to 2026-12-11T08:00:00.000Z, yielding a 10-day cutoff of 2026-12-01T08:00:00.000Z: each deferred ticket's sole operation wall_time is its created_at, so APP-d0001 (07:59:59.999Z) is strictly older and flagged stale_deferred, whereas APP-d0002 (08:00:00.000Z) equals the floored cutoff and is excluded (distinguishing flooring from rounding up or sub-millisecond comparison). NTPK-WS-003 orders findings by severity rank (error > warning > info), conveys core.Diagnose's fixable status without masking it in implementation-defined human-readable form (dangling_parent fixable per CORE-DIAG-003, and core's reported status on priority_inversion and stale_deferred) even though nitpicking omits ApplyFix, mutates nothing, and exits 0."
+
+  - id: workspace-doctor-corrupted-entry-during-traversal-exits-zero
+    summary: "When upward traversal encounters a corrupted or uninitialized .np/ directory, workspace doctor diagnoses it and exits 0 with workspace_integrity instead of aborting with exit 1 or skipping to an outer workspace."
+    illustrates:
+      - NTPK-WS-002
+      - NTPK-WS-003
+      - NTPK-CLI-009
+      - NTPK-IO-002
+      - NTPK-IO-004
+    given:
+      cwd: "/work/outer/inner/src"
+      workspaces:
+        - path: "/work/outer/.np"
+          prefix: "OUT"
+          tickets: []
+      filesystem:
+        directories:
+          - "/work/outer/inner/src"
+          - "/work/outer/inner/.np"
+        files:
+          - path: "/work/outer/inner/.np/corrupt.dat"
+            content_utf8: "not a valid nitpicking workspace"
+      env: {}
+    when:
+      invocation:
+        argv:
+          - "nitpicking"
+          - "workspace"
+          - "doctor"
+    then:
+      exit_status: 0
+      stderr_empty: true
+      stdout_text:
+        non_empty: true
+        valid_utf8: true
+        must_contain_substrings:
+          - "/work/outer/inner/.np"
+          - "workspace_integrity"
+          - "integrity"
+          - "error"
+        must_not_contain_substrings:
+          - "/work/outer/.np"
+        must_cover_topics:
+          - "displays /work/outer/inner/.np as the canonical inspected path"
+          - "unambiguously conveys unhealthy status with 1 finding in implementation-defined form"
+          - "reports a single workspace_integrity finding (category integrity, severity error, conveying that it is not fixable in implementation-defined form, no affected ticket IDs) with non-empty message, why_it_matters, and remediation"
+    because: "NTPK-WS-002 item 3 passes an encountered uninitialized or corrupted .np/ directory directly to core.Diagnose rather than aborting with storage_error (exit 1) or continuing upward to /work/outer/.np, and NTPK-WS-003 exits 0 with the resulting workspace_integrity finding."
+
+  - id: workspace-doctor-explicit-missing-workspace-appends-np
+    summary: "workspace doctor with an explicit --workspace pointing to a nonexistent path without trailing /.np normalizes the inspected path by appending /.np and exits 0 with workspace_integrity."
+    illustrates:
+      - NTPK-WS-002
+      - NTPK-WS-003
+      - NTPK-CLI-005
+      - NTPK-CLI-009
+      - NTPK-IO-002
+      - NTPK-IO-004
+    given:
+      cwd: "/work/repo"
+      filesystem:
+        directories:
+          - "/work/repo"
+      env: {}
+    when:
+      invocation:
+        argv:
+          - "nitpicking"
+          - "workspace"
+          - "doctor"
+          - "--workspace"
+          - "../missing-project"
+    then:
+      exit_status: 0
+      stderr_empty: true
+      stdout_text:
+        non_empty: true
+        valid_utf8: true
+        must_contain_substrings:
+          - "/work/missing-project/.np"
+          - "workspace_integrity"
+          - "integrity"
+          - "error"
+        must_not_contain_substrings:
+          - "/work/missing-project/.np/.np"
+        must_cover_topics:
+          - "displays /work/missing-project/.np as the inspected target path"
+          - "unambiguously conveys unhealthy status with 1 finding in implementation-defined form"
+          - "reports a single workspace_integrity finding (category integrity, severity error, conveying that it is not fixable in implementation-defined form, no affected ticket IDs) with non-empty message, why_it_matters, and remediation"
+      observable_files:
+        - path: "/work/missing-project"
+          exists: false
+        - path: "/work/missing-project/.np"
+          exists: false
+    because: "NTPK-WS-002 item 2 and NTPK-WS-003 item 1 resolve relative --workspace ../missing-project against cwd (/work/repo) to /work/missing-project and append /.np because the final segment is not .np, exiting 0 with workspace_integrity without creating any directories."
+
+  - id: workspace-doctor-explicit-missing-dot-np-avoids-double-np
+    summary: "workspace doctor with an explicit --workspace pointing to a nonexistent path already ending in /.np reports that normalized path without appending a second /.np and exits 0 with workspace_integrity."
+    illustrates:
+      - NTPK-WS-002
+      - NTPK-WS-003
+      - NTPK-CLI-005
+      - NTPK-CLI-009
+      - NTPK-IO-002
+      - NTPK-IO-004
+    given:
+      cwd: "/work/repo"
+      filesystem:
+        directories:
+          - "/work/repo"
+      env: {}
+    when:
+      invocation:
+        argv:
+          - "nitpicking"
+          - "workspace"
+          - "doctor"
+          - "--workspace"
+          - "../missing-project/.np"
+    then:
+      exit_status: 0
+      stderr_empty: true
+      stdout_text:
+        non_empty: true
+        valid_utf8: true
+        must_contain_substrings:
+          - "/work/missing-project/.np"
+          - "workspace_integrity"
+          - "integrity"
+          - "error"
+        must_not_contain_substrings:
+          - "/work/missing-project/.np/.np"
+        must_cover_topics:
+          - "displays /work/missing-project/.np as the inspected target path without doubling /.np"
+          - "unambiguously conveys unhealthy status with 1 finding in implementation-defined form"
+          - "reports a single workspace_integrity finding (category integrity, severity error, conveying that it is not fixable in implementation-defined form, no affected ticket IDs) with non-empty message, why_it_matters, and remediation"
+      observable_files:
+        - path: "/work/missing-project"
+          exists: false
+        - path: "/work/missing-project/.np"
+          exists: false
+    because: "NTPK-WS-003 item 1 appends /.np only when the resolved explicit --workspace path's final segment is not already .np; therefore ../missing-project/.np resolves to /work/missing-project/.np (never /work/missing-project/.np/.np) and exits 0 with workspace_integrity."
+
+  - id: workspace-doctor-root-fallback-skips-different-prefix-workspace
+    summary: "When prefix-filtered upward traversal skips an inner different-prefix workspace and reaches the filesystem root without a match, workspace doctor reports canonical cwd and a single workspace_integrity finding without inspecting the skipped workspace."
+    illustrates:
+      - NTPK-WS-002
+      - NTPK-WS-003
+      - NTPK-CLI-005
+      - NTPK-CLI-009
+      - NTPK-IO-002
+      - NTPK-IO-004
+    given:
+      cwd: "/work/foreign-repo"
+      workspaces:
+        - path: "/work/foreign-repo/.np"
+          prefix: "OTH"
+          tickets:
+            - id: "OTH-a0001"
+              title: "Foreign ticket with dangling parent"
+              state: "open"
+              priority: "P2"
+              author: "alice"
+              parent: "OTH-de101"
+              created_at: "2026-12-01T08:00:00.000Z"
+          deleted_tickets:
+            - id: "OTH-de101"
+      env: {}
+    when:
+      invocation:
+        argv:
+          - "nitpicking"
+          - "workspace"
+          - "doctor"
+          - "--prefix"
+          - "APP"
+    then:
+      exit_status: 0
+      stderr_empty: true
+      stdout_text:
+        non_empty: true
+        valid_utf8: true
+        must_contain_substrings:
+          - "/work/foreign-repo"
+          - "workspace_integrity"
+          - "integrity"
+          - "error"
+        must_not_contain_substrings:
+          - "dangling_parent"
+          - "OTH-a0001"
+        must_cover_topics:
+          - "displays canonical cwd (/work/foreign-repo) as the inspected path rather than the skipped /work/foreign-repo/.np workspace"
+          - "unambiguously conveys unhealthy status with 1 finding in implementation-defined form"
+          - "reports a single workspace_integrity finding (category integrity, severity error, conveying that it is not fixable in implementation-defined form, no affected ticket IDs) with non-empty message, why_it_matters, and remediation"
+    because: "NTPK-WS-002 item 3 skips the readable OTH workspace during --prefix APP traversal and reaches the filesystem root without a match; instead of calling core.Diagnose(cwd) (which would erroneously inspect OTH and surface dangling_parent on OTH-a0001), NTPK-WS-002 and NTPK-WS-003 emit a single workspace_integrity finding against canonical cwd (/work/foreign-repo) and exit 0."
+
+  - id: workspace-doctor-explicit-workspace-prefix-mismatch-exits-five
+    summary: "workspace doctor with explicit --workspace and a conflicting --prefix on a readable workspace fails with prefix_mismatch (exit 5) naming expected and actual prefixes on stderr."
+    illustrates:
+      - NTPK-WS-002
+      - NTPK-WS-003
+      - NTPK-CLI-005
+      - NTPK-IO-003
+      - NTPK-IO-004
+      - NTPK-IO-005
+    given:
+      cwd: "/work/repo"
+      workspaces:
+        - path: "/work/repo/.np"
+          prefix: "APP"
+          tickets: []
+      env: {}
+    when:
+      invocation:
+        argv:
+          - "nitpicking"
+          - "workspace"
+          - "doctor"
+          - "--workspace"
+          - "/work/repo"
+          - "--prefix"
+          - "OTH"
+    then:
+      exit_status: 5
+      stdout_empty: true
+      stderr_text:
+        non_empty: true
+        valid_utf8: true
+        must_contain_substrings:
+          - "OTH"
+          - "APP"
+        must_cover_topics:
+          - "reports a prefix_mismatch naming expected prefix OTH and actual workspace prefix APP"
+    because: "NTPK-WS-002 item 2 and NTPK-WS-003 require explicit --workspace combined with a conflicting --prefix on a readable workspace to fail with prefix_mismatch (exit 5), writing nothing to stdout and naming both expected (OTH) and actual (APP) prefixes on stderr per NTPK-IO-003."

@@ -1,0 +1,1590 @@
+metadata:
+  version: "0.8.0"
+  version_date: "2026-12-08"
+  status: "Draft"
+  specification:
+    title: "Nitpicking Human-Oriented CLI (nitpicking) — Behavioral Specification"
+    location: "specs/nitpicking/SPEC.md"
+    version: "0.8.0"
+    version_date: "2026-12-08"
+
+examples:
+  - id: ready-default-order-and-label-filtering
+    summary: "ready displays matching ready leaf tickets in default ticket order while applying repeatable --label AND filtering and excluding claimed, blocked, non-leaf, and non-open tickets."
+    illustrates:
+      - NTPK-READY-001
+      - NTPK-CLI-009
+      - NTPK-CLI-011
+      - NTPK-IO-002
+      - NTPK-IO-008
+      - NTPK-IO-009
+    given:
+      cwd: "/work/repo"
+      workspaces:
+        - path: "/work/repo/.np"
+          prefix: "APP"
+          tickets:
+            - id: "APP-r0001"
+              title: "Urgent API fix"
+              state: "open"
+              priority: "P0"
+              author: "alice"
+              parent: null
+              labels:
+                Area: "api"
+                env: "Prod"
+              created_at: "2026-12-01T10:00:00.000Z"
+              claim: null
+            - id: "APP-r0002"
+              title: "Newer P1 lower ID API task"
+              state: "open"
+              priority: "P1"
+              author: "alice"
+              parent: null
+              labels:
+                area: "api"
+                ENV: "Prod"
+              created_at: "2026-12-01T09:30:00.000Z"
+              claim: null
+            - id: "APP-r0004"
+              title: "Older P1 higher ID API task"
+              state: "open"
+              priority: "P1"
+              author: "alice"
+              parent: null
+              labels:
+                area: "api"
+                env: "Prod"
+              created_at: "2026-12-01T08:00:00.000Z"
+              claim: null
+            - id: "APP-r0003"
+              title: "Middle P1 API task"
+              state: "open"
+              priority: "P1"
+              author: "alice"
+              parent: null
+              labels:
+                area: "api"
+                env: "Prod"
+              created_at: "2026-12-01T09:00:00.000Z"
+              claim: null
+            - id: "APP-x0001"
+              title: "Claimed leaf excluded"
+              state: "open"
+              priority: "P0"
+              author: "alice"
+              parent: null
+              labels:
+                area: "api"
+                env: "Prod"
+              created_at: "2026-12-01T07:00:00.000Z"
+              claim:
+                author: "agent-1"
+                token: "tok-ready-secret"
+                claimed_at: "2026-12-01T07:05:00.000Z"
+            - id: "APP-b0001"
+              title: "Unresolved blocker"
+              state: "open"
+              priority: "P2"
+              author: "alice"
+              parent: null
+              labels: {}
+              created_at: "2026-12-01T07:00:00.000Z"
+              claim: null
+            - id: "APP-x0002"
+              title: "Blocked leaf excluded"
+              state: "open"
+              priority: "P0"
+              author: "alice"
+              parent: null
+              blocked_by: ["APP-b0001"]
+              labels:
+                area: "api"
+                env: "Prod"
+              created_at: "2026-12-01T07:01:00.000Z"
+              claim: null
+            - id: "APP-x0003"
+              title: "Parent non-leaf excluded"
+              state: "open"
+              priority: "P0"
+              author: "alice"
+              parent: null
+              labels:
+                area: "api"
+                env: "Prod"
+              created_at: "2026-12-01T07:02:00.000Z"
+              claim: null
+            - id: "APP-c0001"
+              title: "Deferred child excluded"
+              state: "deferred"
+              priority: "P0"
+              author: "alice"
+              parent: "APP-x0003"
+              labels:
+                area: "api"
+                env: "Prod"
+              created_at: "2026-12-01T07:03:00.000Z"
+              claim: null
+            - id: "APP-x0004"
+              title: "Closed leaf excluded"
+              state: "closed"
+              priority: "P0"
+              author: "alice"
+              parent: null
+              labels:
+                area: "api"
+                env: "Prod"
+              created_at: "2026-12-01T07:04:00.000Z"
+              claim: null
+            - id: "APP-x0005"
+              title: "Wrong value case excluded"
+              state: "open"
+              priority: "P0"
+              author: "alice"
+              parent: null
+              labels:
+                area: "api"
+                env: "prod"
+              created_at: "2026-12-01T07:05:00.000Z"
+              claim: null
+            - id: "APP-x0006"
+              title: "Missing area label excluded"
+              state: "open"
+              priority: "P0"
+              author: "alice"
+              parent: null
+              labels:
+                env: "Prod"
+              created_at: "2026-12-01T07:06:00.000Z"
+              claim: null
+      env: {}
+    when:
+      invocation:
+        argv:
+          - "nitpicking"
+          - "ready"
+          - "--label"
+          - "AREA:*"
+          - "--label"
+          - "Env:Prod"
+    then:
+      exit_status: 0
+      stderr_empty: true
+      stdout_text:
+        non_empty: true
+        valid_utf8: true
+        ordered_substrings:
+          - "APP-r0001"
+          - "APP-r0002"
+          - "APP-r0003"
+          - "APP-r0004"
+        must_contain_substrings:
+          - "APP-r0001"
+          - "P0"
+          - "Urgent API fix"
+          - "APP-r0002"
+          - "P1"
+          - "Newer P1 lower ID API task"
+          - "APP-r0003"
+          - "Middle P1 API task"
+          - "APP-r0004"
+          - "Older P1 higher ID API task"
+        must_not_contain_substrings:
+          - "APP-x0001"
+          - "APP-b0001"
+          - "APP-x0002"
+          - "APP-x0003"
+          - "APP-c0001"
+          - "APP-x0004"
+          - "APP-x0005"
+          - "APP-x0006"
+          - "tok-ready-secret"
+    because: "NTPK-READY-001 combines repeatable --label filters with AND semantics (ASCII case-insensitive key matching for AREA:* and Env:Prod, exact case-sensitive value matching excluding env:prod on APP-x0005), excludes claimed (APP-x0001), blocked (APP-x0002), non-leaf (APP-x0003), and non-open (APP-c0001, APP-x0004) tickets, orders the four ready matches strictly by priority P0 before P1, then canonical ticket_id ascending ignoring created_at (APP-r0002 < APP-r0003 < APP-r0004 despite APP-r0002 being newest and APP-r0004 oldest), and omits tok-ready-secret per NTPK-IO-008."
+
+  - id: ready-empty-queue-exits-zero
+    summary: "ready exits 0 with empty stderr and displays zero ticket IDs when no ready tickets exist."
+    illustrates:
+      - NTPK-READY-001
+      - NTPK-IO-002
+      - NTPK-IO-004
+      - NTPK-IO-008
+    given:
+      cwd: "/work/repo"
+      workspaces:
+        - path: "/work/repo/.np"
+          prefix: "APP"
+          tickets:
+            - id: "APP-c0001"
+              title: "Claimed open leaf"
+              state: "open"
+              priority: "P1"
+              author: "alice"
+              parent: null
+              created_at: "2026-12-01T09:00:00.000Z"
+              claim:
+                author: "agent-1"
+                token: "tok-empty-ready-secret"
+                claimed_at: "2026-12-01T09:05:00.000Z"
+            - id: "APP-d0001"
+              title: "Deferred leaf"
+              state: "deferred"
+              priority: "P2"
+              author: "alice"
+              parent: null
+              created_at: "2026-12-01T09:10:00.000Z"
+              claim: null
+      env: {}
+    when:
+      invocation:
+        argv: ["nitpicking", "ready"]
+    then:
+      exit_status: 0
+      stderr_empty: true
+      stdout_text:
+        valid_utf8: true
+        must_not_contain_substrings:
+          - "APP-c0001"
+          - "APP-d0001"
+          - "tok-empty-ready-secret"
+    because: "NTPK-READY-001 item 2 and NTPK-IO-004 treat an empty ready queue as a normal exit-0 result with empty stderr and zero ticket IDs on stdout (exact empty-queue prose wording is implementation-defined under SHOULD)."
+
+  - id: query-list-composable-filters-and-created-by-independence
+    summary: "query list combines repeatable --state (OR), repeatable --priority accepting p0/1 forms (OR), repeatable --label (AND), --unclaimed, --not-ready, and --created-by independently of NP_AUTHOR and --author."
+    illustrates:
+      - NTPK-QUERY-001
+      - NTPK-CLI-006
+      - NTPK-CLI-009
+      - NTPK-CLI-011
+      - NTPK-IO-002
+      - NTPK-IO-008
+      - NTPK-IO-009
+    given:
+      cwd: "/work/repo"
+      workspaces:
+        - path: "/work/repo/.np"
+          prefix: "APP"
+          tickets:
+            - id: "APP-a0001"
+              title: "Deferred P0 CLI core"
+              state: "deferred"
+              priority: "P0"
+              author: "alice"
+              parent: null
+              labels:
+                area: "cli"
+                tier: "core"
+              created_at: "2026-12-01T10:00:00.000Z"
+              claim: null
+            - id: "APP-a0002"
+              title: "Blocked P1 CLI core"
+              state: "open"
+              priority: "P1"
+              author: "alice"
+              parent: null
+              blocked_by: ["APP-b0001"]
+              labels:
+                Area: "cli"
+                TIER: "core"
+              created_at: "2026-12-01T08:00:00.000Z"
+              claim: null
+            - id: "APP-b0001"
+              title: "Open blocker"
+              state: "open"
+              priority: "P3"
+              author: "bob"
+              parent: null
+              labels: {}
+              created_at: "2026-12-01T07:00:00.000Z"
+              claim: null
+            - id: "APP-x0001"
+              title: "Ready ticket excluded"
+              state: "open"
+              priority: "P0"
+              author: "alice"
+              parent: null
+              labels:
+                area: "cli"
+                tier: "core"
+              created_at: "2026-12-01T07:30:00.000Z"
+              claim: null
+            - id: "APP-x0002"
+              title: "Claimed ticket excluded"
+              state: "deferred"
+              priority: "P0"
+              author: "alice"
+              parent: null
+              labels:
+                area: "cli"
+                tier: "core"
+              created_at: "2026-12-01T07:31:00.000Z"
+              claim:
+                author: "agent-2"
+                token: "tok-list-secret"
+                claimed_at: "2026-12-01T07:35:00.000Z"
+            - id: "APP-x0003"
+              title: "Closed state excluded"
+              state: "closed"
+              priority: "P0"
+              author: "alice"
+              parent: null
+              labels:
+                area: "cli"
+                tier: "core"
+              created_at: "2026-12-01T07:32:00.000Z"
+              claim: null
+            - id: "APP-x0004"
+              title: "P2 priority excluded"
+              state: "deferred"
+              priority: "P2"
+              author: "alice"
+              parent: null
+              labels:
+                area: "cli"
+                tier: "core"
+              created_at: "2026-12-01T07:33:00.000Z"
+              claim: null
+            - id: "APP-x0005"
+              title: "Bob creator excluded"
+              state: "deferred"
+              priority: "P0"
+              author: "bob"
+              parent: null
+              labels:
+                area: "cli"
+                tier: "core"
+              created_at: "2026-12-01T07:34:00.000Z"
+              claim: null
+            - id: "APP-x0006"
+              title: "Missing tier label excluded"
+              state: "deferred"
+              priority: "P0"
+              author: "alice"
+              parent: null
+              labels:
+                area: "cli"
+              created_at: "2026-12-01T07:35:00.000Z"
+              claim: null
+      env:
+        NP_AUTHOR: "bob"
+    when:
+      invocation:
+        argv:
+          - "nitpicking"
+          - "query"
+          - "list"
+          - "--state"
+          - "open"
+          - "--state"
+          - "deferred"
+          - "--priority"
+          - "p0"
+          - "--priority"
+          - "1"
+          - "--label"
+          - "area:cli"
+          - "--label"
+          - "tier:*"
+          - "--unclaimed"
+          - "--not-ready"
+          - "--created-by"
+          - "alice"
+          - "--author"
+          - "carol"
+    then:
+      exit_status: 0
+      stderr_empty: true
+      stdout_text:
+        non_empty: true
+        valid_utf8: true
+        ordered_substrings:
+          - "APP-a0001"
+          - "APP-a0002"
+        must_contain_substrings:
+          - "APP-a0001"
+          - "P0"
+          - "deferred"
+          - "Deferred P0 CLI core"
+          - "APP-a0002"
+          - "P1"
+          - "open"
+          - "Blocked P1 CLI core"
+        must_cover_topics:
+          - "conveys readiness status (not ready) and claimed status (unclaimed) in implementation-defined form for both APP-a0001 and APP-a0002"
+        must_not_contain_substrings:
+          - "APP-b0001"
+          - "APP-x0001"
+          - "APP-x0002"
+          - "APP-x0003"
+          - "APP-x0004"
+          - "APP-x0005"
+          - "APP-x0006"
+          - "tok-list-secret"
+    because: "NTPK-QUERY-001 combines distinct filter dimensions and repeated --label flags with AND semantics while evaluating repeated --state (open OR deferred) and repeated --priority (p0 canonicalized to P0 OR 1 canonicalized to P1) as set membership; --created-by alice filters strictly on creating author while NTPK-CLI-006 ignores NP_AUTHOR=bob and --author carol; results render in default ticket order (P0 APP-a0001 before P1 APP-a0002) with required fields and zero claim_token leakage."
+
+  - id: query-list-root-excludes-dangling-parent
+    summary: "query list --root returns only tickets with parent null and excludes tickets retaining a dangling parent."
+    illustrates:
+      - NTPK-QUERY-001
+      - NTPK-CLI-009
+      - NTPK-IO-002
+    given:
+      cwd: "/work/repo"
+      workspaces:
+        - path: "/work/repo/.np"
+          prefix: "APP"
+          tickets:
+            - id: "APP-r0001"
+              title: "True root ticket"
+              state: "open"
+              priority: "P1"
+              author: "alice"
+              parent: null
+              created_at: "2026-12-01T09:00:00.000Z"
+              claim: null
+            - id: "APP-d0001"
+              title: "Dangling parent ticket"
+              state: "open"
+              priority: "P0"
+              author: "alice"
+              parent: "APP-z9999"
+              created_at: "2026-12-01T08:00:00.000Z"
+              claim: null
+            - id: "APP-c0001"
+              title: "Direct child ticket"
+              state: "open"
+              priority: "P0"
+              author: "alice"
+              parent: "APP-r0001"
+              created_at: "2026-12-01T09:05:00.000Z"
+              claim: null
+          deleted_tickets:
+            - id: "APP-z9999"
+      env: {}
+    when:
+      invocation:
+        argv: ["nitpicking", "query", "list", "--root"]
+    then:
+      exit_status: 0
+      stderr_empty: true
+      stdout_text:
+        non_empty: true
+        valid_utf8: true
+        must_contain_substrings:
+          - "APP-r0001"
+          - "P1"
+          - "open"
+          - "True root ticket"
+        must_cover_topics:
+          - "conveys readiness status (not ready, because open child APP-c0001 exists) and claimed status (unclaimed) in implementation-defined form for APP-r0001"
+        must_not_contain_substrings:
+          - "APP-d0001"
+          - "APP-c0001"
+          - "APP-z9999"
+    because: "NTPK-QUERY-001 item 4 defines --root strictly as tickets whose parent is absent (null), explicitly excluding both normal child APP-c0001 and dangling-parent ticket APP-d0001 whose parent points to deleted APP-z9999."
+
+  - id: query-list-parent-deleted-id-returns-empty
+    summary: "query list --parent with a valid same-prefix deleted or unknown ticket ID exits 0 with zero matches instead of not_found."
+    illustrates:
+      - NTPK-QUERY-001
+      - NTPK-CLI-007
+      - NTPK-IO-002
+      - NTPK-IO-004
+    given:
+      cwd: "/work/repo"
+      workspaces:
+        - path: "/work/repo/.np"
+          prefix: "APP"
+          tickets:
+            - id: "APP-r0001"
+              title: "Root ticket"
+              state: "open"
+              priority: "P1"
+              author: "alice"
+              parent: null
+              created_at: "2026-12-01T09:00:00.000Z"
+              claim: null
+            - id: "APP-d0001"
+              title: "Ticket retaining deleted parent"
+              state: "open"
+              priority: "P2"
+              author: "alice"
+              parent: "APP-z9999"
+              created_at: "2026-12-01T09:05:00.000Z"
+              claim: null
+          deleted_tickets:
+            - id: "APP-z9999"
+      env: {}
+    when:
+      invocation:
+        argv: ["nitpicking", "query", "list", "--parent", "APP-z9999"]
+    then:
+      exit_status: 0
+      stderr_empty: true
+      stdout_text:
+        valid_utf8: true
+        must_not_contain_substrings:
+          - "APP-r0001"
+          - "APP-d0001"
+          - "APP-z9999"
+    because: "NTPK-QUERY-001 item 4 delegates to core.ListTickets (CORE-QUERY-002), where a valid same-prefix deleted or unknown --parent ID returns zero matches with exit 0 rather than failing with not_found (exit 3), and never returns APP-d0001 even though APP-d0001 retains deleted APP-z9999 as a dangling parent."
+
+  - id: query-list-mutually-exclusive-flags-rejected
+    summary: "Passing mutually exclusive filter flags (--parent with --root) to query list fails with validation_error (exit 2) before workspace discovery."
+    illustrates:
+      - NTPK-QUERY-001
+      - NTPK-IO-003
+      - NTPK-IO-004
+      - NTPK-IO-005
+    given:
+      cwd: "/work/no-workspace"
+      workspaces: []
+      env: {}
+    when:
+      invocation:
+        argv: ["nitpicking", "query", "list", "--parent", "APP-a0001", "--root"]
+    then:
+      exit_status: 2
+      stdout_empty: true
+      stderr_text:
+        non_empty: true
+        valid_utf8: true
+        must_cover_topics:
+          - "explains that --parent and --root are mutually exclusive"
+    because: "NTPK-QUERY-001 items 4–6 make --parent/--root, --claimed/--unclaimed, and --ready/--not-ready mutually exclusive, and NTPK-IO-005 step 1 rejects mutually exclusive flags with validation_error (exit 2) prior to workspace discovery (even when no .np/ workspace exists)."
+
+  - id: query-tally-populated-distinguishes-total-and-open-claimed
+    summary: "query tally reports total, state, ready, total claimed across all states, and non-zero reasons_not_ready counts while clearly distinguishing total claimed from claimed open tickets and omitting secret claim tokens."
+    illustrates:
+      - NTPK-QUERY-002
+      - NTPK-CLI-007
+      - NTPK-CLI-009
+      - NTPK-IO-002
+      - NTPK-IO-004
+      - NTPK-IO-008
+    given:
+      cwd: "/work/repo/sub"
+      filesystem:
+        directories:
+          - "/work/repo/sub"
+      workspaces:
+        - path: "/work/repo/.np"
+          prefix: "APP"
+          tickets:
+            - id: "APP-a0001"
+              title: "Ready root leaf"
+              state: "open"
+              priority: "P2"
+              author: "alice"
+              parent: null
+              created_at: "2026-12-01T08:00:00.000Z"
+            - id: "APP-a0002"
+              title: "Claimed and blocked open leaf"
+              state: "open"
+              priority: "P1"
+              author: "alice"
+              parent: null
+              blocked_by:
+                - "APP-a0001"
+              created_at: "2026-12-01T08:01:00.000Z"
+              claim:
+                author: "agent-open"
+                token: "tok-secret-open-1"
+                claimed_at: "2026-12-01T09:00:00.000Z"
+            - id: "APP-a0003"
+              title: "Open parent with all-closed child"
+              state: "open"
+              priority: "P2"
+              author: "alice"
+              parent: null
+              created_at: "2026-12-01T08:02:00.000Z"
+            - id: "APP-a0004"
+              title: "Claimed closed child"
+              state: "closed"
+              priority: "P2"
+              author: "alice"
+              parent: "APP-a0003"
+              created_at: "2026-12-01T08:03:00.000Z"
+              claim:
+                author: "agent-closed"
+                token: "tok-secret-closed-2"
+                claimed_at: "2026-12-01T09:01:00.000Z"
+            - id: "APP-a0005"
+              title: "Claimed deferred ticket"
+              state: "deferred"
+              priority: "P3"
+              author: "alice"
+              parent: null
+              created_at: "2026-12-01T08:04:00.000Z"
+              claim:
+                author: "agent-deferred"
+                token: "tok-secret-deferred-3"
+                claimed_at: "2026-12-01T09:02:00.000Z"
+            - id: "APP-a0006"
+              title: "Unclaimed closed ticket"
+              state: "closed"
+              priority: "P3"
+              author: "alice"
+              parent: null
+              created_at: "2026-12-01T08:05:00.000Z"
+            - id: "APP-a0007"
+              title: "Open parent with open child"
+              state: "open"
+              priority: "P2"
+              author: "alice"
+              parent: null
+              created_at: "2026-12-01T08:06:00.000Z"
+            - id: "APP-a0008"
+              title: "Ready open child leaf"
+              state: "open"
+              priority: "P2"
+              author: "alice"
+              parent: "APP-a0007"
+              created_at: "2026-12-01T08:07:00.000Z"
+          deleted_tickets:
+            - id: "APP-de101"
+      env: {}
+    when:
+      invocation:
+        argv:
+          - "nitpicking"
+          - "query"
+          - "tally"
+    then:
+      exit_status: 0
+      stderr_empty: true
+      stdout_text:
+        non_empty: true
+        valid_utf8: true
+        must_contain_substrings:
+          - "8"
+          - "5"
+          - "3"
+          - "2"
+          - "1"
+          - "open"
+          - "deferred"
+          - "closed"
+          - "claimed"
+          - "blocked"
+          - "descendants_open"
+          - "descendants_closed"
+        must_not_contain_substrings:
+          - "tok-secret-open-1"
+          - "tok-secret-closed-2"
+          - "tok-secret-deferred-3"
+        must_cover_topics:
+          - "reports total non-deleted ticket count of 8 (excluding deleted ticket APP-de101)"
+          - "reports state counts open=5, deferred=1, closed=2"
+          - "reports ready count of 2 (APP-a0001 and APP-a0008)"
+          - "reports total claimed count across all states equal to 3 (APP-a0002 open, APP-a0004 closed, APP-a0005 deferred)"
+          - "reports every non-zero reasons_not_ready token with its exact count: claimed=1, blocked=1, descendants_open=1, descendants_closed=1, deferred=1, closed=2"
+          - "clearly distinguishes total claimed across all states (3) from reasons_not_ready claimed for open tickets only (1)"
+    because: "NTPK-QUERY-002 delegates to core.GetTally (CORE-QUERY-013), counting only the 8 non-deleted tickets (5 open, 1 deferred, 2 closed; 2 ready). Total claimed spans all states (3), whereas reasons_not_ready claimed counts only claimed open tickets (1, APP-a0002, which also counts under blocked because CORE-READY-003 evaluates all conditions simultaneously). Zero-count reasons_not_ready tokens may optionally be displayed as 0, and secret claim tokens are omitted per NTPK-IO-008."
+
+  - id: query-tally-empty-workspace-zero-counts
+    summary: "query tally on an initialized empty workspace exits 0 and displays zero counts cleanly."
+    illustrates:
+      - NTPK-QUERY-002
+      - NTPK-CLI-007
+      - NTPK-CLI-009
+      - NTPK-IO-002
+      - NTPK-IO-004
+    given:
+      cwd: "/work/empty-repo/src"
+      filesystem:
+        directories:
+          - "/work/empty-repo/src"
+      workspaces:
+        - path: "/work/empty-repo/.np"
+          prefix: "EMP"
+          tickets: []
+      env: {}
+    when:
+      invocation:
+        argv:
+          - "nitpicking"
+          - "query"
+          - "tally"
+    then:
+      exit_status: 0
+      stderr_empty: true
+      stdout_text:
+        non_empty: true
+        valid_utf8: true
+        must_contain_substrings:
+          - "0"
+          - "open"
+          - "deferred"
+          - "closed"
+        must_cover_topics:
+          - "reports total ticket count of 0"
+          - "reports open=0, deferred=0, and closed=0"
+          - "reports ready count of 0 and total claimed count of 0"
+          - "reports no non-zero reasons_not_ready counts (zero-count tokens may be omitted or shown with 0)"
+    because: "NTPK-QUERY-002 resolves /work/empty-repo/.np via upward discovery and renders a clean zero-count summary on stdout with exit 0 and empty stderr."
+
+  - id: ticket-show-complete-detail-claimed-blocked-parent
+    summary: "ticket show displays complete fields, ASCII case-folded sorted labels, simultaneous canonical reasons_not_ready, non-secret claim info omitting claim_token, distinguished active relationships omitting deleted targets, and chronological comments."
+    illustrates:
+      - NTPK-TICKET-001
+      - NTPK-CLI-009
+      - NTPK-IO-002
+      - NTPK-IO-006
+      - NTPK-IO-007
+      - NTPK-IO-008
+    given:
+      cwd: "/work/repo"
+      workspaces:
+        - path: "/work/repo/.np"
+          prefix: "APP"
+          tickets:
+            - id: "APP-p0001"
+              title: "Parent workstream"
+              state: "open"
+              priority: "P1"
+              author: "alice"
+              parent: null
+              created_at: "2026-12-01T07:00:00.000Z"
+              claim: null
+            - id: "APP-b0001"
+              title: "Open blocker"
+              state: "open"
+              priority: "P2"
+              author: "alice"
+              parent: null
+              created_at: "2026-12-01T07:10:00.000Z"
+              claim: null
+            - id: "APP-b0002"
+              title: "Deferred blocker"
+              state: "deferred"
+              priority: "P2"
+              author: "alice"
+              parent: null
+              created_at: "2026-12-01T07:11:00.000Z"
+              claim: null
+            - id: "APP-m0001"
+              title: "Refactor session store"
+              description: "Replace in-memory map with durable store."
+              acceptance_criteria: "All integration tests pass without flakiness."
+              state: "open"
+              priority: "P1"
+              author: "alice"
+              parent: "APP-p0001"
+              labels:
+                Zeta: "v3"
+                alpha: "v1"
+                Beta: "v2"
+              blocked_by: ["APP-b0002", "APP-b0001", "APP-z0002"]
+              related_to: ["APP-k0002", "APP-k0001", "APP-z0004"]
+              created_at: "2026-12-01T08:00:00.000Z"
+              claim:
+                author: "agent-42"
+                token: "tok-show-secret-99"
+                claimed_at: "2026-12-01T09:15:00.000Z"
+              comments:
+                - comment_id: "APP-m0001-c000001"
+                  author: "bob"
+                  body: "First note from bob"
+                  created_at: "2026-12-01T08:30:00.000Z"
+                - comment_id: "APP-m0001-c000002"
+                  author: "carol"
+                  body: "Second note from carol"
+                  created_at: "2026-12-01T09:00:00.000Z"
+            - id: "APP-c0001"
+              title: "Open child task"
+              state: "open"
+              priority: "P2"
+              author: "alice"
+              parent: "APP-m0001"
+              created_at: "2026-12-01T08:05:00.000Z"
+              claim: null
+            - id: "APP-c0002"
+              title: "Closed child task"
+              state: "closed"
+              priority: "P2"
+              author: "alice"
+              parent: "APP-m0001"
+              created_at: "2026-12-01T08:06:00.000Z"
+              claim: null
+            - id: "APP-d0001"
+              title: "Downstream blocked ticket one"
+              state: "open"
+              priority: "P2"
+              author: "alice"
+              parent: null
+              blocked_by: ["APP-m0001"]
+              created_at: "2026-12-01T08:10:00.000Z"
+              claim: null
+            - id: "APP-d0002"
+              title: "Downstream blocked ticket two"
+              state: "open"
+              priority: "P2"
+              author: "alice"
+              parent: null
+              blocked_by: ["APP-m0001"]
+              created_at: "2026-12-01T08:11:00.000Z"
+              claim: null
+            - id: "APP-k0001"
+              title: "Related ticket one"
+              state: "open"
+              priority: "P3"
+              author: "alice"
+              parent: null
+              related_to: ["APP-m0001"]
+              created_at: "2026-12-01T08:12:00.000Z"
+              claim: null
+            - id: "APP-k0002"
+              title: "Related ticket two"
+              state: "open"
+              priority: "P3"
+              author: "alice"
+              parent: null
+              related_to: ["APP-m0001"]
+              created_at: "2026-12-01T08:13:00.000Z"
+              claim: null
+          deleted_tickets:
+            - id: "APP-z0001"
+              prior_parent: "APP-m0001"
+            - id: "APP-z0002"
+            - id: "APP-z0003"
+              prior_blocked_by: ["APP-m0001"]
+            - id: "APP-z0004"
+      env: {}
+    when:
+      invocation:
+        argv: ["nitpicking", "ticket", "show", "APP-m0001"]
+    then:
+      exit_status: 0
+      stderr_empty: true
+      stdout_text:
+        non_empty: true
+        valid_utf8: true
+        ordered_substrings:
+          - "claimed"
+          - "blocked"
+          - "descendants_open"
+        must_contain_substrings:
+          - "APP-m0001"
+          - "Refactor session store"
+          - "P1"
+          - "open"
+          - "alice"
+          - "Replace in-memory map with durable store."
+          - "All integration tests pass without flakiness."
+          - "APP-p0001"
+          - "alpha:v1"
+          - "Beta:v2"
+          - "Zeta:v3"
+          - "claimed"
+          - "blocked"
+          - "descendants_open"
+          - "agent-42"
+          - "blocked_by"
+          - "APP-b0001"
+          - "APP-b0002"
+          - "blocks"
+          - "APP-d0001"
+          - "APP-d0002"
+          - "related_to"
+          - "APP-k0001"
+          - "APP-k0002"
+          - "APP-m0001-c000001"
+          - "bob"
+          - "APP-m0001-c000002"
+          - "carol"
+        must_cover_topics:
+          - "displays created_at reflecting the stored whole-millisecond UTC instant (2026-12-01T08:00:00.000Z) in implementation-defined human-readable format"
+          - "displays child_count equal to 2 (counting direct non-deleted children APP-c0001 and APP-c0002 while excluding deleted APP-z0001)"
+          - "orders labels by lowercase ASCII case-folded key ascending while preserving stored casing: alpha:v1, then Beta:v2, then Zeta:v3"
+          - "conveys that the ticket is not ready (in implementation-defined form) with all three simultaneous reasons_not_ready in canonical CORE-READY-003 order: claimed, blocked, descendants_open"
+          - "conveys claimed status (in implementation-defined form) with claim_author agent-42 and claimed_at reflecting the stored whole-millisecond UTC instant (2026-12-01T09:15:00.000Z) in implementation-defined human-readable format"
+          - "distinguishes blocked_by (APP-b0001 before APP-b0002), blocks (APP-d0001 before APP-d0002), and related_to (APP-k0001 before APP-k0002) by relationship type"
+          - "displays comment summaries in chronological order — APP-m0001-c000001 (bob) before APP-m0001-c000002 (carol) — with each comment's canonical comment_id, author, and timestamp reflecting its stored whole-millisecond UTC instant (2026-12-01T08:30:00.000Z and 2026-12-01T09:00:00.000Z) while omitting comment bodies by default"
+        must_not_contain_substrings:
+          - "tok-show-secret-99"
+          - "APP-z0001"
+          - "APP-z0002"
+          - "APP-z0003"
+          - "APP-z0004"
+          - "First note from bob"
+          - "Second note from carol"
+    because: "NTPK-TICKET-001 emits every current field from core.GetTicket: child_count excludes deleted APP-z0001 (2); labels sort by lowercase ASCII case-folded key (alpha, Beta, Zeta) while preserving verbatim casing (NTPK-IO-006); readiness conveys not-ready status and lists claimed, blocked, and descendants_open simultaneously in CORE-READY-003 order; active claim metadata shows agent-42 and claimed_at while omitting tok-show-secret-99 (NTPK-IO-008); relationships separate blocked_by, blocks, and related_to in ascending canonical ID order while omitting deleted targets; and comments appear chronologically with canonical comment_id, author, and timestamp while omitting bodies unless --include-comments is supplied (NTPK-IO-007)."
+
+  - id: ticket-show-include-comments-displays-bodies
+    summary: "ticket show --include-comments displays canonical comment_ids, authors, timestamps, and full comment bodies in chronological order."
+    illustrates:
+      - NTPK-TICKET-001
+      - NTPK-CLI-011
+      - NTPK-IO-007
+    given:
+      cwd: "/work/repo"
+      workspaces:
+        - path: "/work/repo/.np"
+          prefix: "APP"
+          tickets:
+            - id: "APP-m0001"
+              title: "Refactor session store"
+              state: "open"
+              priority: "P1"
+              author: "alice"
+              created_at: "2026-12-01T08:00:00.000Z"
+              comments:
+                - comment_id: "APP-m0001-c000001"
+                  author: "bob"
+                  body: "First note from bob"
+                  created_at: "2026-12-01T08:30:00.000Z"
+                - comment_id: "APP-m0001-c000002"
+                  author: "carol"
+                  body: "Second note from carol"
+                  created_at: "2026-12-01T09:00:00.000Z"
+      env: {}
+    when:
+      invocation:
+        argv: ["nitpicking", "ticket", "show", "APP-m0001", "--include-comments"]
+    then:
+      exit_status: 0
+      stderr_empty: true
+      stdout_text:
+        non_empty: true
+        valid_utf8: true
+        ordered_substrings:
+          - "APP-m0001-c000001"
+          - "First note from bob"
+          - "APP-m0001-c000002"
+          - "Second note from carol"
+        must_contain_substrings:
+          - "APP-m0001"
+          - "APP-m0001-c000001"
+          - "bob"
+          - "First note from bob"
+          - "APP-m0001-c000002"
+          - "carol"
+          - "Second note from carol"
+        must_cover_topics:
+          - "displays comment bodies alongside canonical comment_id, author, and timestamp for each comment in chronological order"
+    because: "NTPK-TICKET-001 includes each comment's body alongside comment_id, author, and created_at in chronological order when --include-comments is supplied."
+
+  - id: ticket-show-deleted-ticket-not-found
+    summary: "ticket show on a deleted (or missing) ticket fails with not_found (exit 3) and empty stdout."
+    illustrates:
+      - NTPK-TICKET-001
+      - NTPK-IO-003
+      - NTPK-IO-004
+      - NTPK-IO-005
+    given:
+      cwd: "/work/repo"
+      workspaces:
+        - path: "/work/repo/.np"
+          prefix: "APP"
+          tickets:
+            - id: "APP-a0001"
+              title: "Existing ticket"
+              state: "open"
+              priority: "P2"
+              author: "alice"
+              parent: null
+              created_at: "2026-12-01T08:00:00.000Z"
+              claim: null
+          deleted_tickets:
+            - id: "APP-d9999"
+      env: {}
+    when:
+      invocation:
+        argv: ["nitpicking", "ticket", "show", "APP-d9999"]
+    then:
+      exit_status: 3
+      stdout_empty: true
+      stderr_text:
+        non_empty: true
+        valid_utf8: true
+        must_cover_topics:
+          - "reports that ticket APP-d9999 was not found"
+    because: "NTPK-TICKET-001 delegates to core.GetTicket, which treats permanently deleted tickets identically to non-existent tickets and fails with not_found (exit 3), emitting nothing to stdout and a human-readable error message to stderr (NTPK-IO-003)."
+
+  - id: rel-tree-default-compact-siblings
+    summary: "rel tree defaults --expand to target, displaying ancestry, focused marker, descendants in default ticket order, and compact sibling summaries with child_count."
+    illustrates:
+      - NTPK-REL-001
+      - NTPK-CLI-009
+      - NTPK-IO-002
+      - NTPK-IO-009
+    given:
+      cwd: "/work/repo"
+      workspaces:
+        - path: "/work/repo/.np"
+          prefix: "APP"
+          tickets:
+            - id: "APP-r0001"
+              title: "Platform root"
+              state: "open"
+              priority: "P1"
+              author: "alice"
+              parent: null
+              created_at: "2026-12-01T08:00:00.000Z"
+              claim: null
+            - id: "APP-r0002"
+              title: "Unrelated root"
+              state: "open"
+              priority: "P0"
+              author: "alice"
+              parent: null
+              created_at: "2026-12-01T07:50:00.000Z"
+              claim: null
+            - id: "APP-s0001"
+              title: "Earlier sibling branch"
+              state: "open"
+              priority: "P0"
+              author: "alice"
+              parent: "APP-r0001"
+              created_at: "2026-12-01T08:10:00.000Z"
+              claim: null
+            - id: "APP-s0002"
+              title: "Hidden sibling child one"
+              state: "open"
+              priority: "P1"
+              author: "alice"
+              parent: "APP-s0001"
+              created_at: "2026-12-01T08:11:00.000Z"
+              claim: null
+            - id: "APP-s0003"
+              title: "Hidden sibling child two"
+              state: "closed"
+              priority: "P2"
+              author: "alice"
+              parent: "APP-s0001"
+              created_at: "2026-12-01T08:12:00.000Z"
+              claim: null
+            - id: "APP-f0001"
+              title: "Focused subsystem"
+              state: "open"
+              priority: "P1"
+              author: "alice"
+              parent: "APP-r0001"
+              created_at: "2026-12-01T08:20:00.000Z"
+              claim: null
+            - id: "APP-c0002"
+              title: "Deferred child"
+              state: "deferred"
+              priority: "P2"
+              author: "alice"
+              parent: "APP-f0001"
+              created_at: "2026-12-01T08:30:00.000Z"
+              claim: null
+            - id: "APP-c0001"
+              title: "High priority child"
+              state: "open"
+              priority: "P0"
+              author: "alice"
+              parent: "APP-f0001"
+              created_at: "2026-12-01T09:00:00.000Z"
+              claim: null
+            - id: "APP-s0004"
+              title: "Later leaf sibling"
+              state: "closed"
+              priority: "P2"
+              author: "alice"
+              parent: "APP-r0001"
+              created_at: "2026-12-01T08:30:00.000Z"
+              claim: null
+      env: {}
+    when:
+      invocation:
+        argv: ["nitpicking", "rel", "tree", "--ticket", "APP-f0001"]
+    then:
+      exit_status: 0
+      stderr_empty: true
+      stdout_text:
+        non_empty: true
+        valid_utf8: true
+        ordered_substrings:
+          - "APP-r0001"
+          - "APP-s0001"
+          - "APP-f0001"
+          - "APP-c0001"
+          - "APP-c0002"
+          - "APP-s0004"
+        must_contain_substrings:
+          - "APP-r0001"
+          - "Platform root"
+          - "APP-s0001"
+          - "Earlier sibling branch"
+          - "APP-f0001"
+          - "Focused subsystem"
+          - "APP-c0001"
+          - "High priority child"
+          - "APP-c0002"
+          - "Deferred child"
+          - "APP-s0004"
+          - "Later leaf sibling"
+          - "P0"
+          - "P1"
+          - "P2"
+          - "open"
+          - "deferred"
+          - "closed"
+        must_cover_topics:
+          - "preserves depth-first hierarchy nesting visually across APP-r0001, its children (APP-s0001, APP-f0001, APP-s0004), and APP-f0001's children (APP-c0001, APP-c0002)"
+          - "marks APP-f0001 unambiguously as the focused ticket"
+          - "displays APP-s0001 as a compact sibling entry showing its child_count of 2 without expanding its descendants"
+        must_not_contain_substrings:
+          - "APP-s0002"
+          - "APP-s0003"
+          - "APP-r0002"
+    because: "NTPK-REL-001 defaults --expand to target: APP-r0001 is the top ancestor (so peer root APP-r0002 is omitted), children under APP-r0001 appear in default ticket order (P0 APP-s0001, P1 focused APP-f0001 with its descendants P0 APP-c0001 then P2 APP-c0002, P2 APP-s0004), and compact sibling APP-s0001 displays its child_count (2) without expanding APP-s0002 or APP-s0003."
+
+  - id: rel-tree-expand-siblings-top-ancestor-omits-siblings
+    summary: "rel tree --expand siblings expands the focused ticket's direct sibling subtrees while keeping higher-level ancestors' siblings compact and omitting peer roots."
+    illustrates:
+      - NTPK-REL-001
+      - NTPK-CLI-009
+      - NTPK-IO-002
+      - NTPK-IO-009
+    given:
+      cwd: "/work/repo"
+      workspaces:
+        - path: "/work/repo/.np"
+          prefix: "APP"
+          tickets:
+            - id: "APP-r0001"
+              title: "Top ancestor root"
+              state: "open"
+              priority: "P1"
+              author: "alice"
+              parent: null
+              created_at: "2026-12-01T08:00:00.000Z"
+              claim: null
+            - id: "APP-r0002"
+              title: "Sibling root never listed"
+              state: "open"
+              priority: "P0"
+              author: "alice"
+              parent: null
+              created_at: "2026-12-01T07:50:00.000Z"
+              claim: null
+            - id: "APP-s0001"
+              title: "Higher-level ancestor sibling"
+              state: "open"
+              priority: "P0"
+              author: "alice"
+              parent: "APP-r0001"
+              created_at: "2026-12-01T08:10:00.000Z"
+              claim: null
+            - id: "APP-s0002"
+              title: "Hidden cousin one"
+              state: "open"
+              priority: "P1"
+              author: "alice"
+              parent: "APP-s0001"
+              created_at: "2026-12-01T08:15:00.000Z"
+              claim: null
+            - id: "APP-s0003"
+              title: "Hidden cousin two"
+              state: "closed"
+              priority: "P2"
+              author: "alice"
+              parent: "APP-s0001"
+              created_at: "2026-12-01T08:16:00.000Z"
+              claim: null
+            - id: "APP-p0001"
+              title: "Parent on ancestry path"
+              state: "open"
+              priority: "P1"
+              author: "alice"
+              parent: "APP-r0001"
+              created_at: "2026-12-01T08:20:00.000Z"
+              claim: null
+            - id: "APP-f0001"
+              title: "Focused child ticket"
+              state: "open"
+              priority: "P1"
+              author: "alice"
+              parent: "APP-p0001"
+              created_at: "2026-12-01T08:25:00.000Z"
+              claim: null
+            - id: "APP-s0004"
+              title: "Focused node sibling"
+              state: "open"
+              priority: "P2"
+              author: "alice"
+              parent: "APP-p0001"
+              created_at: "2026-12-01T08:26:00.000Z"
+              claim: null
+            - id: "APP-s0005"
+              title: "Child of focused sibling"
+              state: "open"
+              priority: "P2"
+              author: "alice"
+              parent: "APP-s0004"
+              created_at: "2026-12-01T08:27:00.000Z"
+              claim: null
+      env: {}
+    when:
+      invocation:
+        argv:
+          - "nitpicking"
+          - "rel"
+          - "tree"
+          - "--ticket"
+          - "APP-f0001"
+          - "--expand"
+          - "siblings"
+    then:
+      exit_status: 0
+      stderr_empty: true
+      stdout_text:
+        non_empty: true
+        valid_utf8: true
+        ordered_substrings:
+          - "APP-r0001"
+          - "APP-s0001"
+          - "APP-p0001"
+          - "APP-f0001"
+          - "APP-s0004"
+          - "APP-s0005"
+        must_contain_substrings:
+          - "APP-r0001"
+          - "Top ancestor root"
+          - "APP-s0001"
+          - "Higher-level ancestor sibling"
+          - "APP-p0001"
+          - "Parent on ancestry path"
+          - "APP-f0001"
+          - "Focused child ticket"
+          - "APP-s0004"
+          - "Focused node sibling"
+          - "APP-s0005"
+          - "Child of focused sibling"
+          - "P0"
+          - "P1"
+          - "P2"
+          - "open"
+        must_cover_topics:
+          - "expands focused ticket APP-f0001's direct sibling APP-s0004 (showing APP-s0005)"
+          - "keeps higher-level ancestor sibling APP-s0001 compact with its child_count of 2 without expanding APP-s0002 or APP-s0003"
+          - "marks APP-f0001 unambiguously as the focused ticket"
+        must_not_contain_substrings:
+          - "APP-s0002"
+          - "APP-s0003"
+          - "APP-r0002"
+    because: "NTPK-REL-001 item 3 expands the focused ticket's direct sibling subtrees (APP-s0004 -> APP-s0005) when --expand is siblings while keeping higher-level ancestor sibling APP-s0001 compact and excluding peer root APP-r0002."
+
+  - id: rel-tree-expand-all-full-tree-omits-peer-roots
+    summary: "rel tree --expand all expands all sibling subtrees at every level below the top ancestor while never listing siblings of the top ancestor."
+    illustrates:
+      - NTPK-REL-001
+      - NTPK-CLI-009
+      - NTPK-IO-002
+      - NTPK-IO-009
+    given:
+      cwd: "/work/repo"
+      workspaces:
+        - path: "/work/repo/.np"
+          prefix: "APP"
+          tickets:
+            - id: "APP-r0001"
+              title: "Top ancestor root"
+              state: "open"
+              priority: "P1"
+              author: "alice"
+              parent: null
+              created_at: "2026-12-01T08:00:00.000Z"
+              claim: null
+            - id: "APP-r0002"
+              title: "Sibling root never listed"
+              state: "open"
+              priority: "P0"
+              author: "alice"
+              parent: null
+              created_at: "2026-12-01T07:50:00.000Z"
+              claim: null
+            - id: "APP-s0001"
+              title: "Expanded sibling branch"
+              state: "open"
+              priority: "P0"
+              author: "alice"
+              parent: "APP-r0001"
+              created_at: "2026-12-01T08:10:00.000Z"
+              claim: null
+            - id: "APP-s0002"
+              title: "Sibling grandchild one"
+              state: "open"
+              priority: "P1"
+              author: "alice"
+              parent: "APP-s0001"
+              created_at: "2026-12-01T08:15:00.000Z"
+              claim: null
+            - id: "APP-s0003"
+              title: "Sibling grandchild two"
+              state: "closed"
+              priority: "P2"
+              author: "alice"
+              parent: "APP-s0001"
+              created_at: "2026-12-01T08:16:00.000Z"
+              claim: null
+            - id: "APP-p0001"
+              title: "Parent on ancestry path"
+              state: "open"
+              priority: "P1"
+              author: "alice"
+              parent: "APP-r0001"
+              created_at: "2026-12-01T08:20:00.000Z"
+              claim: null
+            - id: "APP-f0001"
+              title: "Focused child ticket"
+              state: "open"
+              priority: "P1"
+              author: "alice"
+              parent: "APP-p0001"
+              created_at: "2026-12-01T08:25:00.000Z"
+              claim: null
+            - id: "APP-s0004"
+              title: "Focused node sibling"
+              state: "open"
+              priority: "P2"
+              author: "alice"
+              parent: "APP-p0001"
+              created_at: "2026-12-01T08:26:00.000Z"
+              claim: null
+            - id: "APP-s0005"
+              title: "Child of focused sibling"
+              state: "open"
+              priority: "P2"
+              author: "alice"
+              parent: "APP-s0004"
+              created_at: "2026-12-01T08:27:00.000Z"
+              claim: null
+      env: {}
+    when:
+      invocation:
+        argv:
+          - "nitpicking"
+          - "rel"
+          - "tree"
+          - "--ticket"
+          - "APP-f0001"
+          - "--expand"
+          - "all"
+    then:
+      exit_status: 0
+      stderr_empty: true
+      stdout_text:
+        non_empty: true
+        valid_utf8: true
+        ordered_substrings:
+          - "APP-r0001"
+          - "APP-s0001"
+          - "APP-s0002"
+          - "APP-s0003"
+          - "APP-p0001"
+          - "APP-f0001"
+          - "APP-s0004"
+          - "APP-s0005"
+        must_contain_substrings:
+          - "APP-r0001"
+          - "Top ancestor root"
+          - "APP-s0001"
+          - "Expanded sibling branch"
+          - "APP-s0002"
+          - "Sibling grandchild one"
+          - "APP-s0003"
+          - "Sibling grandchild two"
+          - "APP-p0001"
+          - "Parent on ancestry path"
+          - "APP-f0001"
+          - "Focused child ticket"
+          - "APP-s0004"
+          - "Focused node sibling"
+          - "APP-s0005"
+          - "Child of focused sibling"
+          - "P0"
+          - "P1"
+          - "P2"
+          - "open"
+          - "closed"
+        must_cover_topics:
+          - "expands sibling subtrees at every level below top ancestor APP-r0001 (both APP-s0001's descendants and APP-s0004's descendant) with hierarchy nesting preserved"
+          - "marks APP-f0001 unambiguously as the focused ticket"
+        must_not_contain_substrings:
+          - "APP-r0002"
+    because: "NTPK-REL-001 item 3 expands all sibling subtrees below the top ancestor when --expand is all while enforcing CORE-QUERY-009's rule that the top ancestor (APP-r0001) never lists its own siblings (excluding APP-r0002)."
+
+  - id: rel-tree-dangling-parent-indicator
+    summary: "rel tree on a dangling-parent hierarchy displays an explicit dangling-parent indicator with the dangling parent ID."
+    illustrates:
+      - NTPK-REL-001
+      - NTPK-CLI-009
+      - NTPK-IO-002
+    given:
+      cwd: "/work/repo"
+      workspaces:
+        - path: "/work/repo/.np"
+          prefix: "APP"
+          tickets:
+            - id: "APP-a0001"
+              title: "Orphaned top ancestor"
+              state: "open"
+              priority: "P1"
+              author: "alice"
+              parent: "APP-z9999"
+              created_at: "2026-12-01T08:00:00.000Z"
+              claim: null
+            - id: "APP-a0002"
+              title: "Peer with same deleted parent"
+              state: "open"
+              priority: "P0"
+              author: "alice"
+              parent: "APP-z9999"
+              created_at: "2026-12-01T07:50:00.000Z"
+              claim: null
+            - id: "APP-f0001"
+              title: "Focused descendant under dangling parent"
+              state: "open"
+              priority: "P2"
+              author: "alice"
+              parent: "APP-a0001"
+              created_at: "2026-12-01T08:10:00.000Z"
+              claim: null
+            - id: "APP-c0001"
+              title: "Leaf child"
+              state: "open"
+              priority: "P1"
+              author: "alice"
+              parent: "APP-f0001"
+              created_at: "2026-12-01T08:20:00.000Z"
+              claim: null
+          deleted_tickets:
+            - id: "APP-z9999"
+      env: {}
+    when:
+      invocation:
+        argv: ["nitpicking", "rel", "tree", "--ticket", "APP-f0001"]
+    then:
+      exit_status: 0
+      stderr_empty: true
+      stdout_text:
+        non_empty: true
+        valid_utf8: true
+        ordered_substrings:
+          - "APP-a0001"
+          - "APP-f0001"
+          - "APP-c0001"
+        must_contain_substrings:
+          - "APP-z9999"
+          - "APP-a0001"
+          - "P1"
+          - "open"
+          - "Orphaned top ancestor"
+          - "APP-f0001"
+          - "P2"
+          - "Focused descendant under dangling parent"
+          - "APP-c0001"
+          - "Leaf child"
+        must_cover_topics:
+          - "displays an explicit dangling-parent indicator showing the dangling parent ID APP-z9999 for top ancestor APP-a0001"
+          - "marks APP-f0001 unambiguously as the focused ticket and preserves hierarchy nesting for APP-a0001 -> APP-f0001 -> APP-c0001"
+        must_not_contain_substrings:
+          - "APP-a0002"
+    because: "NTPK-REL-001 item 4 stops the upward walk at APP-a0001 when its parent APP-z9999 is deleted, renders an explicit dangling-parent indicator naming APP-z9999, and per CORE-QUERY-009 does not list peer APP-a0002 as a sibling of the dangling-parent top node."
+
+  - id: rel-tree-parent-cycle-terminates-without-duplication
+    summary: "rel tree on a post-merge parent cycle terminates cleanly with an explicit cycle-detected indicator and never duplicates ancestry-chain nodes as descendants."
+    illustrates:
+      - NTPK-REL-001
+      - NTPK-CLI-009
+      - NTPK-IO-002
+    given:
+      cwd: "/work/repo"
+      workspaces:
+        - path: "/work/repo/.np"
+          prefix: "APP"
+          tickets:
+            - id: "APP-a0001"
+              title: "Focused cyclic node"
+              state: "open"
+              priority: "P1"
+              author: "alice"
+              parent: "APP-b0002"
+              created_at: "2026-12-01T08:00:00.000Z"
+              claim: null
+            - id: "APP-b0002"
+              title: "Cycle partner ancestor"
+              state: "open"
+              priority: "P2"
+              author: "bob"
+              parent: "APP-a0001"
+              created_at: "2026-12-01T08:01:00.000Z"
+              claim: null
+            - id: "APP-c0001"
+              title: "Non-cyclic child of focused node"
+              state: "open"
+              priority: "P0"
+              author: "alice"
+              parent: "APP-a0001"
+              created_at: "2026-12-01T08:05:00.000Z"
+              claim: null
+      env: {}
+    when:
+      invocation:
+        argv: ["nitpicking", "rel", "tree", "--ticket", "APP-a0001"]
+    then:
+      exit_status: 0
+      stderr_empty: true
+      stdout_text:
+        non_empty: true
+        valid_utf8: true
+        ordered_substrings:
+          - "APP-b0002"
+          - "APP-a0001"
+          - "APP-c0001"
+        must_contain_substrings:
+          - "APP-b0002"
+          - "P2"
+          - "Cycle partner ancestor"
+          - "APP-a0001"
+          - "P1"
+          - "Focused cyclic node"
+          - "APP-c0001"
+          - "P0"
+          - "Non-cyclic child of focused node"
+          - "open"
+        must_cover_topics:
+          - "displays an explicit cycle-detected indicator flagging that the upward ancestry walk terminated on a parent cycle at top ancestor APP-b0002"
+          - "marks APP-a0001 unambiguously as the focused ticket and includes non-cyclic descendant APP-c0001 under APP-a0001"
+          - "renders APP-b0002 as the top ancestor and never duplicates APP-b0002 (or APP-a0001) as a descendant tree node below APP-a0001"
+    because: "NTPK-REL-001 item 5 and CORE-QUERY-009 walk upward from APP-a0001 to APP-b0002, stop when APP-b0002.parent returns to already-visited APP-a0001, flag cycle detection at the top of the ancestry chain, and seed the downward visited set with {APP-b0002, APP-a0001} so APP-c0001 appears as a descendant while APP-b0002 is never duplicated under APP-a0001."
+
+  - id: rel-tree-missing-ticket-not-found
+    summary: "rel tree on a non-existent ticket fails with not_found (exit 3) and empty stdout."
+    illustrates:
+      - NTPK-REL-001
+      - NTPK-CLI-007
+      - NTPK-IO-003
+      - NTPK-IO-004
+      - NTPK-IO-005
+    given:
+      cwd: "/work/repo"
+      workspaces:
+        - path: "/work/repo/.np"
+          prefix: "APP"
+          tickets:
+            - id: "APP-a0001"
+              title: "Existing ticket"
+              state: "open"
+              priority: "P2"
+              author: "alice"
+              parent: null
+              created_at: "2026-12-01T08:00:00.000Z"
+              claim: null
+      env: {}
+    when:
+      invocation:
+        argv: ["nitpicking", "rel", "tree", "--ticket", "APP-zzzzz"]
+    then:
+      exit_status: 3
+      stdout_empty: true
+      stderr_text:
+        non_empty: true
+        valid_utf8: true
+        must_cover_topics:
+          - "reports that ticket APP-zzzzz was not found"
+    because: "NTPK-REL-001 delegates to core.GetTicketTree, which fails with not_found (exit 3) whenever the target ticket APP-zzzzz does not exist, emitting nothing to stdout and a human-readable error message to stderr (NTPK-IO-003)."

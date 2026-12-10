@@ -1,0 +1,462 @@
+metadata:
+  version: "0.8.0"
+  version_date: "2026-12-08"
+  status: "Draft"
+  specification:
+    title: "Nitpicking Human-Oriented CLI (nitpicking) — Behavioral Specification"
+    location: "specs/nitpicking/SPEC.md"
+    version: "0.8.0"
+    version_date: "2026-12-08"
+
+examples:
+  - id: ticket-create-with-multiline-and-atomic-claim
+    summary: "ticket create --claim atomically creates a ticket with multi-line description, labels, and an active local claim, emitting the generated ticket_id, timestamps, and one-time secret claim_token on stdout."
+    illustrates:
+      - NTPK-TICKET-004
+      - NTPK-TICKET-005
+      - NTPK-IO-001
+      - NTPK-IO-002
+      - NTPK-IO-007
+      - NTPK-IO-008
+    given:
+      cwd: "/work/repo"
+      workspaces:
+        - path: "/work/repo/.np"
+          prefix: "APP"
+          tickets: []
+      env: {}
+    when:
+      invocation:
+        argv:
+          - "nitpicking"
+          - "ticket"
+          - "create"
+          - "--author"
+          - "alice"
+          - "--claim"
+        content_input:
+          mechanism: "implementation-defined (per NTPK-IO-001)"
+          fields:
+            title: "Validate JWT expiry at midnight UTC"
+            description: "First line of context.\nSecond line describing boundary condition."
+            acceptance_criteria: "- Boundary unit test passes.\n- Zero regressions."
+            priority: "P1"
+            state: "open"
+            labels:
+              area: "auth"
+              kind: "bug"
+    then:
+      exit_status: 0
+      stderr_empty: true
+      stdout_text:
+        non_empty: true
+        valid_utf8: true
+        must_cover_topics:
+          - "displays the newly generated canonical APP-<5-char> ticket_id"
+          - "displays created_at and claimed_at reflecting the stored whole-millisecond UTC instants"
+          - "displays the one-time secret claim_token for the newly acquired claim"
+      observable_workspace:
+        path: "/work/repo/.np"
+        tickets:
+          - title: "Validate JWT expiry at midnight UTC"
+            description: "First line of context.\nSecond line describing boundary condition."
+            acceptance_criteria: "- Boundary unit test passes.\n- Zero regressions."
+            priority: "P1"
+            state: "open"
+            author: "alice"
+            labels:
+              area: "auth"
+              kind: "bug"
+            claimed: true
+            claim_author: "alice"
+    because: "NTPK-TICKET-004 and NTPK-TICKET-005 delegate to core.CreateTicket with claim: true, accepting multi-line fields via an implementation-defined input mechanism (NTPK-IO-001) and emitting the generated ticket_id, created_at, claimed_at, and one-time secret claim_token on stdout (NTPK-IO-008)."
+
+  - id: ticket-update-claimed-without-token-and-clear-parent
+    summary: "ticket update modifies priority and clears parent on a claimed ticket without requiring a claim token while leaving unspecified fields untouched."
+    illustrates:
+      - NTPK-TICKET-006
+      - NTPK-CLI-008
+      - NTPK-IO-001
+      - NTPK-IO-002
+      - NTPK-IO-008
+    given:
+      cwd: "/work/repo"
+      workspaces:
+        - path: "/work/repo/.np"
+          prefix: "APP"
+          tickets:
+            - id: "APP-p0001"
+              title: "Parent epic"
+              priority: "P1"
+              state: "open"
+              author: "alice"
+              created_at: "2026-12-01T08:00:00.000Z"
+              parent: null
+            - id: "APP-c0002"
+              title: "Child task"
+              description: "Keep this description."
+              priority: "P2"
+              state: "open"
+              author: "alice"
+              created_at: "2026-12-01T09:00:00.000Z"
+              parent: "APP-p0001"
+              claim:
+                author: "bob"
+                token: "tok-bob-secret"
+                claimed_at: "2026-12-01T09:30:00.000Z"
+      env: {}
+    when:
+      invocation:
+        argv:
+          - "nitpicking"
+          - "ticket"
+          - "update"
+          - "--author"
+          - "alice"
+          - "APP-c0002"
+        content_input:
+          mechanism: "implementation-defined (per NTPK-IO-001)"
+          patch:
+            priority: "P0"
+            parent: null
+    then:
+      exit_status: 0
+      stderr_empty: true
+      stdout_text:
+        non_empty: true
+        valid_utf8: true
+        must_contain_substrings:
+          - "APP-c0002"
+        must_not_contain_substrings:
+          - "tok-bob-secret"
+      observable_workspace:
+        path: "/work/repo/.np"
+        tickets:
+          - id: "APP-c0002"
+            title: "Child task"
+            description: "Keep this description."
+            priority: "P0"
+            parent: null
+            claimed: true
+            claim_author: "bob"
+    because: "NTPK-TICKET-006 delegates to core.UpdateTicket (CORE-TICKET-005), allowing field and parent updates on claimed tickets without a claim token, clearing nullable parent to null while leaving unspecified title and description intact, and omitting tok-bob-secret (NTPK-IO-008)."
+
+  - id: ticket-history-durable-ops-excluding-claims
+    summary: "ticket history prints durable audit operations in deterministic operation-stamp order while excluding local claim acquisitions and releases."
+    illustrates:
+      - NTPK-TICKET-007
+      - NTPK-IO-002
+      - NTPK-IO-007
+      - NTPK-IO-008
+    given:
+      cwd: "/work/repo"
+      workspaces:
+        - path: "/work/repo/.np"
+          prefix: "APP"
+          operations:
+            - op_id: "op-create-1"
+              causal_parent: null
+              replica_id: "rep-1"
+              hlc: [1796112000000, 0]
+              wall_time: "2026-12-01T08:00:00.000Z"
+              author: "alice"
+              ticket_id: "APP-a0001"
+              op_type: "ticket_create"
+              payload:
+                title: "Initial work"
+                description: ""
+                acceptance_criteria: ""
+                priority: "P2"
+                state: "open"
+                parent: null
+            - op_id: "op-update-2"
+              causal_parent: "op-create-1"
+              replica_id: "rep-1"
+              hlc: [1796115600000, 0]
+              wall_time: "2026-12-01T09:00:00.000Z"
+              author: "bob"
+              ticket_id: "APP-a0001"
+              op_type: "field_update"
+              payload:
+                field: "priority"
+                value: "P1"
+          claims:
+            - ticket_id: "APP-a0001"
+              author: "agent-1"
+              token: "tok-history-secret"
+              claimed_at: "2026-12-01T09:30:00.000Z"
+      env: {}
+    when:
+      invocation:
+        argv:
+          - "nitpicking"
+          - "ticket"
+          - "history"
+          - "APP-a0001"
+    then:
+      exit_status: 0
+      stderr_empty: true
+      stdout_text:
+        non_empty: true
+        valid_utf8: true
+        ordered_substrings:
+          - "op-create-1"
+          - "op-update-2"
+        must_contain_substrings:
+          - "ticket_create"
+          - "alice"
+          - "field_update"
+          - "bob"
+          - "priority"
+          - "P1"
+        must_not_contain_substrings:
+          - "tok-history-secret"
+          - "agent-1"
+    because: "NTPK-TICKET-007 delegates to core.GetHistory (CORE-TICKET-024), emitting durable operations in deterministic stamp order with op_id, exact op_type token, author, wall_time, and payload while excluding local claim events and secret tokens."
+
+  - id: ticket-progress-descendant-counts
+    summary: "ticket progress displays non-deleted descendant counts by state, total, and descendants_closed status."
+    illustrates:
+      - NTPK-TICKET-008
+      - NTPK-IO-002
+    given:
+      cwd: "/work/repo"
+      workspaces:
+        - path: "/work/repo/.np"
+          prefix: "APP"
+          tickets:
+            - id: "APP-p0001"
+              title: "Parent"
+              priority: "P1"
+              state: "open"
+              author: "alice"
+              created_at: "2026-12-01T08:00:00.000Z"
+              parent: null
+            - id: "APP-c0001"
+              title: "Done child"
+              priority: "P2"
+              state: "closed"
+              author: "alice"
+              created_at: "2026-12-01T08:01:00.000Z"
+              parent: "APP-p0001"
+            - id: "APP-c0002"
+              title: "Open child"
+              priority: "P2"
+              state: "open"
+              author: "alice"
+              created_at: "2026-12-01T08:02:00.000Z"
+              parent: "APP-p0001"
+      env: {}
+    when:
+      invocation:
+        argv:
+          - "nitpicking"
+          - "ticket"
+          - "progress"
+          - "APP-p0001"
+    then:
+      exit_status: 0
+      stderr_empty: true
+      stdout_text:
+        non_empty: true
+        valid_utf8: true
+        must_contain_substrings:
+          - "APP-p0001"
+          - "1"
+          - "0"
+          - "2"
+        must_cover_topics:
+          - "reports open=1, deferred=0, closed=1, total=2"
+          - "reports that descendants_closed is false"
+    because: "NTPK-TICKET-008 delegates to core.GetDescendantProgress (CORE-QUERY-011) and displays canonical ticket_id, state counts, total, and descendants_closed status."
+
+  - id: state-close-claimed-ticket-with-token-and-cascade-skip
+    summary: "state close closes a claimed parent with its matching --claim-token, cascades to unclaimed open descendants, skips claimed descendants under --on-claimed skip, and releases the parent claim by default."
+    illustrates:
+      - NTPK-STATE-003
+      - NTPK-STATE-004
+      - NTPK-CLI-008
+      - NTPK-IO-001
+      - NTPK-IO-008
+    given:
+      cwd: "/work/repo"
+      workspaces:
+        - path: "/work/repo/.np"
+          prefix: "APP"
+          tickets:
+            - id: "APP-p0001"
+              title: "Parent"
+              priority: "P1"
+              state: "open"
+              author: "alice"
+              created_at: "2026-12-01T08:00:00.000Z"
+              parent: null
+              claim:
+                author: "alice"
+                token: "tok-parent-secret"
+                claimed_at: "2026-12-01T08:10:00.000Z"
+            - id: "APP-c0001"
+              title: "Unclaimed child"
+              priority: "P2"
+              state: "open"
+              author: "alice"
+              created_at: "2026-12-01T08:01:00.000Z"
+              parent: "APP-p0001"
+            - id: "APP-c0002"
+              title: "Claimed child"
+              priority: "P2"
+              state: "open"
+              author: "alice"
+              created_at: "2026-12-01T08:02:00.000Z"
+              parent: "APP-p0001"
+              claim:
+                author: "bob"
+                token: "tok-child-secret"
+                claimed_at: "2026-12-01T08:15:00.000Z"
+      env: {}
+    when:
+      invocation:
+        argv:
+          - "nitpicking"
+          - "state"
+          - "close"
+          - "--author"
+          - "alice"
+          - "APP-p0001"
+          - "--claim-token"
+          - "tok-parent-secret"
+          - "--cascade"
+          - "--on-claimed"
+          - "skip"
+        content_input:
+          mechanism: "implementation-defined (per NTPK-IO-001)"
+          fields:
+            closing_reason: "Completed parent scope."
+    then:
+      exit_status: 0
+      stderr_empty: true
+      stdout_text:
+        non_empty: true
+        valid_utf8: true
+        ordered_substrings:
+          - "APP-c0001"
+          - "APP-p0001"
+        must_contain_substrings:
+          - "APP-c0002"
+        must_not_contain_substrings:
+          - "tok-parent-secret"
+          - "tok-child-secret"
+        must_cover_topics:
+          - "reports APP-c0001 and APP-p0001 as transitioned (closed) in sorted canonical order"
+          - "reports APP-c0002 as skipped due to active claim"
+      observable_workspace:
+        path: "/work/repo/.np"
+        tickets:
+          - id: "APP-p0001"
+            state: "closed"
+            claimed: false
+          - id: "APP-c0001"
+            state: "closed"
+          - id: "APP-c0002"
+            state: "open"
+            claimed: true
+            claim_author: "bob"
+    because: "NTPK-STATE-003 and NTPK-STATE-004 authorize the claimed parent via --claim-token, release its claim because --retain-claim is unset, cascade closure with the closing comment to unclaimed open descendant APP-c0001, skip claimed descendant APP-c0002 under --on-claimed skip, and omit all claim tokens."
+
+  - id: state-undefer-label-batch-rejects-claim-token
+    summary: "state undefer in --label batch mode rejects --claim-token with validation_error (exit 2) without mutating workspace state."
+    illustrates:
+      - NTPK-STATE-006
+      - NTPK-CLI-008
+      - NTPK-IO-003
+      - NTPK-IO-004
+      - NTPK-IO-008
+    given:
+      cwd: "/work/repo"
+      workspaces:
+        - path: "/work/repo/.np"
+          prefix: "APP"
+          tickets:
+            - id: "APP-d0001"
+              title: "Deferred ticket"
+              priority: "P2"
+              state: "deferred"
+              author: "alice"
+              created_at: "2026-12-01T08:00:00.000Z"
+              labels:
+                sprint: "next"
+      env: {}
+    when:
+      invocation:
+        argv:
+          - "nitpicking"
+          - "state"
+          - "undefer"
+          - "--author"
+          - "alice"
+          - "--label"
+          - "sprint:next"
+          - "--claim-token"
+          - "tok-unused-secret"
+    then:
+      exit_status: 2
+      stdout_empty: true
+      stderr_text:
+        non_empty: true
+        valid_utf8: true
+        must_not_contain_substrings:
+          - "tok-unused-secret"
+      observable_workspace:
+        path: "/work/repo/.np"
+        tickets:
+          - id: "APP-d0001"
+            state: "deferred"
+    because: "NTPK-STATE-006 item 2 forbids --claim-token in --label batch undefer mode, failing with validation_error (exit 2) without mutating state or leaking the token."
+
+  - id: comment-add-and-show-by-comment-id
+    summary: "comment show resolves workspace by comment ID prefix, normalizes the comment ID, and displays the owning ticket_id, comment_id, author, timestamp, and full multi-line body."
+    illustrates:
+      - NTPK-COMMENT-002
+      - NTPK-CLI-007
+      - NTPK-IO-002
+      - NTPK-IO-007
+    given:
+      cwd: "/work/repo/sub"
+      workspaces:
+        - path: "/work/repo/.np"
+          prefix: "APP"
+          tickets:
+            - id: "APP-a0001"
+              title: "Ticket with comment"
+              priority: "P2"
+              state: "open"
+              author: "alice"
+              created_at: "2026-12-01T08:00:00.000Z"
+              comments:
+                - comment_id: "APP-a0001-c7k2m9p"
+                  author: "bob"
+                  body: "Line one.\nLine two."
+                  created_at: "2026-12-01T09:15:00.000Z"
+      env: {}
+    when:
+      invocation:
+        argv:
+          - "nitpicking"
+          - "comment"
+          - "show"
+          - "app-a0001-c7k2m9p"
+    then:
+      exit_status: 0
+      stderr_empty: true
+      stdout_text:
+        non_empty: true
+        valid_utf8: true
+        must_contain_substrings:
+          - "APP-a0001"
+          - "APP-a0001-c7k2m9p"
+          - "bob"
+          - "Line one."
+          - "Line two."
+        must_cover_topics:
+          - "displays created_at reflecting 2026-12-01T09:15:00.000Z"
+    because: "NTPK-COMMENT-002 and NTPK-CLI-007 infer prefix APP from the comment ID, normalize it per CORE-TYPE-019 to APP-a0001-c7k2m9p, and display owning ticket_id, comment_id, author, timestamp, and complete body."

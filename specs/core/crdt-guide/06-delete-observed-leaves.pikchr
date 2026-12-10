@@ -1,0 +1,54 @@
+# Diagram 6: Why ticket_delete Carries observed_leaf_ops (Scenario 1 vs. Scenario 2)
+scale = 0.84
+fontscale = 0.90
+arrowht = 0.085
+arrowwid = 0.06
+
+# ===== LEFT PANEL: Scenario 1 — Sequential Delete (Zero Concurrency) =====
+H1: text "Scenario 1: Sequential Delete (Synced First)" bold at (0in, 0in)
+Sub1: text "A creates C -> B adds L1 -> synced to A -> A deletes D" italic small at (0in, -0.24in)
+
+C1: box "C: ticket_create" bold "PRJ-a1b2c" small fit rad 7px \
+    fill 0xf3f4f6 color 0x4b5563 thick at (0in, -0.88in)
+
+L1: box "Replica B" small "L1: label_set" bold "env:dev" small fit rad 7px \
+    fill 0xeaf4ff color 0x1d4ed8 thick at (-1.35in, -2.15in)
+
+D1: box "Replica A" small "D: ticket_delete" bold "observed_leaf_ops: [L1]" small fit rad 7px \
+    fill 0xfce8ec color 0xbe123c thick at (1.15in, -2.15in)
+
+arrow from L1.n up 0.28in then right until even with C1.sw then to C1.sw color 0x1d4ed8
+arrow from D1.n up 0.28in then left until even with C1.se then to C1.se color 0xbe123c
+arrow from D1.w to L1.e color 0x15803d dashed "observed" small above
+
+Out1: box "L1 IS observed by D  ->  NO conflict!" bold \
+    "Zero false positive, while keeping" small \
+    "causal_parent strictly single-parent." small \
+    fit rad 6px fill 0xe6f7ed color 0x15803d \
+    at (0in, -3.45in)
+
+# Vertical divider
+line from (2.85in, 0.20in) to (2.85in, Out1.s.y) color 0x9ca3af dotted
+
+# ===== RIGHT PANEL: Scenario 2 — True Concurrency =====
+H2: text "Scenario 2: Concurrent Edit + Delete (Offline)" bold at (5.75in, 0in)
+Sub2: text "A creates C -> synced to B -> B adds L1 while A deletes D" italic small at (5.75in, -0.24in)
+
+C2: box "C: ticket_create" bold "PRJ-a1b2c" small fit rad 7px \
+    fill 0xf3f4f6 color 0x4b5563 thick at (5.75in, -0.88in)
+
+L2: box "Replica B (offline)" small "L1: label_set" bold "env:dev" small fit rad 7px \
+    fill 0xeaf4ff color 0x1d4ed8 thick at (4.40in, -2.15in)
+
+D2: box "Replica A (offline)" small "D: ticket_delete" bold "observed_leaf_ops: [C]" small fit rad 7px \
+    fill 0xfce8ec color 0xbe123c thick at (6.90in, -2.15in)
+
+arrow from L2.n up 0.28in then right until even with C2.sw then to C2.sw color 0x1d4ed8
+arrow from D2.n up 0.28in then left until even with C2.se then to C2.se color 0xbe123c
+line from D2.w to L2.e color 0xbe123c dotted "NOT observed" small above
+
+Out2: box "L1 is NOT observed by D  ->  superseded_by_delete!" bold \
+    "Fires symmetrically in both A.Merge(B) and B.Merge(A)." small \
+    "Prior merged forks list all leaves, e.g., [F1, L1]." small \
+    fit rad 6px fill 0xfce8ec color 0xbe123c \
+    at (5.75in, -3.45in)

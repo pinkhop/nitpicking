@@ -1,0 +1,314 @@
+package nit_test
+
+import (
+	"bytes"
+	"crypto/rand"
+	"encoding/json/v2"
+	"io"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/pinkhop/nitpicking/internal/adapters/driven/memory"
+	"github.com/pinkhop/nitpicking/internal/core"
+	"github.com/pinkhop/nitpicking/internal/driving/nit"
+	"github.com/pinkhop/nitpicking/internal/driving/shared"
+)
+
+type fixedClock struct{ t time.Time }
+
+func (f fixedClock) NowUTC() time.Time { return f.t }
+
+type cryptoRNG struct{}
+
+func (cryptoRNG) Read(p []byte) error {
+	_, err := io.ReadFull(rand.Reader, p)
+	return err
+}
+
+func runNit(
+	t *testing.T,
+	svc *core.Service,
+	stdin string,
+	stdinTTY bool,
+	args ...string,
+) (code int, stdout, stderr string) {
+	t.Helper()
+	var outBuf, errBuf bytes.Buffer
+	streams := shared.IOStreams{
+		Stdin:      strings.NewReader(stdin),
+		Stdout:     &outBuf,
+		Stderr:     &errBuf,
+		StdinIsTTY: stdinTTY,
+	}
+	code = nit.Run(t.Context(), svc, cryptoRNG{}, streams, func(string) string { return "" }, "/repo", append([]string{"nit"}, args...))
+	return code, outBuf.String(), errBuf.String()
+}
+
+func TestNit_BareInvocation_PrintsMarkdownOrientation(t *testing.T) {
+	t.Parallel()
+
+	// Given
+	mem := memory.NewStore()
+	svc := core.NewService(mem, mem, fixedClock{time.Now()}, cryptoRNG{})
+
+	// When
+	code, out, errOut := runNit(t, svc, "", false)
+
+	// Then
+	if code != 0 || errOut != "" {
+		t.Fatalf("expected exit 0 and empty stderr, got code=%d stderr=%q", code, errOut)
+	}
+	if !strings.Contains(out, "no_ready_ticket") || !strings.Contains(out, "claim_token") || !strings.Contains(out, "nit --help") {
+		t.Fatalf("orientation missing required guidance: %q", out)
+	}
+	if strings.Contains(strings.ToLower(out), "nitpicking") {
+		t.Fatalf("bare nit orientation must not mention nitpicking: %q", out)
+	}
+}
+
+func TestNit_TicketCreateAndShow_JSONFloorContract(t *testing.T) {
+	t.Parallel()
+
+	// Given
+	mem := memory.NewStore()
+	mem.SeedDir("/repo")
+	svc := core.NewService(mem, mem, fixedClock{time.Date(2026, 12, 10, 9, 0, 0, 0, time.UTC)}, cryptoRNG{})
+	if _, err := svc.WorkspaceInit(t.Context(), core.SharedOptions{Mode: core.ModeNitpicking, CWD: "/repo"}, "APP"); err != nil {
+		t.Fatalf("init: %v", err)
+	}
+
+	// When: create via stdin JSON
+	code, out, errOut := runNit(t, svc, `{"title":"Hello","priority":"1","labels":{"env":"prod"}}`, false,
+		"ticket", "create", "--author", "agent-1", "--claim")
+
+	// Then
+	if code != 0 || errOut != "" {
+		t.Fatalf("create failed: code=%d stderr=%q", code, errOut)
+	}
+	var created map[string]any
+	if err := json.Unmarshal([]byte(out), &created); err != nil {
+		t.Fatalf("invalid json: %v", err)
+	}
+	tid, _ := created["ticket_id"].(string)
+	tok, _ := created["claim_token"].(string)
+	if tid == "" || tok == "" || created["claim_author"] != "agent-1" {
+		t.Fatalf("unexpected create payload: %v", created)
+	}
+
+	// Verify ticket show omits claim_token and has 20 fields
+	code, showOut, errOut := runNit(t, svc, "", false, "ticket", "show", tid)
+	if code != 0 || errOut != "" {
+		t.Fatalf("show failed: code=%d stderr=%q", code, errOut)
+	}
+	if strings.Contains(showOut, tok) {
+		t.Fatalf("ticket show leaked claim_token")
+	}
+	var shown map[string]any
+	if err := json.Unmarshal([]byte(showOut), &shown); err != nil {
+		t.Fatalf("unmarshal show: %v", err)
+	}
+	if len(shown) < 20 || shown["priority"] != "P1" || shown["claimed"] != true {
+		t.Fatalf("unexpected show payload: %v", shown)
+	}
+}
+
+func TestNit_TTYStdin_FailsWithHint(t *testing.T) {
+	t.Parallel()
+
+	// Given
+	mem := memory.NewStore()
+	mem.SeedDir("/repo")
+	svc := core.NewService(mem, mem, fixedClock{time.Now()}, cryptoRNG{})
+	if _, err := svc.WorkspaceInit(t.Context(), core.SharedOptions{Mode: core.ModeNitpicking, CWD: "/repo"}, "APP"); err != nil {
+		t.Fatalf("init: %v", err)
+	}
+
+	// When
+	code, out, errOut := runNit(t, svc, "", true, "ticket", "create", "--author", "agent-1")
+
+	// Then
+	if code != 2 || out != "" {
+		t.Fatalf("expected exit 2 and empty stdout, got code=%d stdout=%q", code, out)
+	}
+	var errEnv map[string]any
+	if err := json.Unmarshal([]byte(errOut), &errEnv); err != nil {
+		t.Fatalf("invalid error json: %v", err)
+	}
+	if errEnv["category"] != "validation_error" || errEnv["hint"] == nil || errEnv["hint"] == "" {
+		t.Fatalf("expected validation_error with non-empty hint, got %v", errEnv)
+	}
+}
+
+func TestNit_ExcludedCommandAndFixAllowlist(t *testing.T) {
+	t.Parallel()
+
+	// Given
+	mem := memory.NewStore()
+	mem.SeedDir("/repo")
+	svc := core.NewService(mem, mem, fixedClock{time.Now()}, cryptoRNG{})
+	if _, err := svc.WorkspaceInit(t.Context(), core.SharedOptions{Mode: core.ModeNitpicking, CWD: "/repo"}, "APP"); err != nil {
+		t.Fatalf("init: %v", err)
+	}
+
+	// When: nit workspace fix search_index -> validation_error
+	code, _, errOut := runNit(t, svc, "", false, "workspace", "fix", "search_index", "--author", "agent-1")
+
+	// Then
+	if code != 2 {
+		t.Fatalf("expected exit 2 for disallowed fix check, got %d (%s)", code, errOut)
+	}
+
+	// When: nit ticket delete -> validation_error (unknown subcommand)
+	code2, _, errOut2 := runNit(t, svc, "", false, "ticket", "delete", "APP-000001", "--author", "agent-1")
+	if code2 != 2 {
+		t.Fatalf("expected exit 2 for excluded command, got %d", code2)
+	}
+	if strings.Contains(strings.ToLower(errOut), "nitpicking") || strings.Contains(strings.ToLower(errOut2), "nitpicking") {
+		t.Fatalf("error output must not mention nitpicking: %q / %q", errOut, errOut2)
+	}
+}
+
+func TestNit_HelpAndGroupHelp_OmitNitpicking(t *testing.T) {
+	t.Parallel()
+
+	// Given
+	mem := memory.NewStore()
+	svc := core.NewService(mem, mem, fixedClock{time.Now()}, cryptoRNG{})
+
+	invocations := [][]string{
+		{"--help"},
+		{"-h"},
+		{"ready", "--help"},
+		{"ticket"},
+		{"ticket", "--help"},
+		{"ticket", "create", "--help"},
+		{"ticket", "show", "--help"},
+		{"ticket", "update", "--help"},
+		{"ticket", "history", "--help"},
+		{"ticket", "progress", "--help"},
+		{"state"},
+		{"state", "close", "--help"},
+		{"state", "defer", "--help"},
+		{"state", "undefer", "--help"},
+		{"claim"},
+		{"claim", "list", "--help"},
+		{"claim", "acquire", "--help"},
+		{"claim", "next", "--help"},
+		{"claim", "release", "--help"},
+		{"query"},
+		{"query", "list", "--help"},
+		{"query", "blocked", "--help"},
+		{"query", "closable", "--help"},
+		{"query", "search", "--help"},
+		{"query", "tally", "--help"},
+		{"rel"},
+		{"rel", "add", "--help"},
+		{"rel", "remove", "--help"},
+		{"rel", "summary", "--help"},
+		{"rel", "graph", "--help"},
+		{"rel", "tree", "--help"},
+		{"label"},
+		{"label", "set", "--help"},
+		{"label", "remove", "--help"},
+		{"label", "propagate", "--help"},
+		{"label", "list", "--help"},
+		{"comment"},
+		{"comment", "add", "--help"},
+		{"comment", "show", "--help"},
+		{"comment", "search", "--help"},
+		{"workspace"},
+		{"workspace", "info", "--help"},
+		{"workspace", "doctor", "--help"},
+		{"workspace", "fix", "--help"},
+		{"author", "--help"},
+		{"version", "--help"},
+	}
+
+	// When / Then
+	for _, argv := range invocations {
+		code, out, errOut := runNit(t, svc, "", false, argv...)
+		if code != 0 || errOut != "" {
+			t.Fatalf("nit %v: expected exit 0 and empty stderr, got code=%d stderr=%q", argv, code, errOut)
+		}
+		if strings.Contains(strings.ToLower(out), "nitpicking") {
+			t.Fatalf("nit %v: help output must not mention nitpicking:\n%s", argv, out)
+		}
+	}
+}
+
+func TestNit_DoctorAndStorageErrors_OmitNitpicking(t *testing.T) {
+	t.Parallel()
+
+	// Given: workspace with closable_parent, closable_blocker, and drifted search_index
+	mem := memory.NewStore()
+	mem.SeedDir("/repo")
+	svc := core.NewService(mem, mem, fixedClock{time.Date(2026, 12, 10, 9, 0, 0, 0, time.UTC)}, cryptoRNG{})
+	sh := core.SharedOptions{Mode: core.ModeNitpicking, Author: "alice", CWD: "/repo"}
+	wsInfo, err := svc.WorkspaceInit(t.Context(), sh, "APP")
+	if err != nil {
+		t.Fatalf("init: %v", err)
+	}
+	parent, err := svc.TicketCreate(t.Context(), core.TicketCreateRequest{Shared: sh, Title: "Parent"})
+	if err != nil {
+		t.Fatalf("create parent: %v", err)
+	}
+	child, err := svc.TicketCreate(t.Context(), core.TicketCreateRequest{Shared: sh, Title: "Child", Parent: &parent.TicketID})
+	if err != nil {
+		t.Fatalf("create child: %v", err)
+	}
+	if _, err := svc.StateClose(t.Context(), core.StateCloseRequest{
+		Shared:        sh,
+		TicketID:      child.TicketID,
+		ClosingReason: "Done",
+	}); err != nil {
+		t.Fatalf("close child: %v", err)
+	}
+	blocked, err := svc.TicketCreate(t.Context(), core.TicketCreateRequest{Shared: sh, Title: "Blocked"})
+	if err != nil {
+		t.Fatalf("create blocked: %v", err)
+	}
+	if _, err := svc.RelAdd(t.Context(), core.RelMutateRequest{
+		Shared: sh,
+		Source: blocked.TicketID,
+		Type:   core.RelBlockedBy,
+		Target: parent.TicketID,
+	}); err != nil {
+		t.Fatalf("rel add: %v", err)
+	}
+	mem.SetFTSDrifted(wsInfo.Path, true)
+
+	// When: nit workspace doctor
+	code, out, errOut := runNit(t, svc, "", false, "workspace", "doctor")
+
+	// Then
+	if code != 0 || errOut != "" {
+		t.Fatalf("doctor failed: code=%d stderr=%q", code, errOut)
+	}
+	lowerOut := strings.ToLower(out)
+	if strings.Contains(lowerOut, "nitpicking") {
+		t.Fatalf("doctor output must not mention nitpicking: %s", out)
+	}
+	if strings.Contains(lowerOut, "close-completed") {
+		t.Fatalf("doctor output must not mention close-completed: %s", out)
+	}
+	if !strings.Contains(out, `"search_index"`) || !strings.Contains(out, `"closable_parent"`) || !strings.Contains(out, `"closable_blocker"`) {
+		t.Fatalf("expected search_index, closable_parent, and closable_blocker findings in: %s", out)
+	}
+
+	// When: workspace fails with corrupt, tampered, and incompatible storage errors
+	for _, kind := range []core.StorageFailureKind{
+		core.StorageWorkspaceCorrupt,
+		core.StorageWorkspaceTampered,
+		core.StorageWorkspaceIncompatible,
+	} {
+		mem.MarkCorrupt(wsInfo.Path, &core.StorageError{Kind: kind, Message: "simulated failure"})
+		eCode, eOut, eErr := runNit(t, svc, "", false, "ready")
+		if eCode != 1 || eOut != "" {
+			t.Fatalf("kind %v: expected exit 1 and empty stdout, got code=%d stdout=%q", kind, eCode, eOut)
+		}
+		if strings.Contains(strings.ToLower(eErr), "nitpicking") {
+			t.Fatalf("kind %v: nit storage error must not mention nitpicking: %s", kind, eErr)
+		}
+	}
+}

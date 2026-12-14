@@ -1,0 +1,432 @@
+metadata:
+  version: "1.0.0"
+  version_date: "2026-12-13"
+  status: "Approved"
+  specification:
+    title: "Nitpicking CLI (`nitpicking` and `nit`) — Specification"
+    locations:
+      - "specs/cli/SPEC.md"
+    version: "1.0.0"
+    version_date: "2026-12-13"
+
+examples:
+  - id: ready-simultaneous-reasons-not-ready-and-closed-blocker
+    summary: "An open ticket reports all active reasons_not_ready simultaneously in canonical order, while closed blockers do not trigger blocked."
+    illustrates:
+      - NP-READINESS-001
+      - NP-READINESS-003
+      - NP-READINESS-004
+      - NP-READINESS-005
+    given:
+      cwd: "/work/repo"
+      workspace:
+        prefix: "FOO"
+        state:
+          tickets:
+            - { ticket_id: "FOO-aaaaaa", title: "Deferred ancestor", state: "deferred" }
+            - { ticket_id: "FOO-bbbbbb", title: "Open parent", state: "open", parent: "FOO-aaaaaa", blocked_by: ["FOO-cccccc"] }
+            - { ticket_id: "FOO-cccccc", title: "Open blocker", state: "open" }
+            - { ticket_id: "FOO-dddddd", title: "Closed blocker", state: "closed" }
+            - { ticket_id: "FOO-eeeeee", title: "Child", state: "open", parent: "FOO-bbbbbb", blocked_by: ["FOO-dddddd"] }
+        claims:
+          "FOO-bbbbbb": { claim_author: "alice", claimed_at: "2026-12-01T09:00:00.000Z" }
+    when:
+      invocations:
+        - { cli: nit, argv: [ticket, show, FOO-bbbbbb] }
+        - { cli: nit, argv: [ticket, show, FOO-eeeeee] }
+    then:
+      outcomes:
+        - exit_status: 0
+          stdout_json:
+            subset_object:
+              ready: false
+              reasons_not_ready: ["claimed", "blocked", "ancestor_deferred", "descendants_open"]
+        - exit_status: 0
+          stdout_json:
+            subset_object:
+              ready: false
+              reasons_not_ready: ["ancestor_blocked", "ancestor_deferred"]
+    because: >
+      Under NP-READINESS-003, all four active conditions on FOO-bbbbbb appear simultaneously in
+      canonical order without precedence masking. Inspecting FOO-eeeeee confirms that its
+      direct blocker FOO-dddddd is closed and does not trigger blocked (leaving only
+      ancestor_blocked from FOO-bbbbbb and ancestor_deferred from FOO-aaaaaa).
+
+  - id: claim-list-both-clis-with-filters-and-no-token
+    summary: "claim list is available in both nit (at-minimum 6-field <ClaimEntry> JSON array) and nitpicking, supporting --state, --priority, and --label while omitting claim_token."
+    illustrates:
+      - NP-CMD-CLAIM-001
+      - NP-NIT-009
+      - NP-NIT-012
+      - NP-CLAIMS-006
+      - NP-NITPICKING-008
+    given:
+      cwd: "/work/repo"
+      workspace:
+        prefix: "FOO"
+        state:
+          tickets:
+            - { ticket_id: "FOO-aaaaaa", title: "Open P1", priority: "P1", state: "open", labels: { area: "api" } }
+            - { ticket_id: "FOO-bbbbbb", title: "Closed P0", priority: "P0", state: "closed", labels: { area: "api" } }
+        claims:
+          "FOO-aaaaaa": { claim_author: "alice", claimed_at: "2026-12-01T09:00:00.000Z", claim_token: "tok-a" }
+          "FOO-bbbbbb": { claim_author: "bob", claimed_at: "2026-12-01T09:05:00.000Z", claim_token: "tok-b" }
+    when:
+      invocations:
+        - { cli: nit, argv: [claim, list, --state, open, --label, "area:api"] }
+        - { cli: nitpicking, argv: [claim, list] }
+    then:
+      outcomes:
+        - exit_status: 0
+          stderr_empty: true
+          stdout_json:
+            must_not_contain_substring: "tok-a"
+            must_not_leak_claim_token: true
+            ordered_items:
+              - { ticket_id: "FOO-aaaaaa", title: "Open P1", priority: "P1", state: "open", claim_author: "alice", claimed_at: "2026-12-01T09:00:00.000Z" }
+        - exit_status: 0
+          stderr_empty: true
+          stdout_reports:
+            claims:
+              - { ticket_id: "FOO-bbbbbb", priority: "P0", state: "closed", title: "Closed P0", claim_author: "bob", claimed_at: "2026-12-01T09:05:00.000Z" }
+              - { ticket_id: "FOO-aaaaaa", priority: "P1", state: "open", title: "Open P1", claim_author: "alice", claimed_at: "2026-12-01T09:00:00.000Z" }
+          stdout_must_not_contain: ["tok-a", "tok-b"]
+          must_not_leak_claim_token: true
+    because: >
+      Under NP-CMD-CLAIM-001, NP-NIT-009, and NP-NIT-012, nit claim list emits an at-minimum
+      6-field <ClaimEntry> JSON array in default ticket order, nitpicking reports all active
+      claims without prescribing display layout or timestamp precision (NP-NITPICKING-008), and
+      both CLIs omit all secret claim_token values.
+
+  - id: claim-acquire-label-guardrail-and-conflict
+    summary: "claim acquire enforces --label guardrails with validation_error (exit 2) before acquiring a claim and rejects already-claimed targets with exit 4."
+    illustrates:
+      - NP-CMD-CLAIM-002
+      - NP-ERRORS-004
+      - NP-NIT-005
+      - NP-NIT-006
+      - NP-NIT-012
+    given:
+      cwd: "/work/repo"
+      workspace:
+        prefix: "FOO"
+        state:
+          tickets:
+            - { ticket_id: "FOO-aaaaaa", title: "Web work", labels: { area: "web" } }
+    when:
+      invocations:
+        - { cli: nit, argv: [claim, acquire, FOO-aaaaaa, --label, "area:api", --author, agent-1] }
+        - { cli: nit, argv: [claim, acquire, FOO-aaaaaa, --label, "area:web", --author, agent-1] }
+        - { cli: nit, argv: [claim, acquire, FOO-aaaaaa, --author, agent-2] }
+    then:
+      outcomes:
+        - exit_status: 2
+          stdout_empty: true
+          stderr_json: { category: "validation_error", exit_code: 2 }
+          observable_workspace:
+            claim_count: 0
+        - exit_status: 0
+          stderr_empty: true
+          stdout_json:
+            subset_object: { ticket_id: "FOO-aaaaaa", claim_author: "agent-1" }
+            required_non_empty_strings: [claim_token, claimed_at]
+          observable_workspace:
+            claimed_tickets: ["FOO-aaaaaa"]
+        - exit_status: 4
+          stdout_empty: true
+          stderr_json: { category: "claim_conflict", exit_code: 4 }
+    because: >
+      Under NP-CMD-CLAIM-002, NP-NIT-005–006, and NP-NIT-012, --label acts as a precondition
+      guardrail rejecting FOO-aaaaaa with validation_error (exit 2) when area:api does not
+      match, succeeding with the at-minimum 4-field claim JSON (ticket_id, claim_token,
+      claim_author, claimed_at) when area:web matches, and rejecting a second claim with
+      claim_conflict (exit 4).
+
+  - id: claim-next-selects-highest-priority-ready-with-label-filter
+    summary: "claim next selects and claims the highest-priority ready leaf matching --label filters in default ticket order and emits the at-minimum 4-field claim JSON."
+    illustrates:
+      - NP-CMD-CLAIM-003
+      - NP-ORDERING-001
+      - NP-TYPES-012
+      - NP-READINESS-001
+      - NP-NIT-012
+    given:
+      cwd: "/work/repo"
+      workspace:
+        prefix: "FOO"
+        state:
+          tickets:
+            - { ticket_id: "FOO-aaaaaa", title: "P0 wrong label", priority: "P0", labels: { area: "web" } }
+            - { ticket_id: "FOO-bbbbbb", title: "P1 already claimed", priority: "P1", labels: { area: "api" } }
+            - { ticket_id: "FOO-cccccc", title: "P1 ready tie-winner", priority: "P1", labels: { area: "api" } }
+            - { ticket_id: "FOO-dddddd", title: "P1 ready second", priority: "P1", labels: { area: "api" } }
+        claims:
+          "FOO-bbbbbb": { claim_author: "bob", claimed_at: "2026-12-01T09:00:00.000Z" }
+    when:
+      invocations:
+        - { cli: nit, argv: [claim, next, --label, "area:api", --author, agent-1] }
+        - { cli: nit, argv: [ticket, show, FOO-cccccc] }
+    then:
+      outcomes:
+        - exit_status: 0
+          stderr_empty: true
+          stdout_json:
+            subset_object: { ticket_id: "FOO-cccccc", claim_author: "agent-1" }
+            required_non_empty_strings: [claim_token, claimed_at]
+          observable_workspace:
+            claimed_tickets: ["FOO-bbbbbb", "FOO-cccccc"]
+        - exit_status: 0
+          stderr_empty: true
+          stdout_json:
+            subset_object:
+              ticket_id: "FOO-cccccc"
+              ready: false
+              reasons_not_ready: ["claimed"]
+              claimed: true
+              claim_author: "agent-1"
+    because: >
+      Under NP-CMD-CLAIM-003, NP-ORDERING-001, and NP-NIT-012, FOO-aaaaaa fails --label area:api and
+      FOO-bbbbbb is already claimed (ready: false), so claim next selects FOO-cccccc over
+      FOO-dddddd by canonical ticket_id ascending, emits the at-minimum 4-field JSON payload
+      (ticket_id, claim_token, claim_author, claimed_at), and records the active local claim
+      on FOO-cccccc.
+
+  - id: claim-next-no-ready-ticket-exit-6
+    summary: "claim next exits 6 (no_ready_ticket) when the ready queue is empty in a valid workspace, distinct from exit 3 (not_found)."
+    illustrates:
+      - NP-CMD-CLAIM-003
+      - NP-ERRORS-001
+      - NP-EXIT-CODES-001
+      - NP-EXIT-CODES-002
+    given:
+      cwd: "/work/repo"
+      workspace:
+        prefix: "FOO"
+        state:
+          tickets:
+            - { ticket_id: "FOO-aaaaaa", title: "Deferred", state: "deferred" }
+    when:
+      cli: nit
+      argv: [claim, next, --author, agent-1]
+    then:
+      exit_status: 6
+      stdout_empty: true
+      stderr_json:
+        category: "no_ready_ticket"
+        exit_code: 6
+    because: >
+      Under NP-CMD-CLAIM-003, an empty ready queue maps to no_ready_ticket (exit 6) so polling
+      agents distinguish idle queues from missing workspaces (exit 3).
+
+  - id: claim-handoff-release-and-break
+    summary: "A different author can release a claim using its claim_token, and nitpicking claim break force-releases a claim without a token (and succeeds idempotently when unclaimed)."
+    illustrates:
+      - NP-CLAIMS-001
+      - NP-CLAIMS-002
+      - NP-CLAIMS-003
+      - NP-CLAIMS-004
+      - NP-CLAIMS-006
+      - NP-CMD-CLAIM-004
+      - NP-CMD-CLAIM-005
+      - NP-EXIT-CODES-003
+      - NP-TYPES-005
+      - NP-TYPES-006
+      - NP-TYPES-007
+      - NP-TYPES-008
+      - NP-NITPICKING-008
+    given:
+      cwd: "/work/repo"
+      workspace:
+        prefix: "FOO"
+        state:
+          tickets:
+            - { ticket_id: "FOO-aaaaaa", title: "Claimed A" }
+            - { ticket_id: "FOO-bbbbbb", title: "Unclaimed B" }
+            - { ticket_id: "FOO-cccccc", title: "Handoff C" }
+        claims:
+          "FOO-aaaaaa": { claim_author: "stale-worker", claimed_at: "2026-12-01T09:00:00.000Z", claim_token: "tok-stale" }
+          "FOO-cccccc": { claim_author: "orchestrator", claimed_at: "2026-12-01T09:05:00.000Z", claim_token: "tok-handoff" }
+    when:
+      invocations:
+        - { cli: nitpicking, argv: [claim, break, FOO-aaaaaa] }
+        - { cli: nitpicking, argv: [claim, break, FOO-bbbbbb] }
+        - { cli: nit, argv: [claim, release, FOO-cccccc, --claim-token, tok-handoff] }
+    then:
+      outcomes:
+        - exit_status: 0
+          stderr_empty: true
+          stdout_reports:
+            broken_ticket_id: "FOO-aaaaaa"
+            prior_claim_author: "stale-worker"
+            prior_claimed_at: "2026-12-01T09:00:00.000Z"
+          stdout_must_not_contain: ["tok-stale"]
+          must_not_leak_claim_token: true
+          observable_workspace:
+            claimed_tickets: ["FOO-cccccc"]
+        - exit_status: 0
+          stderr_empty: true
+          stdout_reports:
+            ticket_id: "FOO-bbbbbb"
+            claim_status: "no active claim"
+          observable_workspace:
+            claimed_tickets: ["FOO-cccccc"]
+        - exit_status: 0
+          stderr_empty: true
+          stdout_json:
+            subset_object: {}
+            must_not_contain_substring: "tok-handoff"
+            must_not_leak_claim_token: true
+          observable_workspace:
+            claim_count: 0
+    because: >
+      Under NP-CMD-CLAIM-005, NP-CLAIMS-006, NP-TYPES-005–008, and NP-NITPICKING-008, nitpicking claim
+      break FOO-aaaaaa force-releases the active claim without requiring a token, reports
+      the canonical ticket ID, prior claim_author, and prior claimed_at instant (in any
+      accurate human-readable format, including relative time such as "4d ago") without
+      leaking tok-stale, and breaking unclaimed FOO-bbbbbb succeeds idempotently (exit 0).
+      Under NP-CLAIMS-001–004 and NP-CMD-CLAIM-004, claim release on FOO-cccccc requires only the
+      matching claim_token and does not require --author.
+
+  - id: claim-release-missing-claim-token-exits-2
+    summary: "Invoking claim release without its required --claim-token flag fails with validation_error (exit 2), not claim_conflict (exit 4), leaving the claim intact."
+    illustrates:
+      - NP-CMD-CLAIM-004
+      - NP-ERRORS-001
+      - NP-HELP-002
+      - NP-NIT-005
+      - NP-NIT-006
+    given:
+      cwd: "/work/repo"
+      workspace:
+        prefix: "FOO"
+        state:
+          tickets:
+            - { ticket_id: "FOO-aaaaaa", title: "Claimed ticket", state: "open" }
+        claims:
+          "FOO-aaaaaa": { claim_author: "alice", claimed_at: "2026-12-01T09:00:00.000Z", claim_token: "tok-valid" }
+    when:
+      invocations:
+        - { cli: nit, argv: [claim, release, FOO-aaaaaa] }
+        - { cli: nitpicking, argv: [claim, release, FOO-aaaaaa] }
+    then:
+      outcomes:
+        - exit_status: 2
+          stdout_empty: true
+          stderr_json:
+            category: "validation_error"
+            exit_code: 2
+            must_not_leak_claim_token: true
+          observable_workspace:
+            claim_count: 1
+            claimed_tickets: ["FOO-aaaaaa"]
+        - exit_status: 2
+          stdout_empty: true
+          stderr_non_empty: true
+          must_not_leak_claim_token: true
+          observable_workspace:
+            claim_count: 1
+            claimed_tickets: ["FOO-aaaaaa"]
+    because: >
+      Under NP-CMD-CLAIM-004 item 1, NP-HELP-002, NP-ERRORS-001, and NP-NIT-005–006,
+      --claim-token is a required flag on claim release; omitting it fails before workspace
+      discovery with validation_error (exit 2) rather than claim_conflict (exit 4), leaving
+      the active local claim on FOO-aaaaaa untouched.
+
+  - id: claim-token-missing-and-mismatch-conflicts
+    summary: "Claim-gated state transitions fail with claim_conflict (exit 4) when --claim-token is omitted or mismatched, and claim release treats an empty --claim-token \"\" as an opaque mismatched token (exit 4)."
+    illustrates:
+      - NP-FLAGS-007
+      - NP-CLAIMS-001
+      - NP-CLAIMS-002
+      - NP-CLAIMS-003
+      - NP-CLAIMS-004
+      - NP-CMD-CLAIM-004
+      - NP-CMD-STATE-001
+      - NP-CMD-STATE-002
+      - NP-CMD-STATE-003
+      - NP-CMD-STATE-004
+      - NP-CMD-STATE-005
+      - NP-CMD-STATE-006
+      - NP-NIT-005
+      - NP-NIT-006
+    given:
+      cwd: "/work/repo"
+      workspace:
+        prefix: "FOO"
+        state:
+          tickets:
+            - { ticket_id: "FOO-aaaaaa", title: "Claimed open ticket", state: "open" }
+        claims:
+          "FOO-aaaaaa": { claim_author: "alice", claimed_at: "2026-12-01T09:00:00.000Z", claim_token: "tok-valid" }
+    when:
+      invocations:
+        - { cli: nit, argv: [state, defer, FOO-aaaaaa, --author, alice] }
+        - { cli: nit, argv: [state, defer, FOO-aaaaaa, --claim-token, wrong-token, --author, alice] }
+        - { cli: nit, argv: [claim, release, FOO-aaaaaa, --claim-token, ""] }
+    then:
+      outcomes:
+        - exit_status: 4
+          stdout_empty: true
+          stderr_json: { category: "claim_conflict", exit_code: 4 }
+          observable_workspace:
+            appended_operations: []
+            claim_count: 1
+        - exit_status: 4
+          stdout_empty: true
+          stderr_json: { category: "claim_conflict", exit_code: 4 }
+          observable_workspace:
+            appended_operations: []
+            claim_count: 1
+        - exit_status: 4
+          stdout_empty: true
+          stderr_json: { category: "claim_conflict", exit_code: 4 }
+          observable_workspace:
+            claim_count: 1
+    because: >
+      Under NP-CMD-STATE-001–006 and NP-NIT-005–006, invoking a claim-gated state transition on claimed
+      FOO-aaaaaa without --claim-token or with a mismatched token fails with claim_conflict
+      (exit 4). Under NP-FLAGS-007 and NP-CMD-CLAIM-004, an explicitly supplied empty
+      --claim-token "" is treated as an opaque bearer token rather than a validation error
+      and fails with claim_conflict (exit 4) without mutating workspace state or claims.
+
+  - id: claim-release-unexpected-token-on-unclaimed-ticket
+    summary: "Invoking claim release with --claim-token on an unclaimed ticket fails with claim_conflict (exit 4) without mutating workspace state or claims."
+    illustrates:
+      - NP-FLAGS-007
+      - NP-CMD-CLAIM-004
+      - NP-CLAIMS-001
+      - NP-CLAIMS-002
+      - NP-CLAIMS-003
+      - NP-CLAIMS-004
+      - NP-NIT-005
+      - NP-NIT-006
+    given:
+      cwd: "/work/repo"
+      workspace:
+        prefix: "FOO"
+        state:
+          tickets:
+            - { ticket_id: "FOO-aaaaaa", title: "Unclaimed ticket", state: "open" }
+        claims: {}
+    when:
+      invocations:
+        - { cli: nit, argv: [claim, release, FOO-aaaaaa, --claim-token, unexpected-token] }
+        - { cli: nitpicking, argv: [claim, release, FOO-aaaaaa, --claim-token, unexpected-token] }
+    then:
+      outcomes:
+        - exit_status: 4
+          stdout_empty: true
+          stderr_json: { category: "claim_conflict", exit_code: 4 }
+          observable_workspace:
+            appended_operations: []
+            claim_count: 0
+        - exit_status: 4
+          stdout_empty: true
+          stderr_non_empty: true
+          observable_workspace:
+            appended_operations: []
+            claim_count: 0
+    because: >
+      Under NP-CMD-CLAIM-004 and NP-FLAGS-007, claim release is non-idempotent: passing an
+      unexpected --claim-token when targeting unclaimed FOO-aaaaaa fails with claim_conflict
+      (exit 4) in both nit and nitpicking without mutating workspace state or claims.

@@ -1,0 +1,324 @@
+metadata:
+  version: "1.0.0"
+  version_date: "2026-12-13"
+  status: "Approved"
+  specification:
+    title: "Nitpicking CLI (`nitpicking` and `nit`) — Specification"
+    locations:
+      - "specs/cli/SPEC.md"
+    version: "1.0.0"
+    version_date: "2026-12-13"
+
+examples:
+  - id: type-ticket-id-crockford-normalization-and-departure
+    summary: "TicketID parsing normalizes uppercase and i/l/o to 1/0, rejects embedded hyphens as validation_error, and reports wrong prefix as prefix_mismatch."
+    illustrates:
+      - NP-TYPES-001
+      - NPB1-TYPE-003
+    given:
+      cwd: "/work/repo"
+      workspace:
+        prefix: "FOO"
+        state:
+          tickets:
+            - ticket_id: "FOO-101ab2"
+              title: "Normalized target"
+    when:
+      invocations:
+        - { cli: nit, argv: [ticket, show, FOO-iOlAB2] }
+        - { cli: nit, argv: [ticket, show, FOO-10-1ab2] }
+        - { cli: nit, argv: [ticket, show, BAR-101ab2, --workspace, /work/repo] }
+    then:
+      outcomes:
+        - exit_status: 0
+          stdout_json:
+            subset_object:
+              ticket_id: "FOO-101ab2"
+        - exit_status: 2
+          stderr_json: { category: "validation_error", exit_code: 2 }
+        - exit_status: 5
+          stderr_json: { category: "prefix_mismatch", exit_code: 5 }
+    because: >
+      Under NP-TYPES-001, FOO-iOlAB2 normalizes i/l->1 and o/O->0 to FOO-101ab2, hyphens inside
+      the suffix are NOT stripped (failing with validation_error), and BAR-101ab2 fails with
+      prefix_mismatch (exit 5).
+
+  - id: type-comment-id-normalization-and-validation
+    summary: "CommentID parsing folds uppercase marker C and suffix i/l/o characters while rejecting u/U or wrong lengths."
+    illustrates:
+      - NP-TYPES-002
+      - NPB1-TYPE-004
+    given:
+      cwd: "/work/repo"
+      workspace:
+        prefix: "FOO"
+        state:
+          tickets:
+            - ticket_id: "FOO-a1b2c3"
+              title: "With comment"
+              comments:
+                - { comment_id: "FOO-a1b2c3-c101xyz", author: "alice", body: "Found it", wall_time_ms: 1700000001000 }
+    when:
+      invocations:
+        - { cli: nit, argv: [comment, show, FOO-A1B2C3-CiOlXYZ] }
+        - { cli: nit, argv: [comment, show, FOO-a1b2c3-cu01xyz] }
+    then:
+      outcomes:
+        - exit_status: 0
+          stdout_json:
+            subset_object:
+              ticket_id: "FOO-a1b2c3"
+              comment:
+                comment_id: "FOO-a1b2c3-c101xyz"
+                body: "Found it"
+        - exit_status: 2
+          stderr_json: { category: "validation_error", exit_code: 2 }
+    because: >
+      Under NP-TYPES-002, marker C folds to c and i/l/o fold to 1/0, while u is excluded from
+      the Crockford Base32 alphabet and fails with validation_error (exit 2).
+
+  - id: type-priority-lenient-parsing-and-default
+    summary: "Priority accepts P0-P4, p0-p4, and 0-4, canonicalizing to P0-P4 and defaulting to P2 when omitted on ticket create."
+    illustrates:
+      - NP-TYPES-003
+      - NPB1-TYPE-005
+      - NP-CMD-TICKET-001
+    given:
+      cwd: "/work/repo"
+      workspace:
+        prefix: "FOO"
+        state:
+          tickets:
+            - { ticket_id: "FOO-aaaaaa", title: "Urgent", priority: "P0" }
+            - { ticket_id: "FOO-bbbbbb", title: "Normal", priority: "P2" }
+    when:
+      invocations:
+        - { cli: nit, argv: [query, list, --priority, p0, --priority, "2"] }
+        - cli: nit
+          argv: [ticket, create, --author, alice]
+          stdin: { utf8: '{"title":"Default priority"}' }
+        - { cli: nit, argv: [query, list, --priority, "2"] }
+        - { cli: nit, argv: [query, list, --priority, P5] }
+    then:
+      outcomes:
+        - exit_status: 0
+          stderr_empty: true
+          stdout_json:
+            ordered_items:
+              - { ticket_id: "FOO-aaaaaa", title: "Urgent", priority: "P0", state: "open", ready: true, claimed: false }
+              - { ticket_id: "FOO-bbbbbb", title: "Normal", priority: "P2", state: "open", ready: true, claimed: false }
+        - exit_status: 0
+          stderr_empty: true
+          stdout_json:
+            required_non_empty_strings: [ticket_id, created_at]
+          observable_workspace:
+            appended_operations:
+              - { op_type: "ticket_create", causal_parent: null, payload: { title: "Default priority", priority: "P2" } }
+        - exit_status: 0
+          stderr_empty: true
+          stdout_json:
+            items_include:
+              - { title: "Default priority", priority: "P2", state: "open", ready: true, claimed: false }
+        - exit_status: 2
+          stdout_empty: true
+          stderr_json: { category: "validation_error", exit_code: 2 }
+    because: >
+      Under NP-TYPES-003 and NP-CMD-TICKET-001, p0 and "2" canonicalize to P0 and P2, omitting
+      priority on ticket create defaults to P2, and P5 is out of range and fails with
+      validation_error (exit 2).
+
+  - id: type-label-key-reserved-np-prefix-and-case-sensitivity
+    summary: "LabelKey matching is ASCII case-insensitive, LabelValue matching is case-sensitive, and np-* labels are allowed in queries/reads while rejected on user mutations."
+    illustrates:
+      - NPB1-TYPE-008
+      - NP-TYPES-010
+      - NP-TYPES-011
+      - NP-TYPES-012
+      - NP-CMD-LABEL-001
+      - NP-CMD-LABEL-002
+      - NP-CMD-LABEL-003
+    given:
+      cwd: "/work/repo"
+      workspace:
+        prefix: "FOO"
+        state:
+          tickets:
+            - ticket_id: "FOO-aaaaaa"
+              title: "Labeled"
+              labels: { "Area": "Auth" }
+            - ticket_id: "FOO-bbbbbb"
+              title: "System labeled"
+              labels: { "np-system": "auto" }
+    when:
+      invocations:
+        - { cli: nit, argv: [query, list, --label, "area:Auth"] }
+        - { cli: nit, argv: [query, list, --label, "area:auth"] }
+        - { cli: nit, argv: [query, list, --label, "np-system:auto"] }
+        - { cli: nit, argv: [label, set, "NP-internal:1", --ticket, FOO-aaaaaa, --author, alice] }
+        - { cli: nit, argv: [label, remove, "np-system", --ticket, FOO-bbbbbb, --author, alice] }
+        - { cli: nit, argv: [label, propagate, "np-system", --ticket, FOO-bbbbbb, --author, alice] }
+    then:
+      outcomes:
+        - exit_status: 0
+          stderr_empty: true
+          stdout_json:
+            ordered_items:
+              - { ticket_id: "FOO-aaaaaa", title: "Labeled", priority: "P2", state: "open", ready: true, claimed: false }
+        - exit_status: 0
+          stderr_empty: true
+          stdout_json: { ordered_items: [] }
+        - exit_status: 0
+          stderr_empty: true
+          stdout_json:
+            ordered_items:
+              - { ticket_id: "FOO-bbbbbb", title: "System labeled", priority: "P2", state: "open", ready: true, claimed: false }
+        - exit_status: 2
+          stdout_empty: true
+          stderr_json: { category: "validation_error", exit_code: 2 }
+        - exit_status: 2
+          stdout_empty: true
+          stderr_json: { category: "validation_error", exit_code: 2 }
+        - exit_status: 2
+          stdout_empty: true
+          stderr_json: { category: "validation_error", exit_code: 2 }
+    because: >
+      Under NP-TYPES-010 and NP-TYPES-011, key "area" matches "Area" while value "auth" does
+      not match "Auth". Under NP-TYPES-012, LabelFilter allows np-system:auto on queries,
+      whereas user mutations (label set per NP-CMD-LABEL-001, label remove per NP-CMD-LABEL-002,
+      and label propagate per NP-CMD-LABEL-003) reject np-* keys ASCII case-insensitively with
+      validation_error (exit 2).
+
+  - id: type-rfc9839-and-timestamp-flooring
+    summary: "nit formats UTC millisecond timestamps in RFC 3339 across the required 1970-9999 UTC range (including epoch and year-9999 boundaries) and rejects RFC 9839 control characters."
+    illustrates:
+      - NPB1-TYPE-001
+      - NPB1-TYPE-010
+      - NP-TYPES-005
+      - NP-TYPES-006
+      - NP-TYPES-007
+      - NP-TYPES-008
+      - NP-TYPES-009
+      - NP-NIT-012
+    observation_note: >
+      FOO-bbbbbb and FOO-cccccc exercise the required NP-TYPES-005–008 UTC bounds: the final
+      millisecond of year 9999 (253402300799999 ms) and the Unix epoch (0 ms). Timestamps beyond
+      253402300799999 ms are optional in the CLIs (NP-TYPES-005–008, NP-CMD-BUNDLE-001).
+    given:
+      cwd: "/work/repo"
+      workspace:
+        prefix: "FOO"
+        state:
+          tickets:
+            - ticket_id: "FOO-aaaaaa"
+              title: "Deferred ticket"
+              state: "deferred"
+              wall_time_ms: 1700000000000
+            - ticket_id: "FOO-bbbbbb"
+              title: "Year 9999 upper-bound timestamp"
+              state: "open"
+              wall_time_ms: 253402300799999
+            - ticket_id: "FOO-cccccc"
+              title: "Unix epoch lower-bound timestamp"
+              state: "open"
+              wall_time_ms: 0
+    when:
+      invocations:
+        - { cli: nit, argv: [ticket, show, FOO-aaaaaa] }
+        - { cli: nit, argv: [ticket, show, FOO-bbbbbb] }
+        - { cli: nit, argv: [ticket, show, FOO-cccccc] }
+        - { cli: nit, argv: [author, --seed, "bad\u007fseed"] }
+    then:
+      outcomes:
+        - exit_status: 0
+          stderr_empty: true
+          stdout_json:
+            subset_object:
+              ticket_id: "FOO-aaaaaa"
+              created_at: "2023-11-14T22:13:20.000Z"
+        - exit_status: 0
+          stderr_empty: true
+          stdout_json:
+            subset_object:
+              ticket_id: "FOO-bbbbbb"
+              created_at: "9999-12-31T23:59:59.999Z"
+        - exit_status: 0
+          stderr_empty: true
+          stdout_json:
+            subset_object:
+              ticket_id: "FOO-cccccc"
+              created_at: "1970-01-01T00:00:00.000Z"
+        - exit_status: 2
+          stdout_empty: true
+          stderr_json: { category: "validation_error", exit_code: 2 }
+    because: >
+      Under NP-TYPES-007, nit formats every stored whole-millisecond UTC instant in the
+      required 1970-9999 range (0 through 253402300799999 ms) as RFC 3339 UTC with millisecond
+      precision and trailing Z ("1970-01-01T00:00:00.000Z", "2023-11-14T22:13:20.000Z", and
+      "9999-12-31T23:59:59.999Z"); supporting instants beyond 253402300799999 ms is optional
+      (with "+YYYYYY-MM-DDTHH:MM:SS.sssZ" recommended when supported). Meanwhile U+007F DEL
+      violates RFC 9839 Unicode Assignables (NP-TYPES-009).
+
+  - id: type-invalid-prefix-author-and-closing-reason
+    summary: "Invalid Prefix, Author, and whitespace-only ClosingReason fail with validation_error (exit 2)."
+    illustrates:
+      - NPB1-TYPE-002
+      - NPB1-TYPE-007
+      - NP-TYPES-004
+      - NP-NIT-006
+    given:
+      cwd: "/work/repo"
+      workspace:
+        prefix: "FOO"
+        state:
+          tickets:
+            - { ticket_id: "FOO-aaaaaa", title: "Open target", state: "open" }
+    when:
+      invocations:
+        - { cli: nit, argv: [ready, --prefix, bad1] }
+        - { cli: nit, argv: [claim, next, --author, "bad author"] }
+        - cli: nit
+          argv: [state, close, FOO-aaaaaa, --author, alice]
+          stdin: { utf8: '{"closing_reason":"   \t\n"}' }
+    then:
+      outcomes:
+        - exit_status: 2
+          stdout_empty: true
+          stderr_json: { category: "validation_error", exit_code: 2 }
+        - exit_status: 2
+          stdout_empty: true
+          stderr_json: { category: "validation_error", exit_code: 2 }
+        - exit_status: 2
+          stdout_empty: true
+          stderr_json: { category: "validation_error", exit_code: 2 }
+    because: >
+      Under NPB1-TYPE-002, Prefix requires 1-10 uppercase ASCII letters ("bad1" fails);
+      under NPB1-TYPE-007, Author disallows whitespace ("bad author" fails); and under
+      NP-TYPES-004, ClosingReason requires at least one non-whitespace code point. All
+      three fail in nit with validation_error (exit 2).
+
+  - id: type-mixed-id-prefixes-without-workspace-or-prefix
+    summary: "Supplying multiple ticket IDs with differing prefixes when neither --workspace nor --prefix is set fails with prefix_mismatch (exit 5)."
+    illustrates:
+      - NP-FLAGS-005
+      - NP-ERRORS-003
+      - NP-NIT-006
+    given:
+      cwd: "/work/repo"
+      workspace:
+        prefix: "FOO"
+        state:
+          tickets:
+            - { ticket_id: "FOO-aaaaaa", title: "Source ticket" }
+    when:
+      cli: nit
+      argv: [rel, add, --source, FOO-aaaaaa, --type, blocked_by, --target, BAR-bbbbbb, --author, alice]
+    then:
+      exit_status: 5
+      stdout_empty: true
+      stderr_json:
+        category: "prefix_mismatch"
+        exit_code: 5
+    because: >
+      Under NP-FLAGS-005 and NP-NIT-006, when neither --workspace nor
+      --prefix is supplied, conflicting prefixes across supplied IDs (FOO vs. BAR) fail
+      with prefix_mismatch (exit 5).

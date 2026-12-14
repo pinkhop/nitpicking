@@ -1,0 +1,43 @@
+# 32. Commands: `comment`
+
+
+## `comment add`
+
+- **Availability:** `nitpicking`, `nit`
+- **Synopsis (nit):** `nit comment add --ticket <ticket_id> [shared-flags]`
+- **Synopsis (nitpicking):** `nitpicking comment add --ticket <ticket_id> [--body <text>] [content-input] [shared-flags]`
+
+**NP-CMD-COMMENT-001:** `comment add` MUST append a new comment to an existing ticket:
+
+1.  **Validation:** Require `--ticket <ticket_id>` (`NP-TYPES-001`), a valid acting caller identity (`NP-FLAGS-002`), and a valid `CommentBody` (`NPB1-TYPE-009` — supplied in `nit` via `stdin` JSON `{"body": "<text>"}` per `NP-NIT-002`–`003`, or in `nitpicking` via `--body <text>` or an alternative authoring mechanism per `NP-NITPICKING-002`–`004`). Succeed on `open`, `deferred`, and `closed` tickets without requiring a claim (`NP-CLAIMS-004`).
+2.  **Effect:** Generate an unpredictable unique canonical `CommentID` (`NPB1-TYPE-004`, `NP-RANDOMNESS-004`) not colliding with any existing comment on `<ticket_id>`, and atomically append `comment_add` (`causal_parent` equal to the ticket's `ticket_create` `op_id`, `observed_slot_ops` populated per `NP-WRITES-010`) (`NP-WRITES-001`–`011`).
+3.  **Output (`nit`):** Write a JSON object (`NP-NIT-012`) to `stdout` containing at minimum `{"comment_id": "<canonical_comment_id>", "created_at": "<timestamp>"}` (`NP-TYPES-005`–`008`).
+4.  **Output (`nitpicking`):** Display the created comment's canonical ID and creation time (`NP-TYPES-005`–`008`, `NP-NITPICKING-008`).
+
+
+## `comment show`
+
+- **Availability:** `nitpicking`, `nit`
+- **Synopsis:** `<cli> comment show <comment_id> [shared-flags]`
+
+**NP-CMD-COMMENT-002:** `comment show` MUST display a single comment by its identifier while omitting any `claim_token` (`NP-CLAIMS-006`):
+
+1.  **Validation:** Require positional `<comment_id>` (`NP-TYPES-002`, participating in prefix-aware upward workspace discovery per `NP-FLAGS-003`–`006`). Fail with `not_found` if the owning ticket or comment does not exist or is deleted.
+2.  **Effect:** Read the comment verbatim (`NP-TYPES-009`) from the read model (`NP-READINESS-001`).
+3.  **Output (`nit`):** Write a JSON object (`NP-NIT-012`) to `stdout` containing at minimum `{"ticket_id": "<canonical_ticket_id>", "comment": {"comment_id": "<canonical_comment_id>", "author": "<author>", "body": "<body>", "created_at": "<timestamp>", "possibly_diverged_slots": [<slot>, ...]}}` (`NP-TYPES-005`–`008`, `NPB1-REDUCE-009`).
+4.  **Output (`nitpicking`):** Display the owning ticket's canonical ID, the comment's canonical ID, its author, its creation time (`NP-TYPES-005`–`008`), its complete body, and any possibly diverged slots (`NPB1-REDUCE-009`) when non-empty (`NP-NITPICKING-008`).
+
+
+## `comment search`
+
+- **Availability:** `nitpicking`, `nit`
+- **Synopsis:** `<cli> comment search <query> [--ticket <ticket_id>] [--comment-author <author>] [--label <filter>...] [--parent <ticket_id>] [--tree <ticket_id>] [--related-to <ticket_id>] [shared-flags]`
+
+**NP-CMD-COMMENT-003:** `comment search` MUST search comments within the selected ticket scope for `<query>`:
+
+1.  **Validation:** Require positional `<query>` (`NPB1-TYPE-001`), failing with `validation_error` if empty, whitespace-only, or invalid. Validate any supplied `--comment-author <author>` (`NPB1-TYPE-007`, matched ASCII case-insensitively per `NP-TYPES-010`, independent of `--author` and `NP_AUTHOR` per `NP-FLAGS-002`) and repeatable `--label` filters (`NP-TYPES-012`). Fail with `not_found` if any explicitly supplied `--ticket`, `--parent` (direct non-deleted children), `--tree` (ticket and all non-deleted descendants per `NP-HIERARCHY-001`–`002`), or `--related-to` (1-hop `related_to` neighbors, excluding the target itself) ticket ID does not exist or is deleted.
+2.  **Effect:** Combine all supplied structural scope filters (`--ticket`, `--comment-author`, `--label`, `--parent`, `--tree`, `--related-to`, and non-deleted ticket and comment visibility) under AND semantics, and select matching comments within that scope for `<query>` (across comment `body` and `author` by default, though implementations MAY support field-scoped query syntax or flags) with no silent truncation or pagination. Text matching and relevance ranking are entirely implementation-defined.
+3.  **Output (`nit`):** Write a JSON array of objects (`NP-NIT-012`) to `stdout` (`[]` when none match) with no silent truncation or pagination, each containing at minimum `{"ticket_id": "<canonical_ticket_id>", "comment": {"comment_id": "<canonical_comment_id>", "author": "<author>", "body": "<body>", "created_at": "<timestamp>", "possibly_diverged_slots": [<slot>, ...]}}` (`NP-TYPES-005`–`008`, `NPB1-REDUCE-009`). Implementations MAY include additive match metadata under `NP-NIT-012` suited to their engine (such as per-field snippets or excerpts for lexical engines or relevance scores for vector/RAG engines).
+4.  **Output (`nitpicking`):** When matching comments exist, display each match with its owning ticket's canonical ID, the comment's canonical ID, author, creation time (`NP-TYPES-005`–`008`), body or excerpt, and any possibly diverged slots (`NPB1-REDUCE-009`) when non-empty (`NP-NITPICKING-008`). When zero comments match, display no comment as a match and SHOULD indicate that no comments matched.
+
+**Note:** Ordering ties by `(created_at, ticket_id, comment_id)` ascending is recommended.

@@ -1,0 +1,9 @@
+# 1. Purpose
+
+This specification defines the implementation-neutral, black-box behavioral contract for the Nitpicking issue-tracking system. Nitpicking is a CLI-driven, local-first issue tracker that allows solo developers and coding agents to work concurrently on a project: creating, organizing, querying, commenting on, claiming, and transitioning tickets. Nitpicking stays out of your way: it runs no daemon and installs no hooks for git or coding agents.
+
+The primary interface is **`nitpicking`**: a human-oriented command-line application that provides full control over tickets. Nitpicking also provides **`nit`**: a JSON-only companion command-line interface for agents that implements a reduced, agent-safe subset of commands. Both executables operate on a shared, local `.np/` workspace that contains the datastore of tickets.
+
+Nitpicking can create a file called a "bundle" that represents its local workspace as a conflict-free replicated data type (CRDT). Bundles can be combined with each other or merged into the local workspace, and a workspace can be restored from a bundle. Combining bundles and merging them into a workspace is deterministic, leading to the same outcome regardless of the order bundles are combined or merged. This makes bundles safe to include in a git repository, since a git merge conflict on the bundle can be resolved by combining both versions. Bundles also allow the same project to be worked on in isolated contexts, such as separate computers or agent sandboxes, and kept in sync by copying bundles between them.
+
+Durable operation schemas, canonical value forms, Causal Tree structural validity, deterministic reduction, and version `1` binary bundle wire encoding live in the [Nitpicking Operation Model and Bundle Format, Version 1 Specification](../bundle-format/v1/SPEC.md) (`specs/bundle-format/v1/SPEC.md`).

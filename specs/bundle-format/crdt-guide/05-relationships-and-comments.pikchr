@@ -1,0 +1,59 @@
+# Diagram 5: Root-Level Pair Relationships Under ∅ and Comments with observed_slot_ops
+scale = 0.84
+fontscale = 0.90
+arrowht = 0.085
+arrowwid = 0.06
+
+# ===== LEFT PANEL: Root-Level Pair Slots Under ∅ =====
+H1: text "A. Root-Level Pair Slots Under ∅ (No 2-Cycles)" bold at (0.15in, 0in)
+
+Root: oval "Workspace Root  ∅" bold "pair: [PRJ-a1b2c3, PRJ-d3e4f5]" small fit \
+    fill 0xf1ecff color 0x6d28d9 thick at (0.15in, -0.70in)
+
+BlkA: box "Replica A" small "X1: blocking_set" bold "a_blocked_by_b  (stamp 10)" small "loses the fork -> alternative" small fit rad 6px \
+    fill 0xfff4e0 color 0xb45309 dashed at (Root.x - 1.35in, Root.y - 1.40in)
+BlkB: box "Replica B" small "X2: blocking_set  ★ WINS" bold "b_blocked_by_a  (stamp 20)" small "(winning end)" small fit rad 6px \
+    fill 0xfce8ec color 0xbe123c thick at (Root.x + 1.35in, Root.y - 1.40in)
+
+Rel1: box "related_set" bold "state: present" small "(independent slot under ∅)" small fit rad 6px \
+    fill 0xe6f7ed color 0x15803d thick at (Root.x, BlkB.y - 1.25in)
+
+arrow from BlkA.n up 0.28in then right until even with Root.sw then to Root.sw color 0xb45309
+arrow from BlkB.n up 0.28in then left until even with Root.se then to Root.se color 0xbe123c
+arrow from Rel1.n to Root.s color 0x15803d
+
+Sum1: box "Result: PRJ-d3e4f5 blocked_by PRJ-a1b2c3 + related_to." bold \
+    "Opposing blocking directions compete in one slot under ∅" small \
+    "(preventing a 2-cycle), while related_to stays independent." small \
+    fit rad 6px fill 0xfefce8 color 0xa16207 dashed \
+    at (0.15in, Rel1.y - 1.05in)
+
+# Vertical divider
+line from (3.25in, 0.2in) to (3.25in, Sum1.s.y) color 0x9ca3af dotted
+
+# ===== RIGHT PANEL: Comments with observed_slot_ops =====
+H2: text "B. Comments + observed_slot_ops" bold at (6.05in, 0in)
+
+TC: box "ticket_create" bold "PRJ-a1b2c3" small fit rad 7px \
+    fill 0xe6f7ed color 0x15803d thick at (H2.x, -0.70in)
+
+P1: box "Replica A" small "F1: priority = P0" bold "stamp 10 (loses)" small fit rad 6px \
+    fill 0xf3f4f6 color 0x6b7280 dashed at (TC.x - 1.55in, TC.y - 1.30in)
+P2: box "Replica B" small "F2: priority = P3" bold "stamp 20 ★ WINS" small fit rad 6px \
+    fill 0xeaf4ff color 0x1d4ed8 thick at (TC.x, TC.y - 1.30in)
+M1: box "Replica A" small "C1: comment_add" bold "observed: [F1]" small "possibly_diverged:" small "[field:priority]" small fit rad 6px \
+    fill 0xfff4e0 color 0xb45309 thick at (TC.x + 1.55in, TC.y - 1.30in)
+
+DM: box "branch_dismiss" bold "author: carol" small "(marks C1 reviewed)" small fit rad 6px \
+    fill 0xf1ecff color 0x6d28d9 thick at (M1.x, M1.y - 1.30in)
+
+arrow from P1.n up 0.25in then right until even with TC.sw then to TC.sw color 0x6b7280
+arrow from P2.n to TC.s color 0x1d4ed8
+arrow from M1.n up 0.25in then left until even with TC.se then to TC.se color 0xb45309
+arrow from DM.n to M1.s color 0x6d28d9
+
+Sum2: box "Comments stay immutable and grow-only." bold \
+    "observed_slot_ops lets reduction flag possibly diverged" small \
+    "context, and branch_dismiss clears unreviewed status." small \
+    fit rad 6px fill 0xe6f7ed color 0x15803d \
+    at (H2.x, Sum1.y)

@@ -1,0 +1,64 @@
+<svg xmlns='http://www.w3.org/2000/svg' style='font-size:initial;' class="pikchr" width="1153" height="593" viewBox="0 0 1373.92 706.795" data-pikchr-date="20260403102956">
+<text x="259.422" y="30.96" text-anchor="middle" font-weight="bold" fill="rgb(0,0,0)" font-size="90%" dominant-baseline="central">A. Remove vs. Set at One Fork</text>
+<path d="M199.669,166.392L319.176,166.392A10.5 10.5 0 0 0 329.676 155.892L329.676,113.388A10.5 10.5 0 0 0 319.176 102.888L199.669,102.888A10.5 10.5 0 0 0 189.169 113.388L189.169,155.892A10.5 10.5 0 0 0 199.669 166.392Z"  style="fill:rgb(243,244,246);stroke-width:3.24;stroke:rgb(75,85,99);" />
+<text x="259.422" y="116.496" text-anchor="middle" font-weight="bold" fill="rgb(75,85,99)" font-size="90%" dominant-baseline="central">L1: label_set</text>
+<text x="259.422" y="134.64" text-anchor="middle" fill="rgb(75,85,99)" font-size="90%" dominant-baseline="central">env:dev</text>
+<text x="259.422" y="150.97" text-anchor="middle" fill="rgb(75,85,99)" font-size="72%" dominant-baseline="central">(on the winning path)</text>
+<path d="M12.66,373.435L146.185,373.435A10.5 10.5 0 0 0 156.685 362.935L156.685,309.545A10.5 10.5 0 0 0 146.185 299.045L12.66,299.045A10.5 10.5 0 0 0 2.16 309.545L2.16,362.935A10.5 10.5 0 0 0 12.66 373.435Z"  style="fill:rgb(243,244,246);stroke-width:2.16;stroke:rgb(107,114,128);stroke-dasharray:7.2,7.2;" />
+<text x="79.4223" y="310.838" text-anchor="middle" fill="rgb(107,114,128)" font-size="72%" dominant-baseline="central">Replica A</text>
+<text x="79.4223" y="327.168" text-anchor="middle" font-weight="bold" fill="rgb(107,114,128)" font-size="90%" dominant-baseline="central">R1: label_remove</text>
+<text x="79.4223" y="345.312" text-anchor="middle" fill="rgb(107,114,128)" font-size="90%" dominant-baseline="central">key: env</text>
+<text x="79.4223" y="361.642" text-anchor="middle" fill="rgb(107,114,128)" font-size="72%" dominant-baseline="central">stamp 20  (loses)</text>
+<path d="M371.333,373.435L507.512,373.435A10.5 10.5 0 0 0 518.012 362.935L518.012,309.545A10.5 10.5 0 0 0 507.512 299.045L371.333,299.045A10.5 10.5 0 0 0 360.833 309.545L360.833,362.935A10.5 10.5 0 0 0 371.333 373.435Z"  style="fill:rgb(234,244,255);stroke-width:3.24;stroke:rgb(29,78,216);" />
+<text x="439.422" y="310.838" text-anchor="middle" fill="rgb(29,78,216)" font-size="72%" dominant-baseline="central">Replica B</text>
+<text x="439.422" y="327.168" text-anchor="middle" font-weight="bold" fill="rgb(29,78,216)" font-size="90%" dominant-baseline="central">L2: label_set</text>
+<text x="439.422" y="345.312" text-anchor="middle" fill="rgb(29,78,216)" font-size="90%" dominant-baseline="central">env:prod  ★ WINS</text>
+<text x="439.422" y="361.642" text-anchor="middle" fill="rgb(29,78,216)" font-size="72%" dominant-baseline="central">stamp 30  (winning end)</text>
+<polygon points="192.244,163.317 196.564,175.557 187.924,175.557" style="fill:rgb(107,114,128)"/>
+<path d="M79.4223,299.045L79.4223,258.725L192.244,258.725L192.244,169.437"  style="fill:none;stroke-width:2.16;stroke-linejoin:round;stroke:rgb(107,114,128);" />
+<polygon points="326.601,163.317 330.921,175.557 322.281,175.557" style="fill:rgb(29,78,216)"/>
+<path d="M439.422,299.045L439.422,258.725L326.601,258.725L326.601,169.437"  style="fill:none;stroke-width:2.16;stroke-linejoin:round;stroke:rgb(29,78,216);" />
+<path d="M86.578,704.635L432.267,704.635A9 9 0 0 0 441.267 695.635L441.267,639.245A9 9 0 0 0 432.267 630.245L86.578,630.245A9 9 0 0 0 77.578 639.245L77.578,695.635A9 9 0 0 0 86.578 704.635Z"  style="fill:rgb(230,247,237);stroke-width:2.16;stroke:rgb(21,128,61);" />
+<text x="259.422" y="643.853" text-anchor="middle" font-weight="bold" fill="rgb(21,128,61)" font-size="90%" dominant-baseline="central">Result after merge: env:prod is PRESENT.</text>
+<text x="259.422" y="660.182" text-anchor="middle" fill="rgb(21,128,61)" font-size="72%" dominant-baseline="central">R1 and L2 both write the env slot under L1,</text>
+<text x="259.422" y="674.698" text-anchor="middle" fill="rgb(21,128,61)" font-size="72%" dominant-baseline="central">so they compete and the greater stamp wins.</text>
+<text x="259.422" y="689.213" text-anchor="middle" fill="rgb(21,128,61)" font-size="72%" dominant-baseline="central">Had R1 carried the greater stamp, env would be absent.</text>
+<path d="M669.822,2.16L669.822,704.635"  style="fill:none;stroke-width:2.16;stroke:rgb(156,163,175);stroke-dasharray:2.16,7.2;" />
+<text x="1080.22" y="30.96" text-anchor="middle" font-weight="bold" fill="rgb(0,0,0)" font-size="90%" dominant-baseline="central">B. Later Stamps Beneath a Losing Branch Do Not Count</text>
+<path d="M1020.47,166.392L1139.98,166.392A10.5 10.5 0 0 0 1150.48 155.892L1150.48,113.388A10.5 10.5 0 0 0 1139.98 102.888L1020.47,102.888A10.5 10.5 0 0 0 1009.97 113.388L1009.97,155.892A10.5 10.5 0 0 0 1020.47 166.392Z"  style="fill:rgb(243,244,246);stroke-width:3.24;stroke:rgb(75,85,99);" />
+<text x="1080.22" y="116.496" text-anchor="middle" font-weight="bold" fill="rgb(75,85,99)" font-size="90%" dominant-baseline="central">L1: label_set</text>
+<text x="1080.22" y="134.64" text-anchor="middle" fill="rgb(75,85,99)" font-size="90%" dominant-baseline="central">env:dev</text>
+<text x="1080.22" y="150.97" text-anchor="middle" fill="rgb(75,85,99)" font-size="72%" dominant-baseline="central">(on the winning path)</text>
+<path d="M832.091,373.435L968.353,373.435A10.5 10.5 0 0 0 978.853 362.935L978.853,309.545A10.5 10.5 0 0 0 968.353 299.045L832.091,299.045A10.5 10.5 0 0 0 821.591 309.545L821.591,362.935A10.5 10.5 0 0 0 832.091 373.435Z"  style="fill:rgb(243,244,246);stroke-width:2.16;stroke:rgb(107,114,128);stroke-dasharray:7.2,7.2;" />
+<text x="900.222" y="310.838" text-anchor="middle" fill="rgb(107,114,128)" font-size="72%" dominant-baseline="central">Replica A</text>
+<text x="900.222" y="327.168" text-anchor="middle" font-weight="bold" fill="rgb(107,114,128)" font-size="90%" dominant-baseline="central">L2: label_set</text>
+<text x="900.222" y="345.312" text-anchor="middle" fill="rgb(107,114,128)" font-size="90%" dominant-baseline="central">env:staging</text>
+<text x="900.222" y="361.642" text-anchor="middle" fill="rgb(107,114,128)" font-size="72%" dominant-baseline="central">stamp 5  (loses the fork)</text>
+<path d="M1192.13,373.435L1328.31,373.435A10.5 10.5 0 0 0 1338.81 362.935L1338.81,309.545A10.5 10.5 0 0 0 1328.31 299.045L1192.13,299.045A10.5 10.5 0 0 0 1181.63 309.545L1181.63,362.935A10.5 10.5 0 0 0 1192.13 373.435Z"  style="fill:rgb(234,244,255);stroke-width:3.24;stroke:rgb(29,78,216);" />
+<text x="1260.22" y="310.838" text-anchor="middle" fill="rgb(29,78,216)" font-size="72%" dominant-baseline="central">Replica B</text>
+<text x="1260.22" y="327.168" text-anchor="middle" font-weight="bold" fill="rgb(29,78,216)" font-size="90%" dominant-baseline="central">L3: label_set</text>
+<text x="1260.22" y="345.312" text-anchor="middle" fill="rgb(29,78,216)" font-size="90%" dominant-baseline="central">env:prod  ★ WINS</text>
+<text x="1260.22" y="361.642" text-anchor="middle" fill="rgb(29,78,216)" font-size="72%" dominant-baseline="central">stamp 10  (winning end)</text>
+<polygon points="1013.04,163.317 1017.36,175.557 1008.72,175.557" style="fill:rgb(107,114,128)"/>
+<path d="M900.222,299.045L900.222,258.725L1013.04,258.725L1013.04,169.437"  style="fill:none;stroke-width:2.16;stroke-linejoin:round;stroke:rgb(107,114,128);" />
+<polygon points="1147.4,163.317 1151.72,175.557 1143.08,175.557" style="fill:rgb(29,78,216)"/>
+<path d="M1260.22,299.045L1260.22,258.725L1147.4,258.725L1147.4,169.437"  style="fill:none;stroke-width:2.16;stroke-linejoin:round;stroke:rgb(29,78,216);" />
+<path d="M820.355,567.835L980.09,567.835A10.5 10.5 0 0 0 990.59 557.335L990.59,503.945A10.5 10.5 0 0 0 980.09 493.445L820.355,493.445A10.5 10.5 0 0 0 809.855 503.945L809.855,557.335A10.5 10.5 0 0 0 820.355 567.835Z"  style="fill:rgb(243,244,246);stroke-width:2.16;stroke:rgb(107,114,128);stroke-dasharray:7.2,7.2;" />
+<text x="900.222" y="505.238" text-anchor="middle" fill="rgb(107,114,128)" font-size="72%" dominant-baseline="central">Replica A</text>
+<text x="900.222" y="521.568" text-anchor="middle" font-weight="bold" fill="rgb(107,114,128)" font-size="90%" dominant-baseline="central">L4: label_set</text>
+<text x="900.222" y="539.712" text-anchor="middle" fill="rgb(107,114,128)" font-size="90%" dominant-baseline="central">env:qa</text>
+<text x="900.222" y="556.042" text-anchor="middle" fill="rgb(107,114,128)" font-size="72%" dominant-baseline="central">stamp 20  (never compared)</text>
+<path d="M1159.19,558.763L1361.26,558.763A10.5 10.5 0 0 0 1371.76 548.263L1371.76,513.017A10.5 10.5 0 0 0 1361.26 502.517L1159.19,502.517A10.5 10.5 0 0 0 1148.69 513.017L1148.69,548.263A10.5 10.5 0 0 0 1159.19 558.763Z"  style="fill:rgb(230,247,237);stroke-width:2.16;stroke:rgb(21,128,61);stroke-dasharray:7.2,7.2;" />
+<text x="1260.22" y="514.31" text-anchor="middle" fill="rgb(21,128,61)" font-size="72%" dominant-baseline="central">Next local write</text>
+<text x="1260.22" y="530.64" text-anchor="middle" font-weight="bold" fill="rgb(21,128,61)" font-size="90%" dominant-baseline="central">label_set or label_remove</text>
+<text x="1260.22" y="546.97" text-anchor="middle" fill="rgb(21,128,61)" font-size="72%" dominant-baseline="central">attaches to L3</text>
+<polygon points="900.222,373.435 904.542,385.675 895.902,385.675" style="fill:rgb(107,114,128)"/>
+<path d="M900.222,493.445L900.222,379.555"  style="fill:none;stroke-width:2.16;stroke:rgb(107,114,128);" />
+<polygon points="1260.22,373.435 1264.54,385.675 1255.9,385.675" style="fill:rgb(21,128,61)"/>
+<path d="M1260.22,502.517L1260.22,379.555"  style="fill:none;stroke-width:2.16;stroke:rgb(21,128,61);stroke-dasharray:7.2,7.2;" />
+<path d="M907.378,697.378L1253.07,697.378A9 9 0 0 0 1262.07 688.378L1262.07,646.502A9 9 0 0 0 1253.07 637.502L907.378,637.502A9 9 0 0 0 898.378 646.502L898.378,688.378A9 9 0 0 0 907.378 697.378Z"  style="fill:rgb(230,247,237);stroke-width:2.16;stroke:rgb(21,128,61);" />
+<text x="1080.22" y="651.11" text-anchor="middle" font-weight="bold" fill="rgb(21,128,61)" font-size="90%" dominant-baseline="central">Result after merge: env:prod is PRESENT.</text>
+<text x="1080.22" y="667.44" text-anchor="middle" fill="rgb(21,128,61)" font-size="72%" dominant-baseline="central">The walk compares only L2 and L3, the children of L1.</text>
+<text x="1080.22" y="681.955" text-anchor="middle" fill="rgb(21,128,61)" font-size="72%" dominant-baseline="central">L4 sits beneath the loser, so its later stamp is irrelevant.</text>
+</svg>
+

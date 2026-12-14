@@ -1,0 +1,57 @@
+<svg xmlns='http://www.w3.org/2000/svg' style='font-size:initial;' class="pikchr" width="1037" height="555" viewBox="0 0 1179.36 631.544" data-pikchr-date="20260403102956">
+<path d="M602.307,48.528L727.771,48.528A23.184 23.184 0 0 0 750.955 25.344A23.184 23.184 0 0 0 727.771 2.16L602.307,2.16A23.184 23.184 0 0 0 579.123 25.344A23.184 23.184 0 0 0 602.307 48.528Z"  style="fill:rgb(241,236,255);stroke-width:3.24;stroke:rgb(109,40,217);" />
+<text x="665.039" y="16.0704" text-anchor="middle" font-weight="bold" fill="rgb(109,40,217)" font-size="92%" dominant-baseline="central">Workspace Root  ∅</text>
+<text x="665.039" y="32.7629" text-anchor="middle" fill="rgb(109,40,217)" font-size="73.6%" dominant-baseline="central">(implicit, prefix: PRJ)</text>
+<path d="M234.705,252.202L332.173,252.202A12 12 0 0 0 344.173 240.202L344.173,199.286A12 12 0 0 0 332.173 187.286L234.705,187.286A12 12 0 0 0 222.705 199.286L222.705,240.202A12 12 0 0 0 234.705 252.202Z"  style="fill:rgb(230,247,237);stroke-width:3.24;stroke:rgb(21,128,61);" />
+<text x="283.439" y="201.197" text-anchor="middle" font-weight="bold" fill="rgb(21,128,61)" font-size="92%" dominant-baseline="central">ticket_create</text>
+<text x="283.439" y="219.744" text-anchor="middle" fill="rgb(21,128,61)" font-size="92%" dominant-baseline="central">PRJ-a1b2c3</text>
+<text x="283.439" y="236.436" text-anchor="middle" fill="rgb(21,128,61)" font-size="73.6%" dominant-baseline="central">parent: null</text>
+<path d="M591.701,250.347L738.378,250.347A12 12 0 0 0 750.378 238.347L750.378,201.141A12 12 0 0 0 738.378 189.141L591.701,189.141A12 12 0 0 0 579.701 201.141L579.701,238.347A12 12 0 0 0 591.701 250.347Z"  style="fill:rgb(252,232,236);stroke-width:3.24;stroke:rgb(190,18,60);" />
+<text x="665.039" y="203.052" text-anchor="middle" font-weight="bold" fill="rgb(190,18,60)" font-size="92%" dominant-baseline="central">blocking_set</text>
+<text x="665.039" y="219.744" text-anchor="middle" fill="rgb(190,18,60)" font-size="73.6%" dominant-baseline="central">[PRJ-a1b2c3, PRJ-d3e4f5]</text>
+<text x="665.039" y="234.582" text-anchor="middle" fill="rgb(190,18,60)" font-size="73.6%" dominant-baseline="central">direction: b_blocked_by_a</text>
+<path d="M993.311,252.202L1099.97,252.202A12 12 0 0 0 1111.97 240.202L1111.97,199.286A12 12 0 0 0 1099.97 187.286L993.311,187.286A12 12 0 0 0 981.311 199.286L981.311,240.202A12 12 0 0 0 993.311 252.202Z"  style="fill:rgb(234,244,255);stroke-width:3.24;stroke:rgb(29,78,216);" />
+<text x="1046.64" y="201.197" text-anchor="middle" font-weight="bold" fill="rgb(29,78,216)" font-size="92%" dominant-baseline="central">ticket_create</text>
+<text x="1046.64" y="219.744" text-anchor="middle" fill="rgb(29,78,216)" font-size="92%" dominant-baseline="central">PRJ-d3e4f5</text>
+<text x="1046.64" y="236.436" text-anchor="middle" fill="rgb(29,78,216)" font-size="73.6%" dominant-baseline="central">parent: PRJ-a1b2c3</text>
+<path d="M11.4197,422.928L109.059,422.928A9 9 0 0 0 118.059 413.928L118.059,385.56A9 9 0 0 0 109.059 376.56L11.4197,376.56A9 9 0 0 0 2.41966 385.56L2.41966,413.928A9 9 0 0 0 11.4197 422.928Z"  style="fill:rgb(243,244,246);stroke-width:2.16;stroke:rgb(75,85,99);" />
+<text x="60.2392" y="390.47" text-anchor="middle" font-weight="bold" fill="rgb(75,85,99)" font-size="92%" dominant-baseline="central">field_update</text>
+<text x="60.2392" y="407.163" text-anchor="middle" fill="rgb(75,85,99)" font-size="73.6%" dominant-baseline="central">title: "Fix auth"</text>
+<path d="M241.101,422.928L325.778,422.928A9 9 0 0 0 334.778 413.928L334.778,385.56A9 9 0 0 0 325.778 376.56L241.101,376.56A9 9 0 0 0 232.101 385.56L232.101,413.928A9 9 0 0 0 241.101 422.928Z"  style="fill:rgb(255,244,224);stroke-width:2.16;stroke:rgb(180,83,9);" />
+<text x="283.439" y="390.47" text-anchor="middle" font-weight="bold" fill="rgb(180,83,9)" font-size="92%" dominant-baseline="central">state_set</text>
+<text x="283.439" y="407.163" text-anchor="middle" fill="rgb(180,83,9)" font-size="73.6%" dominant-baseline="central">state: deferred</text>
+<path d="M443.709,422.928L511.969,422.928A9 9 0 0 0 520.969 413.928L520.969,385.56A9 9 0 0 0 511.969 376.56L443.709,376.56A9 9 0 0 0 434.709 385.56L434.709,413.928A9 9 0 0 0 443.709 422.928Z"  style="fill:rgb(230,247,237);stroke-width:2.16;stroke:rgb(21,128,61);" />
+<text x="477.839" y="390.47" text-anchor="middle" font-weight="bold" fill="rgb(21,128,61)" font-size="92%" dominant-baseline="central">label_set</text>
+<text x="477.839" y="407.163" text-anchor="middle" fill="rgb(21,128,61)" font-size="73.6%" dominant-baseline="central">area:auth</text>
+<path d="M11.16,566.928L109.318,566.928A9 9 0 0 0 118.318 557.928L118.318,529.56A9 9 0 0 0 109.318 520.56L11.16,520.56A9 9 0 0 0 2.16 529.56L2.16,557.928A9 9 0 0 0 11.16 566.928Z"  style="fill:rgb(243,244,246);stroke-width:2.16;stroke:rgb(75,85,99);" />
+<text x="60.2392" y="534.47" text-anchor="middle" font-weight="bold" fill="rgb(75,85,99)" font-size="92%" dominant-baseline="central">field_update</text>
+<text x="60.2392" y="551.163" text-anchor="middle" fill="rgb(75,85,99)" font-size="73.6%" dominant-baseline="central">title: "Fix OAuth"</text>
+<path d="M976.702,430.347L1116.58,430.347A9 9 0 0 0 1125.58 421.347L1125.58,378.141A9 9 0 0 0 1116.58 369.141L976.702,369.141A9 9 0 0 0 967.702 378.141L967.702,421.347A9 9 0 0 0 976.702 430.347Z"  style="fill:rgb(243,244,246);stroke-width:2.16;stroke:rgb(75,85,99);" />
+<text x="1046.64" y="383.052" text-anchor="middle" font-weight="bold" fill="rgb(75,85,99)" font-size="92%" dominant-baseline="central">comment_add</text>
+<text x="1046.64" y="399.744" text-anchor="middle" fill="rgb(75,85,99)" font-size="73.6%" dominant-baseline="central">"Reproduced on CI"</text>
+<text x="1046.64" y="414.582" text-anchor="middle" fill="rgb(75,85,99)" font-size="73.6%" dominant-baseline="central">observed_slot_ops: [R1]</text>
+<polygon points="585.914,41.7376 590.594,54.6976 581.234,54.6976" style="fill:rgb(109,40,217)"/>
+<path d="M283.439,187.286L283.439,136.886L585.914,136.886L585.914,48.2176"  style="fill:none;stroke-width:2.16;stroke-linejoin:round;stroke:rgb(109,40,217);" />
+<text x="420.276" y="118.166" text-anchor="middle" font-style="italic" fill="rgb(109,40,217)" font-size="73.6%" dominant-baseline="central">causal_parent: null</text>
+<polygon points="665.039,48.528 669.719,61.488 660.359,61.488" style="fill:rgb(109,40,217)"/>
+<path d="M665.039,189.141L665.039,55.008"  style="fill:none;stroke-width:2.16;stroke:rgb(109,40,217);" />
+<polygon points="744.165,41.7376 748.845,54.6976 739.485,54.6976" style="fill:rgb(109,40,217)"/>
+<path d="M1046.64,187.286L1046.64,136.886L744.165,136.886L744.165,48.2176"  style="fill:none;stroke-width:2.16;stroke-linejoin:round;stroke:rgb(109,40,217);" />
+<text x="909.802" y="118.166" text-anchor="middle" font-style="italic" fill="rgb(109,40,217)" font-size="73.6%" dominant-baseline="central">causal_parent: null</text>
+<polygon points="226.22,248.687 230.9,261.647 221.54,261.647" style="fill:rgb(75,85,99)"/>
+<path d="M60.2392,376.56L60.2392,333.36L226.22,333.36L226.22,255.167"  style="fill:none;stroke-width:2.16;stroke-linejoin:round;stroke:rgb(75,85,99);" />
+<polygon points="283.439,252.202 288.119,265.162 278.759,265.162" style="fill:rgb(75,85,99)"/>
+<path d="M283.439,376.56L283.439,258.682"  style="fill:none;stroke-width:2.16;stroke:rgb(75,85,99);" />
+<polygon points="340.659,248.687 345.339,261.647 335.979,261.647" style="fill:rgb(75,85,99)"/>
+<path d="M477.839,376.56L477.839,333.36L340.659,333.36L340.659,255.167"  style="fill:none;stroke-width:2.16;stroke-linejoin:round;stroke:rgb(75,85,99);" />
+<polygon points="60.2392,422.928 64.9192,435.888 55.5592,435.888" style="fill:rgb(75,85,99)"/>
+<path d="M60.2392,520.56L60.2392,429.408"  style="fill:none;stroke-width:2.16;stroke:rgb(75,85,99);" />
+<polygon points="1046.64,252.202 1051.32,265.162 1041.96,265.162" style="fill:rgb(75,85,99)"/>
+<path d="M1046.64,369.141L1046.64,258.682"  style="fill:none;stroke-width:2.16;stroke:rgb(75,85,99);" />
+<path d="M766.676,570.637L1168.2,570.637A9 9 0 0 0 1177.2 561.637L1177.2,525.851A9 9 0 0 0 1168.2 516.851L766.676,516.851A9 9 0 0 0 757.676 525.851L757.676,561.637A9 9 0 0 0 766.676 570.637Z"  style="fill:rgb(254,252,232);stroke-width:2.16;stroke:rgb(161,98,7);stroke-dasharray:7.2,7.2;" />
+<text x="967.439" y="528.906" text-anchor="middle" fill="rgb(161,98,7)" font-size="73.6%" dominant-baseline="central">Note: Sub-tickets (parent: PRJ-a1b2c3) and pair-scoped</text>
+<text x="967.439" y="543.744" text-anchor="middle" fill="rgb(161,98,7)" font-size="73.6%" dominant-baseline="central">relationships ([PRJ-a1b2c3, PRJ-d3e4f5]) both attach directly to ∅,</text>
+<text x="967.439" y="558.582" text-anchor="middle" fill="rgb(161,98,7)" font-size="73.6%" dominant-baseline="central">keeping mutable hierarchy and edges symmetric and decoupled.</text>
+<text x="186.493" y="617.328" text-anchor="middle" font-style="italic" fill="rgb(0,0,0)" font-size="73.6%" dominant-baseline="central">Arrows point up from each operation to its causal_parent.</text>
+</svg>
+

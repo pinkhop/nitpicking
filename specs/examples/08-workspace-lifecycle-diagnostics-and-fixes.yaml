@@ -1,0 +1,368 @@
+metadata:
+  version: "1.0.0"
+  version_date: "2026-12-13"
+  status: "Approved"
+  specification:
+    title: "Nitpicking CLI (`nitpicking` and `nit`) — Specification"
+    locations:
+      - "specs/cli/SPEC.md"
+    version: "1.0.0"
+    version_date: "2026-12-13"
+
+examples:
+  - id: ws-init-precedence-positional-over-flag-and-env
+    summary: "nitpicking workspace init resolves prefix from positional argument before --prefix and NP_PREFIX."
+    illustrates:
+      - NP-CMD-WORKSPACE-001
+      - NP-FLAGS-001
+      - NP-NITPICKING-008
+    given:
+      cwd: "/work/new-proj"
+      env:
+        NP_PREFIX: "ENV"
+    when:
+      cli: nitpicking
+      argv: [workspace, init, POS, --prefix, FLG]
+    then:
+      exit_status: 0
+      stderr_empty: true
+      stdout_reports:
+        workspace_path: "/work/new-proj/.np"
+        prefix: "POS"
+      observable_workspace:
+        prefix: "POS"
+        operation_count: 0
+        claim_count: 0
+        hlc: { physical_ms: 0, logical_counter: 0 }
+    because: >
+      Under NP-CMD-WORKSPACE-001, prefix resolution precedence is positional [<prefix>], then --prefix,
+      then NP_PREFIX, initializing /work/new-proj/.np with permanent prefix "POS". Under
+      NP-CMD-WORKSPACE-001 item 3 and NP-NITPICKING-008, human output conveys the resolved workspace path
+      and permanent prefix without mandating replica_id in default output.
+
+  - id: ws-info-canonical-path-prefix-and-replica-id
+    summary: "workspace info reports canonical workspace_path, permanent prefix, and replica_id (in nit JSON; replica_id optional by default in nitpicking) without mutating state."
+    illustrates:
+      - NP-CMD-WORKSPACE-002
+      - NP-FLAGS-003
+      - NP-FLAGS-004
+      - NP-FLAGS-005
+      - NP-FLAGS-006
+      - NP-NIT-012
+      - NP-NITPICKING-008
+    given:
+      cwd: "/work/repo/sub"
+      workspaces:
+        "/work/repo/.np":
+          prefix: "FOO"
+          replica_id: "rep-info-000000000000001"
+          state:
+            tickets: []
+    when:
+      invocations:
+        - { cli: nit, argv: [workspace, info] }
+        - { cli: nitpicking, argv: [workspace, info] }
+    then:
+      outcomes:
+        - exit_status: 0
+          stderr_empty: true
+          stdout_json:
+            subset_object:
+              workspace_path: "/work/repo/.np"
+              prefix: "FOO"
+              replica_id: "rep-info-000000000000001"
+        - exit_status: 0
+          stderr_empty: true
+          stdout_reports:
+            workspace_path: "/work/repo/.np"
+            prefix: "FOO"
+    because: >
+      Under NP-CMD-WORKSPACE-002 and NP-FLAGS-003–006, upward traversal from /work/repo/sub discovers
+      /work/repo/.np. nit returns workspace_path, prefix, and replica_id under floor-not-ceiling
+      JSON semantics (NP-NIT-012), while nitpicking conveys the workspace path and prefix with
+      replica_id available by default or on request (NP-NITPICKING-008).
+
+  - id: ws-doctor-diagnostic-checks-and-deduplication
+    summary: "workspace doctor reports top-down blocks_descendants on the blocking ancestor, deduplicates closed and deferred ancestor findings root-toward-leaf, and keeps healthy true when only warning/info findings exist."
+    illustrates:
+      - NP-CMD-WORKSPACE-003
+      - NP-CMD-WORKSPACE-004
+      - NP-DIAGNOSTICS-001
+      - NP-DIAGNOSTICS-002
+      - NP-NIT-010
+      - NP-NIT-012
+      - NP-NITPICKING-008
+    observation_note: >
+      Closed ancestors FOO-cccccc and FOO-ffffff above non-closed descendants represent a
+      post-merge state unreachable via local state close without --cascade; load via bundle
+      restore/merge or direct test setup.
+    given:
+      cwd: "/work/repo"
+      workspace:
+        prefix: "FOO"
+        operations:
+          - { op_id: "op-1", causal_parent: null, replica_id: "rep-one-0000000000000001", hlc: { physical_ms: 1796774399000, logical_counter: 0 }, wall_time_ms: 1796774399000, author: "alice", ticket_id: "FOO-aaaaaa", op_type: "ticket_create", payload: { title: "Deferred root", description: "", acceptance_criteria: "", priority: "P2", state: "deferred", parent: null } }
+          - { op_id: "op-2", causal_parent: null, replica_id: "rep-one-0000000000000001", hlc: { physical_ms: 1796774400000, logical_counter: 0 }, wall_time_ms: 1796774400000, author: "alice", ticket_id: "FOO-bbbbbb", op_type: "ticket_create", payload: { title: "Open parent blocked by deferred", description: "", acceptance_criteria: "", priority: "P2", state: "open", parent: null } }
+          - { op_id: "op-3", causal_parent: null, replica_id: "rep-one-0000000000000001", hlc: { physical_ms: 1796774401000, logical_counter: 0 }, wall_time_ms: 1796774401000, author: "alice", endpoints: ["FOO-aaaaaa", "FOO-bbbbbb"], op_type: "blocking_set", payload: { direction: "b_blocked_by_a" } }
+          - { op_id: "op-4", causal_parent: null, replica_id: "rep-one-0000000000000001", hlc: { physical_ms: 1796774402000, logical_counter: 0 }, wall_time_ms: 1796774402000, author: "alice", ticket_id: "FOO-jjjjjj", op_type: "ticket_create", payload: { title: "Open child under blocked parent", description: "", acceptance_criteria: "", priority: "P2", state: "open", parent: "FOO-bbbbbb" } }
+          - { op_id: "op-5", causal_parent: null, replica_id: "rep-one-0000000000000001", hlc: { physical_ms: 1796774403000, logical_counter: 0 }, wall_time_ms: 1796774403000, author: "alice", ticket_id: "FOO-kkkkkk", op_type: "ticket_create", payload: { title: "Open grandchild under blocked parent", description: "", acceptance_criteria: "", priority: "P2", state: "open", parent: "FOO-jjjjjj" } }
+          - { op_id: "op-6", causal_parent: null, replica_id: "rep-one-0000000000000001", hlc: { physical_ms: 1796774404000, logical_counter: 0 }, wall_time_ms: 1796774404000, author: "alice", ticket_id: "FOO-dddddd", op_type: "ticket_create", payload: { title: "Nested deferred child", description: "", acceptance_criteria: "", priority: "P2", state: "deferred", parent: "FOO-aaaaaa" } }
+          - { op_id: "op-7", causal_parent: null, replica_id: "rep-one-0000000000000001", hlc: { physical_ms: 1796774405000, logical_counter: 0 }, wall_time_ms: 1796774405000, author: "alice", ticket_id: "FOO-eeeeee", op_type: "ticket_create", payload: { title: "Open under deferred chain", description: "", acceptance_criteria: "", priority: "P2", state: "open", parent: "FOO-dddddd" } }
+          - { op_id: "op-8", causal_parent: null, replica_id: "rep-one-0000000000000001", hlc: { physical_ms: 1796774406000, logical_counter: 0 }, wall_time_ms: 1796774406000, author: "alice", ticket_id: "FOO-cccccc", op_type: "ticket_create", payload: { title: "Closed root", description: "", acceptance_criteria: "", priority: "P2", state: "open", parent: null } }
+          - { op_id: "op-9", causal_parent: null, replica_id: "rep-one-0000000000000001", hlc: { physical_ms: 1796774407000, logical_counter: 0 }, wall_time_ms: 1796774407000, author: "alice", ticket_id: "FOO-ffffff", op_type: "ticket_create", payload: { title: "Nested closed child", description: "", acceptance_criteria: "", priority: "P2", state: "open", parent: "FOO-cccccc" } }
+          - { op_id: "op-10", causal_parent: null, replica_id: "rep-one-0000000000000001", hlc: { physical_ms: 1796774408000, logical_counter: 0 }, wall_time_ms: 1796774408000, author: "alice", ticket_id: "FOO-gggggg", op_type: "ticket_create", payload: { title: "Deferred under closed", description: "", acceptance_criteria: "", priority: "P2", state: "deferred", parent: "FOO-ffffff" } }
+          - { op_id: "op-11", causal_parent: null, replica_id: "rep-one-0000000000000001", hlc: { physical_ms: 1796774409000, logical_counter: 0 }, wall_time_ms: 1796774409000, author: "alice", ticket_id: "FOO-hhhhhh", op_type: "ticket_create", payload: { title: "Open under closed chain", description: "", acceptance_criteria: "", priority: "P2", state: "open", parent: "FOO-gggggg" } }
+          - { op_id: "op-12", causal_parent: "op-8", replica_id: "rep-one-0000000000000001", hlc: { physical_ms: 1796774410000, logical_counter: 0 }, wall_time_ms: 1796774410000, author: "alice", ticket_id: "FOO-cccccc", op_type: "state_set", payload: { state: "closed" } }
+          - { op_id: "op-13", causal_parent: "op-8", replica_id: "rep-one-0000000000000001", hlc: { physical_ms: 1796774411000, logical_counter: 0 }, wall_time_ms: 1796774411000, author: "alice", ticket_id: "FOO-cccccc", op_type: "comment_add", payload: { comment_id: "FOO-cccccc-c111111", body: "Closed root", observed_slot_ops: ["op-12"] } }
+          - { op_id: "op-14", causal_parent: "op-9", replica_id: "rep-one-0000000000000001", hlc: { physical_ms: 1796774412000, logical_counter: 0 }, wall_time_ms: 1796774412000, author: "alice", ticket_id: "FOO-ffffff", op_type: "state_set", payload: { state: "closed" } }
+          - { op_id: "op-15", causal_parent: "op-9", replica_id: "rep-one-0000000000000001", hlc: { physical_ms: 1796774413000, logical_counter: 0 }, wall_time_ms: 1796774413000, author: "alice", ticket_id: "FOO-ffffff", op_type: "comment_add", payload: { comment_id: "FOO-ffffff-c222222", body: "Closed child", observed_slot_ops: ["op-14"] } }
+    when:
+      invocations:
+        - { cli: nit, argv: [workspace, doctor] }
+        - { cli: nitpicking, argv: [workspace, doctor] }
+    then:
+      outcomes:
+        - exit_status: 0
+          stderr_empty: true
+          stdout_json:
+            subset_object:
+              workspace_path: "/work/repo/.np"
+              healthy: true
+            findings_include:
+              - { check_id: "blocks_descendants", category: "graph_health", severity: "warning", ticket_ids: ["FOO-bbbbbb"], fixable: false }
+              - { check_id: "closed_ticket_with_non_closed_descendant", category: "integrity", severity: "warning", ticket_ids: ["FOO-cccccc"], fixable: false }
+              - { check_id: "deferred_blocker", category: "graph_health", severity: "warning", ticket_ids: ["FOO-bbbbbb"], fixable: false }
+              - { check_id: "deferred_ticket_with_open_descendant", category: "lifecycle_hygiene", severity: "info", ticket_ids: ["FOO-aaaaaa"], fixable: false }
+        - exit_status: 0
+          stderr_empty: true
+          stdout_reports:
+            workspace_path: "/work/repo/.np"
+            healthy: true
+            affected_ticket_ids: ["FOO-aaaaaa", "FOO-bbbbbb", "FOO-cccccc"]
+    because: >
+      Under NP-DIAGNOSTICS-001, FOO-bbbbbb is an open ticket with an unresolved direct blocker
+      (FOO-aaaaaa) and two non-deleted open descendants (FOO-jjjjjj and FOO-kkkkkk), so
+      blocks_descendants (graph_health, warning, fixable: false) is reported once top-down on
+      FOO-bbbbbb itself rather than on its impacted descendants, alongside deferred_blocker on
+      FOO-bbbbbb. Root-toward-leaf deduplication reports only the topmost closed ancestor
+      FOO-cccccc under closed_ticket_with_non_closed_descendant (omitting FOO-ffffff), and
+      reports only topmost deferred ancestor FOO-aaaaaa under
+      deferred_ticket_with_open_descendant (omitting nested deferred FOO-dddddd and suppressing
+      FOO-gggggg beneath closed ancestor FOO-cccccc). Because zero error-severity findings exist,
+      healthy remains true, while findings_include permits implementation-defined extension checks
+      (NP-NIT-010, NP-NIT-012). In nitpicking, output conveys workspace path, healthy status, and
+      readable findings with canonical ticket IDs without mandating all structured diagnostic
+      fields in default human output (NP-CMD-WORKSPACE-004, NP-NITPICKING-008).
+
+  - id: ws-doctor-corrupted-np-workspace-integrity-error
+    summary: "When upward traversal encounters a corrupted or non-directory .np entry, workspace doctor diagnoses it with workspace_integrity (error), healthy false, and exit 0."
+    illustrates:
+      - NP-CMD-WORKSPACE-003
+      - NP-CMD-WORKSPACE-004
+      - NP-DIAGNOSTICS-001
+      - NP-DIAGNOSTICS-002
+      - NP-NIT-012
+    given:
+      cwd: "/work/broken/sub"
+      files:
+        "/work/broken/.np": "corrupted-non-directory-entry"
+    when:
+      cli: nit
+      argv: [workspace, doctor]
+    then:
+      exit_status: 0
+      stderr_empty: true
+      stdout_json:
+        subset_object:
+          workspace_path: "/work/broken/.np"
+          healthy: false
+        findings_include:
+          - { check_id: "workspace_integrity", category: "integrity", severity: "error", ticket_ids: [], fixable: false }
+    because: >
+      Under NP-CMD-WORKSPACE-003 item 3, NP-CMD-WORKSPACE-004, and NP-DIAGNOSTICS-001 item 1, workspace doctor does not
+      fail early on a corrupted or non-directory .np entry; it reports the canonical .np
+      path, sets healthy to false, emits a workspace_integrity finding (error, fixable: false),
+      and exits 0.
+
+  - id: ws-doctor-no-workspace-root-fallback
+    summary: "When upward traversal reaches the filesystem root without finding a workspace, workspace doctor emits a workspace_integrity finding for cwd."
+    illustrates:
+      - NP-CMD-WORKSPACE-003
+      - NP-CMD-WORKSPACE-004
+      - NP-NIT-012
+    given:
+      cwd: "/work/empty-dir"
+    when:
+      cli: nit
+      argv: [workspace, doctor]
+    then:
+      exit_status: 0
+      stderr_empty: true
+      stdout_json:
+        subset_object:
+          workspace_path: "/work/empty-dir"
+          healthy: false
+        findings_include:
+          - { check_id: "workspace_integrity", category: "integrity", severity: "error", ticket_ids: [], fixable: false }
+    because: >
+      Under NP-CMD-WORKSPACE-003 item 3 and NP-CMD-WORKSPACE-004, when traversal finds no matching workspace,
+      workspace_path is the canonical cwd and a workspace_integrity finding (error, fixable: false)
+      is emitted with healthy: false and exit 0.
+
+  - id: ws-doctor-inherited-blocking-deadlock-blocker-cycle
+    summary: "workspace doctor detects a 3-ticket inherited-blocking deadlock (P parent of C, X blocked_by C, P blocked_by X) as a blocker_cycle error with ticket_ids [C, P, X] sorted canonically and fixable: false in nit."
+    illustrates:
+      - NP-CMD-WORKSPACE-003
+      - NP-CMD-WORKSPACE-004
+      - NP-DIAGNOSTICS-001
+      - NP-DIAGNOSTICS-002
+      - NP-NIT-010
+      - NP-NIT-012
+    given:
+      cwd: "/work/repo"
+      workspace:
+        prefix: "FOO"
+        state:
+          tickets:
+            - { ticket_id: "FOO-pppppp", title: "Open parent P", state: "open", blocked_by: ["FOO-xxxxxx"] }
+            - { ticket_id: "FOO-cccccc", title: "Open child C", state: "open", parent: "FOO-pppppp" }
+            - { ticket_id: "FOO-xxxxxx", title: "Open root X", state: "open", blocked_by: ["FOO-cccccc"] }
+    when:
+      cli: nit
+      argv: [workspace, doctor]
+    then:
+      exit_status: 0
+      stderr_empty: true
+      stdout_json:
+        subset_object:
+          workspace_path: "/work/repo/.np"
+          healthy: false
+        findings_include:
+          - { check_id: "blocker_cycle", category: "graph_health", severity: "error", ticket_ids: ["FOO-cccccc", "FOO-pppppp", "FOO-xxxxxx"], fixable: false }
+    because: >
+      Under NP-DIAGNOSTICS-001 and NP-DIAGNOSTICS-002, FOO-cccccc inherits FOO-pppppp's blocked_by
+      target FOO-xxxxxx while FOO-xxxxxx is blocked_by FOO-cccccc, forming a strongly connected
+      component {FOO-cccccc, FOO-xxxxxx} in the effective-blocker graph; because FOO-pppppp is an
+      open ancestor of FOO-cccccc with a direct blocked_by edge targeting FOO-xxxxxx in that SCC,
+      blocker_cycle (graph_health, error) reports all three tickets sorted canonically as
+      ["FOO-cccccc", "FOO-pppppp", "FOO-xxxxxx"] with healthy: false. Under NP-DIAGNOSTICS-001 and
+      NP-NIT-010, fixable is false in nit because blocker_cycle is not in nit's workspace fix
+      allowlist.
+
+  - id: ws-fix-nit-allowlist-and-parent-cycle-repair
+    summary: "nit workspace fix rejects non-allowlisted check_ids, previews repairs on --dry-run with applied_count 0, repairs parent_cycle by clearing the greatest cycle member's parent, and succeeds idempotently once clean."
+    illustrates:
+      - NP-CMD-WORKSPACE-005
+      - NP-NIT-005
+      - NP-NIT-006
+      - NP-NIT-010
+      - NP-NIT-012
+      - NP-DIAGNOSTICS-003
+      - NP-WRITES-011
+      - NP-EXIT-CODES-003
+      - NP-NITPICKING-008
+    observation_note: >
+      The mutual-parent ticket_create fixture (FOO-aaaaaa and FOO-bbbbbb) represents a
+      post-merge anomalous workspace state unreachable through local CLI mutations alone
+      (local mutations reject parent cycles under NP-HIERARCHY-004). Reproduce this starting state
+      via bundle restore/merge or direct test setup.
+    given:
+      cwd: "/work/repo"
+      workspace:
+        prefix: "FOO"
+        operations:
+          - { op_id: "op-1", causal_parent: null, replica_id: "rep-one-0000000000000001", hlc: { physical_ms: 1700000000000, logical_counter: 0 }, wall_time_ms: 1700000000000, author: "alice", ticket_id: "FOO-aaaaaa", op_type: "ticket_create", payload: { title: "A", description: "", acceptance_criteria: "", priority: "P2", state: "open", parent: "FOO-bbbbbb" } }
+          - { op_id: "op-2", causal_parent: null, replica_id: "rep-one-0000000000000001", hlc: { physical_ms: 1700000000001, logical_counter: 0 }, wall_time_ms: 1700000000001, author: "alice", ticket_id: "FOO-bbbbbb", op_type: "ticket_create", payload: { title: "B", description: "", acceptance_criteria: "", priority: "P2", state: "open", parent: "FOO-aaaaaa" } }
+    when:
+      invocations:
+        - { cli: nit, argv: [workspace, fix, custom_ext_check, --author, agent-1] }
+        - { cli: nit, argv: [workspace, fix, parent_cycle, --dry-run, --author, agent-1] }
+        - { cli: nit, argv: [workspace, fix, parent_cycle, --author, agent-1] }
+        - { cli: nit, argv: [workspace, fix, parent_cycle, --author, agent-1] }
+        - { cli: nitpicking, argv: [workspace, fix, parent_cycle, --author, agent-1] }
+    then:
+      outcomes:
+        - exit_status: 2
+          stdout_empty: true
+          stderr_json: { category: "validation_error", exit_code: 2 }
+        - exit_status: 0
+          stderr_empty: true
+          stdout_json:
+            subset_object:
+              dry_run: true
+              applied_count: 0
+              modified_tickets:
+                - { ticket_id: "FOO-bbbbbb", cleared_parent_id: "FOO-aaaaaa" }
+          observable_workspace:
+            operation_count: 2
+        - exit_status: 0
+          stderr_empty: true
+          stdout_json:
+            subset_object:
+              dry_run: false
+              applied_count: 1
+              modified_tickets:
+                - { ticket_id: "FOO-bbbbbb", cleared_parent_id: "FOO-aaaaaa" }
+        - exit_status: 0
+          stderr_empty: true
+          stdout_json:
+            subset_object:
+              dry_run: false
+              applied_count: 0
+              modified_tickets: []
+          observable_workspace:
+            appended_operations: []
+        - exit_status: 0
+          stderr_empty: true
+          stdout_reports:
+            dry_run: false
+            applied_count: 0
+          observable_workspace:
+            appended_operations: []
+    because: >
+      Under NP-NIT-010, nit rejects any check_id outside {dangling_parent, parent_cycle,
+      depth_exceeded} with validation_error (exit 2). Under NP-CMD-WORKSPACE-005, --dry-run lists planned
+      repairs in modified_tickets with applied_count: 0 and zero mutations. Under NP-DIAGNOSTICS-003
+      item 2, parent_cycle clears parent on FOO-bbbbbb (greatest canonical ID in the cycle) and
+      appends an audit comment. Subsequent runs on the repaired workspace succeed idempotently
+      (NP-EXIT-CODES-003) with zero operations appended, and nitpicking reports that zero repairs were
+      needed (NP-CMD-WORKSPACE-005 item 4, NP-NITPICKING-008).
+
+  - id: ws-reset-clears-all-and-rotates-replica-id
+    summary: "nitpicking workspace reset clears all tickets, tombstones, and claims, resets HLC to (0, 0), rotates replica_id, and preserves prefix."
+    illustrates:
+      - NP-CMD-WORKSPACE-006
+      - NP-WRITES-001
+      - NP-RANDOMNESS-001
+      - NP-RANDOMNESS-002
+      - NP-NITPICKING-008
+    given:
+      cwd: "/work/repo"
+      workspace:
+        prefix: "FOO"
+        replica_id: "rep-old-0000000000000001"
+        state:
+          tickets:
+            - { ticket_id: "FOO-aaaaaa", title: "To be wiped" }
+        claims:
+          "FOO-aaaaaa": { claim_author: "alice", claimed_at: "2026-12-01T09:00:00.000Z" }
+    when:
+      cli: nitpicking
+      argv: [workspace, reset]
+    then:
+      exit_status: 0
+      stderr_empty: true
+      stdout_reports:
+        workspace_path: "/work/repo/.np"
+        prefix: "FOO"
+      observable_workspace:
+        prefix: "FOO"
+        operation_count: 0
+        claim_count: 0
+        hlc: { physical_ms: 0, logical_counter: 0 }
+        replica_id_not_equal: "rep-old-0000000000000001"
+    because: >
+      Under NP-CMD-WORKSPACE-006, workspace reset atomically clears all durable operations, tombstones,
+      and local claims while preserving permanent prefix "FOO" and rotating replica_id. Under
+      NP-CMD-WORKSPACE-006 item 3 and NP-NITPICKING-008, human output conveys the workspace path and preserved
+      prefix without mandating replica_id in default output.

@@ -1,0 +1,77 @@
+package core
+
+import (
+	"fmt"
+
+	"github.com/pinkhop/nitpicking/internal/crdt"
+)
+
+// AdvanceLocal advances the workspace HLC for a local write operation (NP-WRITES-001, 37_IMPLEMENTATION_APPROACHES).
+func AdvanceLocal(cur crdt.HLC, nowMS int64) (crdt.HLC, error) {
+	if nowMS < 0 || nowMS > MaxSupportedTimestampMS {
+		return crdt.HLC{}, TranslateStorageError(&StorageError{
+			Kind:    StorageIOError,
+			Message: fmt.Sprintf("local wall clock %d ms is outside supported range 0..%d", nowMS, MaxSupportedTimestampMS),
+		})
+	}
+	nowU := uint64(nowMS)
+	if nowU > cur.PhysicalMS {
+		return crdt.HLC{PhysicalMS: nowU, LogicalCounter: 0}, nil
+	}
+	if cur.LogicalCounter >= crdt.MaxSafeUint {
+		return crdt.HLC{}, TranslateStorageError(&StorageError{
+			Kind:    StorageIOError,
+			Message: "local HLC logical_counter overflow",
+		})
+	}
+	return crdt.HLC{PhysicalMS: cur.PhysicalMS, LogicalCounter: cur.LogicalCounter + 1}, nil
+}
+
+// ValidateAndAdvanceRemote validates incoming bundle timestamps/HLC against toleranceSeconds
+// and supported timestamp ceiling, and computes the new workspace HLC (NP-WRITES-001 item 2).
+func ValidateAndAdvanceRemote(cur crdt.HLC, nowMS int64, incoming []crdt.Operation, toleranceSeconds int64) (crdt.HLC, error) {
+	if nowMS < 0 || nowMS > MaxSupportedTimestampMS {
+		return cur, NewError(CategoryStorageError, "io_error", "Clock out of range", "local wall clock exceeds supported timestamp ceiling")
+	}
+	if toleranceSeconds < 0 {
+		return cur, NewError(CategoryValidationError, "invalid_value", "Invalid tolerance", "--tolerance-seconds must be non-negative")
+	}
+
+	maxAllowedMS := min(uint64(nowMS)+uint64(toleranceSeconds)*1000, uint64(MaxSupportedTimestampMS))
+
+	maxHLC := cur
+	for _, op := range incoming {
+		if op.WallTimeMS > uint64(MaxSupportedTimestampMS) || op.HLC.PhysicalMS > uint64(MaxSupportedTimestampMS) {
+			return cur, NewError(CategoryValidationError, "timestamp_out_of_range", "Timestamp exceeds supported ceiling",
+				fmt.Sprintf("operation %s has timestamp exceeding 9999-12-31T23:59:59.999Z", op.OpID))
+		}
+		if op.HLC.PhysicalMS > maxAllowedMS {
+			ahead := int64((op.HLC.PhysicalMS - uint64(nowMS) + 999) / 1000) // #nosec G115 -- bounded by MaxSupportedTimestampMS
+			err := NewError(CategoryValidationError, "clock_skew_exceeded", "Bundle HLC exceeds clock skew tolerance",
+				fmt.Sprintf("operation %s HLC physical_ms is %ds ahead of local clock (tolerance %ds)", op.OpID, ahead, toleranceSeconds))
+			err.Context = &ErrorContext{
+				OpID:             op.OpID,
+				AheadSeconds:     new(ahead),
+				ToleranceSeconds: new(toleranceSeconds),
+			}
+			return cur, err
+		}
+		if crdt.CompareHLC(op.HLC, maxHLC) > 0 {
+			maxHLC = op.HLC
+		}
+	}
+
+	if len(incoming) == 0 {
+		return cur, nil
+	}
+
+	nowU := uint64(nowMS)
+	if nowU > maxHLC.PhysicalMS {
+		return crdt.HLC{PhysicalMS: nowU, LogicalCounter: 0}, nil
+	}
+	if maxHLC.LogicalCounter >= crdt.MaxSafeUint {
+		return cur, NewError(CategoryValidationError, "hlc_overflow", "HLC logical_counter overflow",
+			"integrating remote operations would overflow HLC logical_counter")
+	}
+	return crdt.HLC{PhysicalMS: maxHLC.PhysicalMS, LogicalCounter: maxHLC.LogicalCounter}, nil
+}

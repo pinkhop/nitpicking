@@ -1,0 +1,798 @@
+metadata:
+  version: "1.0.0"
+  version_date: "2026-12-13"
+  status: "Approved"
+  specification:
+    title: "Nitpicking CLI (`nitpicking` and `nit`) — Specification"
+    locations:
+      - "specs/cli/SPEC.md"
+    version: "1.0.0"
+    version_date: "2026-12-13"
+
+examples:
+  - id: bundle-create-default-and-explicit-output-excludes-claims
+    summary: "nitpicking bundle create defaults output path to <prefix>.npb in cwd, accepts an explicit output path, excludes local claims, and leaves workspace state unmodified."
+    illustrates:
+      - NP-CMD-BUNDLE-001
+      - NP-CMD-BUNDLE-002
+      - NP-CMD-BUNDLE-003
+      - NP-CLAIMS-005
+      - NP-CLAIMS-006
+      - NP-NITPICKING-002
+      - NP-NITPICKING-003
+      - NP-NITPICKING-004
+      - NP-NITPICKING-008
+    given:
+      cwd: "/work/repo"
+      workspace:
+        prefix: "FOO"
+        state:
+          tickets:
+            - { ticket_id: "FOO-aaaaaa", title: "Exported" }
+        claims:
+          "FOO-aaaaaa": { claim_author: "alice", claimed_at: "2026-12-01T09:00:00.000Z", claim_token: "tok-local" }
+    when:
+      invocations:
+        - { cli: nitpicking, argv: [bundle, create] }
+        - { cli: nitpicking, argv: [bundle, create, snapshot.npb] }
+    then:
+      outcomes:
+        - exit_status: 0
+          stderr_empty: true
+          stdout_contains_all: ["FOO.npb", "FOO"]
+          stdout_must_not_contain: ["tok-local"]
+          stdout_reports:
+            bundle_version: 1
+            operation_count: 1
+          observable_workspace:
+            operation_count: 1
+            claim_count: 1
+        - exit_status: 0
+          stderr_empty: true
+          stdout_contains_all: ["snapshot.npb", "FOO"]
+          stdout_must_not_contain: ["tok-local"]
+          stdout_reports:
+            bundle_version: 1
+            operation_count: 1
+          observable_workspace:
+            operation_count: 1
+            claim_count: 1
+    because: >
+      Under NP-CMD-BUNDLE-001, NP-CMD-BUNDLE-002, NP-CMD-BUNDLE-003, NP-CLAIMS-005, and NP-CLAIMS-006,
+      omitting <output_path> writes FOO.npb in cwd while supplying an explicit relative path
+      resolves against cwd; both write a canonical version 1 bundle of 1 durable operation
+      excluding local claims, never reveal claim_token, and leave workspace state and claims
+      unmodified. Overwriting an existing bundle file (and whether to prompt for confirmation)
+      is implementation-defined per NP-NITPICKING-002–004.
+
+  - id: bundle-restore-replaces-state-clears-claims-and-updates-hlc
+    summary: "nitpicking bundle restore replaces durable state, clears local claims, rotates replica_id, and updates HLC from (0, 0)."
+    illustrates:
+      - NP-CMD-BUNDLE-004
+      - NP-WRITES-001
+      - NP-FLAGS-003
+      - NP-FLAGS-004
+      - NP-FLAGS-005
+      - NP-FLAGS-006
+      - NP-NITPICKING-008
+    given:
+      cwd: "/work/repo"
+      workspace:
+        prefix: "FOO"
+        replica_id: "rep-old-0000000000000001"
+        state:
+          tickets:
+            - { ticket_id: "FOO-zzzzzz", title: "Old local ticket" }
+        claims:
+          "FOO-zzzzzz": { claim_author: "alice", claimed_at: "2026-12-01T09:00:00.000Z" }
+      bundle_file:
+        path: "/work/backup.npb"
+        bundle:
+          bundle_version: 1
+          prefix: "FOO"
+          operations:
+            - { op_id: "op-1", causal_parent: null, replica_id: "rep-two-0000000000000002", hlc: { physical_ms: 1700000005000, logical_counter: 2 }, wall_time_ms: 1700000005000, author: "bob", ticket_id: "FOO-aaaaaa", op_type: "ticket_create", payload: { title: "Restored", description: "", acceptance_criteria: "", priority: "P2", state: "open", parent: null } }
+    when:
+      cli: nitpicking
+      argv: [bundle, restore, /work/backup.npb]
+    then:
+      exit_status: 0
+      stderr_empty: true
+      stdout_contains_all: ["FOO", "/work/repo/.np"]
+      stdout_reports:
+        operation_count: 1
+        claims_cleared: true
+      observable_workspace:
+        claim_count: 0
+        replica_id_not_equal: "rep-old-0000000000000001"
+        hlc_physical_ms_at_least: 1700000005000
+    because: >
+      Under NP-CMD-BUNDLE-004 and NP-WRITES-001 item 2, restore replaces durable operations,
+      clears all local claims, rotates replica_id, and advances HLC past (1700000005000, 2).
+
+  - id: bundle-merge-committed-mutates-state-and-preserves-claims
+    summary: "Committed nitpicking bundle merge integrates incoming operations, updates materialized state and HLC, preserves local claims on surviving tickets, and removes claims only on deleted tickets."
+    illustrates:
+      - NP-CMD-BUNDLE-005
+      - NP-MERGE-001
+      - NP-MERGE-002
+      - NP-WRITES-001
+      - NP-CLAIMS-005
+      - NP-NITPICKING-008
+    given:
+      cwd: "/work/repo"
+      workspace:
+        prefix: "FOO"
+        replica_id: "rep-one-0000000000000001"
+        operations:
+          - { op_id: "op-1", causal_parent: null, replica_id: "rep-one-0000000000000001", hlc: { physical_ms: 1700000000000, logical_counter: 0 }, wall_time_ms: 1700000000000, author: "alice", ticket_id: "FOO-aaaaaa", op_type: "ticket_create", payload: { title: "Original", description: "", acceptance_criteria: "", priority: "P2", state: "open", parent: null } }
+          - { op_id: "op-2", causal_parent: null, replica_id: "rep-one-0000000000000001", hlc: { physical_ms: 1700000000010, logical_counter: 0 }, wall_time_ms: 1700000000010, author: "alice", ticket_id: "FOO-bbbbbb", op_type: "ticket_create", payload: { title: "To be deleted", description: "", acceptance_criteria: "", priority: "P2", state: "open", parent: null } }
+        claims:
+          "FOO-aaaaaa": { claim_author: "alice", claimed_at: "2026-12-01T09:00:00.000Z" }
+          "FOO-bbbbbb": { claim_author: "alice", claimed_at: "2026-12-01T09:05:00.000Z" }
+      bundle_file:
+        path: "/work/incoming.npb"
+        bundle:
+          bundle_version: 1
+          prefix: "FOO"
+          operations:
+            - { op_id: "op-1", causal_parent: null, replica_id: "rep-one-0000000000000001", hlc: { physical_ms: 1700000000000, logical_counter: 0 }, wall_time_ms: 1700000000000, author: "alice", ticket_id: "FOO-aaaaaa", op_type: "ticket_create", payload: { title: "Original", description: "", acceptance_criteria: "", priority: "P2", state: "open", parent: null } }
+            - { op_id: "op-2", causal_parent: null, replica_id: "rep-one-0000000000000001", hlc: { physical_ms: 1700000000010, logical_counter: 0 }, wall_time_ms: 1700000000010, author: "alice", ticket_id: "FOO-bbbbbb", op_type: "ticket_create", payload: { title: "To be deleted", description: "", acceptance_criteria: "", priority: "P2", state: "open", parent: null } }
+            - { op_id: "op-3", causal_parent: "op-1", replica_id: "rep-two-0000000000000002", hlc: { physical_ms: 1700000005000, logical_counter: 0 }, wall_time_ms: 1700000005000, author: "bob", ticket_id: "FOO-aaaaaa", op_type: "field_update", payload: { field: "title", value: "Merged title" } }
+            - { op_id: "op-4", causal_parent: "op-1", replica_id: "rep-two-0000000000000002", hlc: { physical_ms: 1700000005001, logical_counter: 0 }, wall_time_ms: 1700000005001, author: "bob", ticket_id: "FOO-aaaaaa", op_type: "state_set", payload: { state: "deferred" } }
+            - { op_id: "op-5", causal_parent: "op-2", replica_id: "rep-two-0000000000000002", hlc: { physical_ms: 1700000005002, logical_counter: 0 }, wall_time_ms: 1700000005002, author: "bob", ticket_id: "FOO-bbbbbb", op_type: "ticket_delete", payload: { observed_leaf_ops: ["op-2"] } }
+    when:
+      cli: nitpicking
+      argv: [bundle, merge, /work/incoming.npb]
+    then:
+      exit_status: 0
+      stderr_empty: true
+      stdout_reports:
+        mode: "committed merge"
+        added_operations: 3
+        already_present_operations: 2
+        local_only_operations: 0
+      observable_workspace:
+        operation_count: 5
+        ticket_states:
+          "FOO-aaaaaa": "deferred"
+        claim_count: 1
+        claimed_tickets: ["FOO-aaaaaa"]
+        hlc_physical_ms_at_least: 1700000005002
+    because: >
+      Under NP-CMD-BUNDLE-005 item 2, NP-MERGE-001, and NP-WRITES-001 item 2, a committed merge
+      unions incoming operations into workspace state, advances HLC past the remote max,
+      keeps the existing local claim on surviving ticket FOO-aaaaaa intact, and drops the
+      local claim on deleted ticket FOO-bbbbbb.
+
+  - id: bundle-merge-dry-run-and-all-conflict-categories
+    summary: "nitpicking bundle merge --dry-run reports all 6 conflict categories, winning and losing values, advisory diverged comments, and structural anomalies without mutating state or claims."
+    illustrates:
+      - NP-CMD-BUNDLE-005
+      - NP-MERGE-001
+      - NP-MERGE-002
+      - NP-MERGE-003
+      - NP-MERGE-006
+      - NP-MERGE-007
+      - NP-NITPICKING-008
+    observation_note: "The mutual-parent pair (FOO-111111 -> FOO-222222 in the workspace and FOO-222222 -> FOO-111111 in the incoming bundle) models a post-merge anomalous state unreachable via single-replica local CLI commands (see Post-Merge and Externally Imported States in specs/EXAMPLES.md); construct via bundle restore/merge or direct fixture setup."
+    given:
+      cwd: "/work/repo"
+      workspace:
+        prefix: "FOO"
+        operations:
+          - { op_id: "op-1", causal_parent: null, replica_id: "rep-one-0000000000000001", hlc: { physical_ms: 1700000000000, logical_counter: 0 }, wall_time_ms: 1700000000000, author: "alice", ticket_id: "FOO-aaaaaa", op_type: "ticket_create", payload: { title: "Base A", description: "", acceptance_criteria: "", priority: "P2", state: "open", parent: null } }
+          - { op_id: "op-2", causal_parent: "op-1", replica_id: "rep-one-0000000000000001", hlc: { physical_ms: 1700000001000, logical_counter: 0 }, wall_time_ms: 1700000001000, author: "alice", ticket_id: "FOO-aaaaaa", op_type: "field_update", payload: { field: "title", value: "Local title" } }
+          - { op_id: "op-4", causal_parent: "op-1", replica_id: "rep-one-0000000000000001", hlc: { physical_ms: 1700000001001, logical_counter: 0 }, wall_time_ms: 1700000001001, author: "alice", ticket_id: "FOO-aaaaaa", op_type: "state_set", payload: { state: "deferred" } }
+          - { op_id: "op-6", causal_parent: "op-1", replica_id: "rep-one-0000000000000001", hlc: { physical_ms: 1700000001002, logical_counter: 0 }, wall_time_ms: 1700000001002, author: "alice", ticket_id: "FOO-aaaaaa", op_type: "label_set", payload: { key: "env", value: "dev" } }
+          - { op_id: "op-18", causal_parent: null, replica_id: "rep-one-0000000000000001", hlc: { physical_ms: 1700000001003, logical_counter: 0 }, wall_time_ms: 1700000001003, author: "alice", endpoints: ["FOO-aaaaaa", "FOO-bbbbbb"], op_type: "blocking_set", payload: { direction: "a_blocked_by_b" } }
+          - { op_id: "op-20", causal_parent: "op-1", replica_id: "rep-one-0000000000000001", hlc: { physical_ms: 1700000001004, logical_counter: 0 }, wall_time_ms: 1700000001004, author: "alice", ticket_id: "FOO-aaaaaa", op_type: "comment_add", payload: { comment_id: "FOO-aaaaaa-c111111", body: "Deferred on dev while blocked by FOO-bbbbbb", observed_slot_ops: ["op-18", "op-2", "op-4", "op-6"] } }
+          - { op_id: "op-8", causal_parent: null, replica_id: "rep-one-0000000000000001", hlc: { physical_ms: 1700000000010, logical_counter: 0 }, wall_time_ms: 1700000000010, author: "alice", ticket_id: "FOO-bbbbbb", op_type: "ticket_create", payload: { title: "Base B", description: "", acceptance_criteria: "", priority: "P2", state: "open", parent: null } }
+          - { op_id: "op-9", causal_parent: "op-8", replica_id: "rep-one-0000000000000001", hlc: { physical_ms: 1700000001010, logical_counter: 0 }, wall_time_ms: 1700000001010, author: "alice", ticket_id: "FOO-bbbbbb", op_type: "state_set", payload: { state: "deferred" } }
+          - { op_id: "op-11", causal_parent: null, replica_id: "rep-one-0000000000000001", hlc: { physical_ms: 1700000000020, logical_counter: 0 }, wall_time_ms: 1700000000020, author: "alice", ticket_id: "FOO-cccccc", op_type: "ticket_create", payload: { title: "Base C", description: "", acceptance_criteria: "", priority: "P2", state: "open", parent: null } }
+          - { op_id: "op-12", causal_parent: "op-11", replica_id: "rep-one-0000000000000001", hlc: { physical_ms: 1700000001020, logical_counter: 0 }, wall_time_ms: 1700000001020, author: "alice", ticket_id: "FOO-cccccc", op_type: "field_update", payload: { field: "title", value: "Local edit" } }
+          - { op_id: "op-16", causal_parent: null, replica_id: "rep-one-0000000000000001", hlc: { physical_ms: 1700000000040, logical_counter: 0 }, wall_time_ms: 1700000000040, author: "alice", ticket_id: "FOO-111111", op_type: "ticket_create", payload: { title: "Cycle 1", description: "", acceptance_criteria: "", priority: "P2", state: "open", parent: "FOO-222222" } }
+        claims:
+          "FOO-aaaaaa": { claim_author: "alice", claimed_at: "2026-12-01T09:00:00.000Z" }
+      bundle_file:
+        path: "/work/incoming.npb"
+        bundle:
+          bundle_version: 1
+          prefix: "FOO"
+          operations:
+            - { op_id: "op-1", causal_parent: null, replica_id: "rep-one-0000000000000001", hlc: { physical_ms: 1700000000000, logical_counter: 0 }, wall_time_ms: 1700000000000, author: "alice", ticket_id: "FOO-aaaaaa", op_type: "ticket_create", payload: { title: "Base A", description: "", acceptance_criteria: "", priority: "P2", state: "open", parent: null } }
+            - { op_id: "op-3", causal_parent: "op-1", replica_id: "rep-two-0000000000000002", hlc: { physical_ms: 1700000002000, logical_counter: 0 }, wall_time_ms: 1700000002000, author: "bob", ticket_id: "FOO-aaaaaa", op_type: "field_update", payload: { field: "title", value: "Incoming title" } }
+            - { op_id: "op-5", causal_parent: "op-1", replica_id: "rep-two-0000000000000002", hlc: { physical_ms: 1700000002001, logical_counter: 0 }, wall_time_ms: 1700000002001, author: "bob", ticket_id: "FOO-aaaaaa", op_type: "state_set", payload: { state: "open" } }
+            - { op_id: "op-7", causal_parent: "op-1", replica_id: "rep-two-0000000000000002", hlc: { physical_ms: 1700000002002, logical_counter: 0 }, wall_time_ms: 1700000002002, author: "bob", ticket_id: "FOO-aaaaaa", op_type: "label_set", payload: { key: "env", value: "prod" } }
+            - { op_id: "op-19", causal_parent: null, replica_id: "rep-two-0000000000000002", hlc: { physical_ms: 1700000002003, logical_counter: 0 }, wall_time_ms: 1700000002003, author: "bob", endpoints: ["FOO-aaaaaa", "FOO-bbbbbb"], op_type: "blocking_set", payload: { direction: "b_blocked_by_a" } }
+            - { op_id: "op-8", causal_parent: null, replica_id: "rep-one-0000000000000001", hlc: { physical_ms: 1700000000010, logical_counter: 0 }, wall_time_ms: 1700000000010, author: "alice", ticket_id: "FOO-bbbbbb", op_type: "ticket_create", payload: { title: "Base B", description: "", acceptance_criteria: "", priority: "P2", state: "open", parent: null } }
+            - { op_id: "op-10", causal_parent: "op-8", replica_id: "rep-two-0000000000000002", hlc: { physical_ms: 1700000002010, logical_counter: 0 }, wall_time_ms: 1700000002010, author: "bob", ticket_id: "FOO-bbbbbb", op_type: "state_set", payload: { state: "closed" } }
+            - { op_id: "op-11", causal_parent: null, replica_id: "rep-one-0000000000000001", hlc: { physical_ms: 1700000000020, logical_counter: 0 }, wall_time_ms: 1700000000020, author: "alice", ticket_id: "FOO-cccccc", op_type: "ticket_create", payload: { title: "Base C", description: "", acceptance_criteria: "", priority: "P2", state: "open", parent: null } }
+            - { op_id: "op-13", causal_parent: "op-11", replica_id: "rep-two-0000000000000002", hlc: { physical_ms: 1700000002020, logical_counter: 0 }, wall_time_ms: 1700000002020, author: "bob", ticket_id: "FOO-cccccc", op_type: "ticket_delete", payload: { observed_leaf_ops: ["op-11"] } }
+            - { op_id: "op-17", causal_parent: null, replica_id: "rep-two-0000000000000002", hlc: { physical_ms: 1700000002040, logical_counter: 0 }, wall_time_ms: 1700000002040, author: "bob", ticket_id: "FOO-222222", op_type: "ticket_create", payload: { title: "Cycle 2", description: "", acceptance_criteria: "", priority: "P2", state: "open", parent: "FOO-111111" } }
+    when:
+      cli: nitpicking
+      argv: [bundle, merge, /work/incoming.npb, --dry-run]
+    then:
+      exit_status: 0
+      stderr_empty: true
+      stdout_contains_all:
+        - "FOO-111111"
+        - "FOO-222222"
+        - "FOO-aaaaaa"
+        - "FOO-aaaaaa-c111111"
+        - "FOO-bbbbbb"
+        - "FOO-cccccc"
+      stdout_reports:
+        mode: "dry-run"
+        added_operations: 7
+        already_present_operations: 3
+        local_only_operations: 8
+        conflicts_include:
+          - { ticket_id: "FOO-aaaaaa", category: "concurrent_field_write", part: "title", winning_value: "Incoming title", losing_value: "Local title", winner_author: "bob", loser_author: "alice" }
+          - { ticket_id: "FOO-aaaaaa", category: "concurrent_label_write", part: "env", winning_value: "prod", losing_value: "dev", winner_author: "bob", loser_author: "alice" }
+          - { ticket_id: "FOO-aaaaaa", category: "concurrent_relationship_write", part: "blocking:FOO-bbbbbb", winning_value: "b_blocked_by_a", losing_value: "a_blocked_by_b", winner_author: "bob", loser_author: "alice" }
+          - { ticket_id: "FOO-aaaaaa", category: "concurrent_state_write", part: "state", winning_value: "open", losing_value: "deferred", winner_author: "bob", loser_author: "alice" }
+          - { ticket_id: "FOO-bbbbbb", category: "superseded_by_close", part: "state", winning_value: "closed", losing_value: "deferred", winner_author: "bob", loser_author: "alice" }
+          - { ticket_id: "FOO-cccccc", category: "superseded_by_delete", part: "ticket", winning_value: "deleted", losing_value: "Local edit", winner_author: "bob", loser_author: "alice" }
+        advisory_diverged_comments:
+          - { ticket_id: "FOO-aaaaaa", comment_id: "FOO-aaaaaa-c111111", newly_affected_slots: ["blocking:FOO-bbbbbb", "field:title", "label:env", "state"] }
+        anomalies:
+          - { kind: "parent_cycle", ticket_ids: ["FOO-111111", "FOO-222222"] }
+      observable_workspace:
+        operation_count: 11
+        claim_count: 1
+    because: >
+      Under NP-CMD-BUNDLE-005, NP-MERGE-002 through NP-MERGE-007, and NP-NITPICKING-008, --dry-run
+      computes and conveys all 6 logical conflict categories (with affected canonical ticket IDs,
+      conflicting parts, winning and losing values, authors, and timestamps), advisory diverged
+      comments, and the post-merge parent_cycle anomaly without mutating workspace operations or
+      local claims, leaving human layout, entry order, wording, and whether internal op_id details
+      appear by default or on request to each implementation. On FOO-aaaaaa, ticket_create op-1
+      has a merge fork in title, label env, and lifecycle state, while {FOO-aaaaaa, FOO-bbbbbb}'s
+      root-level blocking slot under null has a merge fork between op-18 (a_blocked_by_b) and
+      op-19 (b_blocked_by_a), with incoming winning without creating a 2-ticket cycle. Local
+      comment op-20 observed all four losing ops ["op-18", "op-2", "op-4", "op-6"], so the
+      advisory diverged-comment report surfaces FOO-aaaaaa-c111111 with those four slots.
+
+  - id: bundle-merge-label-fork-set-versus-remove-by-stamp
+    summary: "A merge fork between a label_set and a label_remove on the same parent is won by the greater operation stamp, whichever kind of operation carries it."
+    illustrates:
+      - NP-CMD-BUNDLE-005
+      - NP-MERGE-003
+      - NP-MERGE-006
+      - NPB1-MODEL-004
+      - NPB1-REDUCE-004
+      - NP-NITPICKING-008
+    given:
+      cwd: "/work/repo"
+      workspace:
+        prefix: "FOO"
+        replica_id: "rep-one-0000000000000001"
+        operations:
+          - { op_id: "op-1", causal_parent: null, replica_id: "rep-one-0000000000000001", hlc: { physical_ms: 1700000000000, logical_counter: 0 }, wall_time_ms: 1700000000000, author: "alice", ticket_id: "FOO-aaaaaa", op_type: "ticket_create", payload: { title: "Remove wins", description: "", acceptance_criteria: "", priority: "P2", state: "open", parent: null } }
+          - { op_id: "op-2", causal_parent: "op-1", replica_id: "rep-one-0000000000000001", hlc: { physical_ms: 1700000001000, logical_counter: 0 }, wall_time_ms: 1700000001000, author: "alice", ticket_id: "FOO-aaaaaa", op_type: "label_set", payload: { key: "env", value: "dev" } }
+          - { op_id: "op-3", causal_parent: "op-2", replica_id: "rep-one-0000000000000001", hlc: { physical_ms: 1700000002000, logical_counter: 0 }, wall_time_ms: 1700000002000, author: "alice", ticket_id: "FOO-aaaaaa", op_type: "label_set", payload: { key: "env", value: "prod" } }
+          - { op_id: "op-5", causal_parent: null, replica_id: "rep-one-0000000000000001", hlc: { physical_ms: 1700000000010, logical_counter: 0 }, wall_time_ms: 1700000000010, author: "alice", ticket_id: "FOO-bbbbbb", op_type: "ticket_create", payload: { title: "Set wins", description: "", acceptance_criteria: "", priority: "P2", state: "open", parent: null } }
+          - { op_id: "op-6", causal_parent: "op-5", replica_id: "rep-one-0000000000000001", hlc: { physical_ms: 1700000001010, logical_counter: 0 }, wall_time_ms: 1700000001010, author: "alice", ticket_id: "FOO-bbbbbb", op_type: "label_set", payload: { key: "tier", value: "gold" } }
+          - { op_id: "op-7", causal_parent: "op-6", replica_id: "rep-one-0000000000000001", hlc: { physical_ms: 1700000003010, logical_counter: 0 }, wall_time_ms: 1700000003010, author: "alice", ticket_id: "FOO-bbbbbb", op_type: "label_set", payload: { key: "tier", value: "silver" } }
+      bundle_file:
+        path: "/work/incoming.npb"
+        bundle:
+          bundle_version: 1
+          prefix: "FOO"
+          operations:
+            - { op_id: "op-1", causal_parent: null, replica_id: "rep-one-0000000000000001", hlc: { physical_ms: 1700000000000, logical_counter: 0 }, wall_time_ms: 1700000000000, author: "alice", ticket_id: "FOO-aaaaaa", op_type: "ticket_create", payload: { title: "Remove wins", description: "", acceptance_criteria: "", priority: "P2", state: "open", parent: null } }
+            - { op_id: "op-2", causal_parent: "op-1", replica_id: "rep-one-0000000000000001", hlc: { physical_ms: 1700000001000, logical_counter: 0 }, wall_time_ms: 1700000001000, author: "alice", ticket_id: "FOO-aaaaaa", op_type: "label_set", payload: { key: "env", value: "dev" } }
+            - { op_id: "op-4", causal_parent: "op-2", replica_id: "rep-two-0000000000000002", hlc: { physical_ms: 1700000003000, logical_counter: 0 }, wall_time_ms: 1700000003000, author: "bob", ticket_id: "FOO-aaaaaa", op_type: "label_remove", payload: { key: "env" } }
+            - { op_id: "op-5", causal_parent: null, replica_id: "rep-one-0000000000000001", hlc: { physical_ms: 1700000000010, logical_counter: 0 }, wall_time_ms: 1700000000010, author: "alice", ticket_id: "FOO-bbbbbb", op_type: "ticket_create", payload: { title: "Set wins", description: "", acceptance_criteria: "", priority: "P2", state: "open", parent: null } }
+            - { op_id: "op-6", causal_parent: "op-5", replica_id: "rep-one-0000000000000001", hlc: { physical_ms: 1700000001010, logical_counter: 0 }, wall_time_ms: 1700000001010, author: "alice", ticket_id: "FOO-bbbbbb", op_type: "label_set", payload: { key: "tier", value: "gold" } }
+            - { op_id: "op-8", causal_parent: "op-6", replica_id: "rep-two-0000000000000002", hlc: { physical_ms: 1700000002010, logical_counter: 0 }, wall_time_ms: 1700000002010, author: "bob", ticket_id: "FOO-bbbbbb", op_type: "label_remove", payload: { key: "tier" } }
+    when:
+      invocations:
+        - { cli: nitpicking, argv: [bundle, merge, /work/incoming.npb] }
+        - { cli: nit, argv: [ticket, show, FOO-aaaaaa] }
+        - { cli: nit, argv: [ticket, show, FOO-bbbbbb] }
+    then:
+      outcomes:
+        - exit_status: 0
+          stderr_empty: true
+          stdout_reports:
+            mode: "committed merge"
+            added_operations: 2
+            already_present_operations: 4
+            local_only_operations: 2
+            conflicts_include:
+              - { ticket_id: "FOO-aaaaaa", category: "concurrent_label_write", part: "env", winning_value: "removed", losing_value: "prod", winner_author: "bob", loser_author: "alice" }
+              - { ticket_id: "FOO-bbbbbb", category: "concurrent_label_write", part: "tier", winning_value: "silver", losing_value: "removed", winner_author: "alice", loser_author: "bob" }
+          observable_workspace:
+            operation_count: 8
+        - exit_status: 0
+          stderr_empty: true
+          stdout_json:
+            subset_object:
+              ticket_id: "FOO-aaaaaa"
+              labels: {}
+        - exit_status: 0
+          stderr_empty: true
+          stdout_json:
+            subset_object:
+              ticket_id: "FOO-bbbbbb"
+              labels: { tier: "silver" }
+    because: >
+      Under NP-MERGE-003, each label slot has a merge fork at the shared label_set (op-2 for
+      env, op-6 for tier), which has one pre-merge competing child and one newly integrated
+      competing child. Under NP-MERGE-006 and NPB1-MODEL-004, the child with the greater
+      4-tuple operation stamp wins the fork: incoming label_remove op-4 (stamped after local
+      label_set op-3) leaves env absent on FOO-aaaaaa, whereas local label_set op-7 (stamped
+      after incoming label_remove op-8) keeps tier:silver on FOO-bbbbbb (NPB1-REDUCE-004).
+      Entry order and how nitpicking formats the winning and losing values are
+      implementation-defined (NP-NITPICKING-008).
+
+  - id: bundle-merge-fork-winner-replaces-later-local-edit
+    summary: "When the incoming operation wins a merge fork, the slot takes the incoming branch's value even though the losing local branch holds an operation with a later stamp."
+    illustrates:
+      - NP-CMD-BUNDLE-005
+      - NP-MERGE-003
+      - NP-MERGE-006
+      - NPB1-MODEL-004
+      - NPB1-REDUCE-002
+    given:
+      cwd: "/work/repo"
+      workspace:
+        prefix: "FOO"
+        replica_id: "rep-one-0000000000000001"
+        operations:
+          - { op_id: "op-1", causal_parent: null, replica_id: "rep-one-0000000000000001", hlc: { physical_ms: 1700000000000, logical_counter: 0 }, wall_time_ms: 1700000000000, author: "alice", ticket_id: "FOO-aaaaaa", op_type: "ticket_create", payload: { title: "Base", description: "", acceptance_criteria: "", priority: "P2", state: "open", parent: null } }
+          - { op_id: "op-2", causal_parent: "op-1", replica_id: "rep-one-0000000000000001", hlc: { physical_ms: 1700000001000, logical_counter: 0 }, wall_time_ms: 1700000001000, author: "alice", ticket_id: "FOO-aaaaaa", op_type: "field_update", payload: { field: "title", value: "Local first" } }
+          - { op_id: "op-3", causal_parent: "op-2", replica_id: "rep-one-0000000000000001", hlc: { physical_ms: 1700000005000, logical_counter: 0 }, wall_time_ms: 1700000005000, author: "alice", ticket_id: "FOO-aaaaaa", op_type: "field_update", payload: { field: "title", value: "Local second" } }
+      bundle_file:
+        path: "/work/incoming.npb"
+        bundle:
+          bundle_version: 1
+          prefix: "FOO"
+          operations:
+            - { op_id: "op-1", causal_parent: null, replica_id: "rep-one-0000000000000001", hlc: { physical_ms: 1700000000000, logical_counter: 0 }, wall_time_ms: 1700000000000, author: "alice", ticket_id: "FOO-aaaaaa", op_type: "ticket_create", payload: { title: "Base", description: "", acceptance_criteria: "", priority: "P2", state: "open", parent: null } }
+            - { op_id: "op-4", causal_parent: "op-1", replica_id: "rep-two-0000000000000002", hlc: { physical_ms: 1700000002000, logical_counter: 0 }, wall_time_ms: 1700000002000, author: "bob", ticket_id: "FOO-aaaaaa", op_type: "field_update", payload: { field: "title", value: "Incoming" } }
+    when:
+      invocations:
+        - { cli: nitpicking, argv: [bundle, merge, /work/incoming.npb] }
+        - { cli: nit, argv: [ticket, show, FOO-aaaaaa] }
+    then:
+      outcomes:
+        - exit_status: 0
+          stderr_empty: true
+          stdout_reports:
+            mode: "committed merge"
+            added_operations: 1
+            already_present_operations: 1
+            local_only_operations: 2
+            conflicts_include:
+              - { ticket_id: "FOO-aaaaaa", category: "concurrent_field_write", part: "title", winning_value: "Incoming", losing_value: "Local first", winner_author: "bob", loser_author: "alice" }
+          observable_workspace:
+            operation_count: 4
+        - exit_status: 0
+          stderr_empty: true
+          stdout_json:
+            subset_object:
+              ticket_id: "FOO-aaaaaa"
+              title: "Incoming"
+    because: >
+      Under NP-MERGE-003, the title slot's merge fork is ticket_create op-1, whose pre-merge
+      competing child is op-2 and whose newly integrated competing child is op-4. Under
+      NPB1-MODEL-004 item 2, only those two siblings are compared: op-4 carries the greater
+      4-tuple operation stamp, so the winning path continues through op-4 and stops there.
+      op-3 sits beneath the losing child op-2 and does not influence the choice even though
+      its stamp is later than op-4's, so the title is "Incoming" (NPB1-REDUCE-002) and the
+      conflict report conveys concurrent_field_write on title with incoming "Incoming" (bob)
+      winning over local "Local first" (alice) (NP-MERGE-006).
+
+  - id: bundle-merge-no-fork-when-incoming-extends-winning-end-or-losing-branch
+    summary: "Incoming operations that attach to a slot's pre-merge winning end, write a different slot, or attach beneath a pre-merge losing branch create no merge fork and no conflict entry."
+    illustrates:
+      - NP-CMD-BUNDLE-005
+      - NP-MERGE-003
+      - NPB1-MODEL-004
+      - NPB1-REDUCE-002
+      - NPB1-REDUCE-004
+    observation_note: "FOO-bbbbbb starts with two competing priority updates under its ticket_create, a state left by an earlier merge (see Post-Merge and Externally Imported States in specs/EXAMPLES.md); construct via bundle restore/merge or direct fixture setup."
+    given:
+      cwd: "/work/repo"
+      workspace:
+        prefix: "FOO"
+        replica_id: "rep-one-0000000000000001"
+        operations:
+          - { op_id: "op-1", causal_parent: null, replica_id: "rep-one-0000000000000001", hlc: { physical_ms: 1700000000000, logical_counter: 0 }, wall_time_ms: 1700000000000, author: "alice", ticket_id: "FOO-aaaaaa", op_type: "ticket_create", payload: { title: "Base A", description: "", acceptance_criteria: "", priority: "P2", state: "open", parent: null } }
+          - { op_id: "op-2", causal_parent: "op-1", replica_id: "rep-one-0000000000000001", hlc: { physical_ms: 1700000001000, logical_counter: 0 }, wall_time_ms: 1700000001000, author: "alice", ticket_id: "FOO-aaaaaa", op_type: "field_update", payload: { field: "title", value: "Local title" } }
+          - { op_id: "op-5", causal_parent: null, replica_id: "rep-one-0000000000000001", hlc: { physical_ms: 1700000000010, logical_counter: 0 }, wall_time_ms: 1700000000010, author: "alice", ticket_id: "FOO-bbbbbb", op_type: "ticket_create", payload: { title: "Base B", description: "", acceptance_criteria: "", priority: "P2", state: "open", parent: null } }
+          - { op_id: "op-6", causal_parent: "op-5", replica_id: "rep-two-0000000000000002", hlc: { physical_ms: 1700000001010, logical_counter: 0 }, wall_time_ms: 1700000001010, author: "bob", ticket_id: "FOO-bbbbbb", op_type: "field_update", payload: { field: "priority", value: "P1" } }
+          - { op_id: "op-7", causal_parent: "op-5", replica_id: "rep-one-0000000000000001", hlc: { physical_ms: 1700000002010, logical_counter: 0 }, wall_time_ms: 1700000002010, author: "alice", ticket_id: "FOO-bbbbbb", op_type: "field_update", payload: { field: "priority", value: "P3" } }
+      bundle_file:
+        path: "/work/incoming.npb"
+        bundle:
+          bundle_version: 1
+          prefix: "FOO"
+          operations:
+            - { op_id: "op-1", causal_parent: null, replica_id: "rep-one-0000000000000001", hlc: { physical_ms: 1700000000000, logical_counter: 0 }, wall_time_ms: 1700000000000, author: "alice", ticket_id: "FOO-aaaaaa", op_type: "ticket_create", payload: { title: "Base A", description: "", acceptance_criteria: "", priority: "P2", state: "open", parent: null } }
+            - { op_id: "op-2", causal_parent: "op-1", replica_id: "rep-one-0000000000000001", hlc: { physical_ms: 1700000001000, logical_counter: 0 }, wall_time_ms: 1700000001000, author: "alice", ticket_id: "FOO-aaaaaa", op_type: "field_update", payload: { field: "title", value: "Local title" } }
+            - { op_id: "op-3", causal_parent: "op-2", replica_id: "rep-two-0000000000000002", hlc: { physical_ms: 1700000003000, logical_counter: 0 }, wall_time_ms: 1700000003000, author: "bob", ticket_id: "FOO-aaaaaa", op_type: "field_update", payload: { field: "title", value: "Follow-up title" } }
+            - { op_id: "op-4", causal_parent: "op-1", replica_id: "rep-two-0000000000000002", hlc: { physical_ms: 1700000003001, logical_counter: 0 }, wall_time_ms: 1700000003001, author: "bob", ticket_id: "FOO-aaaaaa", op_type: "label_set", payload: { key: "env", value: "prod" } }
+            - { op_id: "op-5", causal_parent: null, replica_id: "rep-one-0000000000000001", hlc: { physical_ms: 1700000000010, logical_counter: 0 }, wall_time_ms: 1700000000010, author: "alice", ticket_id: "FOO-bbbbbb", op_type: "ticket_create", payload: { title: "Base B", description: "", acceptance_criteria: "", priority: "P2", state: "open", parent: null } }
+            - { op_id: "op-6", causal_parent: "op-5", replica_id: "rep-two-0000000000000002", hlc: { physical_ms: 1700000001010, logical_counter: 0 }, wall_time_ms: 1700000001010, author: "bob", ticket_id: "FOO-bbbbbb", op_type: "field_update", payload: { field: "priority", value: "P1" } }
+            - { op_id: "op-8", causal_parent: "op-6", replica_id: "rep-two-0000000000000002", hlc: { physical_ms: 1700000009000, logical_counter: 0 }, wall_time_ms: 1700000009000, author: "bob", ticket_id: "FOO-bbbbbb", op_type: "field_update", payload: { field: "priority", value: "P0" } }
+    when:
+      invocations:
+        - { cli: nitpicking, argv: [bundle, merge, /work/incoming.npb] }
+        - { cli: nit, argv: [ticket, show, FOO-aaaaaa] }
+        - { cli: nit, argv: [ticket, show, FOO-bbbbbb] }
+    then:
+      outcomes:
+        - exit_status: 0
+          stderr_empty: true
+          stdout_reports:
+            mode: "committed merge"
+            added_operations: 3
+            already_present_operations: 4
+            local_only_operations: 1
+            conflict_count: 0
+          observable_workspace:
+            operation_count: 8
+        - exit_status: 0
+          stderr_empty: true
+          stdout_json:
+            subset_object:
+              ticket_id: "FOO-aaaaaa"
+              title: "Follow-up title"
+              labels: { env: "prod" }
+        - exit_status: 0
+          stderr_empty: true
+          stdout_json:
+            subset_object:
+              ticket_id: "FOO-bbbbbb"
+              priority: "P3"
+    because: >
+      Under NP-MERGE-003, a merge fork needs an operation on a slot's pre-merge winning path
+      that has both a pre-merge and a newly integrated competing child. On FOO-aaaaaa, op-3
+      attaches to the title slot's pre-merge winning end op-2, and op-4 is the first write to
+      the env label slot, so neither slot has a fork: the title becomes "Follow-up title" and
+      env:prod is present. On FOO-bbbbbb, the priority slot's pre-merge winning path is op-5
+      then op-7 (the greater-stamp competing child of op-5); incoming op-8 attaches beneath
+      the losing child op-6, which is not on that path, so no conflict is reported and the
+      priority stays P3 even though op-8 carries the latest stamp (NPB1-MODEL-004,
+      NPB1-REDUCE-002).
+
+  - id: bundle-tolerance-seconds-and-future-hlc-rejected
+    summary: "nitpicking bundle restore and bundle merge (including --dry-run) reject invalid --tolerance-seconds and out-of-tolerance future HLCs with validation_error (exit 2) without mutating workspace state."
+    illustrates:
+      - NP-CMD-BUNDLE-004
+      - NP-CMD-BUNDLE-005
+      - NP-ERRORS-001
+      - NP-ERRORS-003
+    given:
+      cwd: "/work/repo"
+      workspace:
+        prefix: "FOO"
+        replica_id: "rep-one-0000000000000001"
+        operations:
+          - { op_id: "op-1", causal_parent: null, replica_id: "rep-one-0000000000000001", hlc: { physical_ms: 1700000000000, logical_counter: 0 }, wall_time_ms: 1700000000000, author: "alice", ticket_id: "FOO-aaaaaa", op_type: "ticket_create", payload: { title: "Local", description: "", acceptance_criteria: "", priority: "P2", state: "open", parent: null } }
+        claims:
+          "FOO-aaaaaa": { claim_author: "alice", claimed_at: "2026-12-01T09:00:00.000Z" }
+      bundle_file:
+        path: "/work/future.npb"
+        bundle:
+          bundle_version: 1
+          prefix: "FOO"
+          operations:
+            - { op_id: "op-future", causal_parent: null, replica_id: "rep-two-0000000000000002", hlc: { physical_ms: 4102444800000, logical_counter: 0 }, wall_time_ms: 4102444800000, author: "bob", ticket_id: "FOO-bbbbbb", op_type: "ticket_create", payload: { title: "Future HLC", description: "", acceptance_criteria: "", priority: "P2", state: "open", parent: null } }
+    when:
+      invocations:
+        - { cli: nitpicking, argv: [bundle, restore, /work/future.npb, --tolerance-seconds, "-1"] }
+        - { cli: nitpicking, argv: [bundle, merge, /work/future.npb, --dry-run] }
+        - { cli: nitpicking, argv: [bundle, merge, /work/future.npb] }
+        - { cli: nitpicking, argv: [bundle, restore, /work/future.npb] }
+    then:
+      outcomes:
+        - exit_status: 2
+          stdout_empty: true
+          stderr_non_empty: true
+        - exit_status: 2
+          stdout_empty: true
+          stderr_non_empty: true
+        - exit_status: 2
+          stdout_empty: true
+          stderr_non_empty: true
+          observable_workspace:
+            operation_count: 1
+            claim_count: 1
+        - exit_status: 2
+          stdout_empty: true
+          stderr_non_empty: true
+          observable_workspace:
+            operation_count: 1
+            claim_count: 1
+    because: >
+      Under NP-CMD-BUNDLE-004 item 1 and NP-CMD-BUNDLE-005 item 1, negative --tolerance-seconds and
+      any incoming operation whose hlc.physical_ms exceeds now_ms + tolerance_seconds * 1000
+      fail with validation_error (exit 2), including in --dry-run mode, without mutating
+      workspace operations or local claims.
+
+  - id: bundle-wire-errors-and-conflicting-duplicate-op-id
+    summary: "nitpicking bundle commands map invalid_bundle to validation_error (exit 2), unsupported_version to storage_error (exit 1), and conflicting duplicate op_id to validation_error (exit 2) reporting the offending op_id."
+    illustrates:
+      - NP-CMD-BUNDLE-001
+      - NP-CMD-BUNDLE-004
+      - NP-CMD-BUNDLE-005
+      - NP-CMD-BUNDLE-006
+      - NP-CMD-BUNDLE-007
+      - NP-MERGE-001
+      - NP-MERGE-008
+      - NPB1-CONF-002
+      - NPB1-VALID-003
+      - NP-ERRORS-001
+      - NP-ERRORS-003
+    given:
+      cwd: "/work/repo"
+      workspace:
+        prefix: "FOO"
+        replica_id: "rep-one-0000000000000001"
+        operations:
+          - { op_id: "op-base-1", causal_parent: null, replica_id: "rep-one-0000000000000001", hlc: { physical_ms: 1700000000000, logical_counter: 0 }, wall_time_ms: 1700000000000, author: "alice", ticket_id: "FOO-aaaaaa", op_type: "ticket_create", payload: { title: "Base", description: "", acceptance_criteria: "", priority: "P2", state: "open", parent: null } }
+          - { op_id: "op-dup-1", causal_parent: "op-base-1", replica_id: "rep-one-0000000000000001", hlc: { physical_ms: 1700000000500, logical_counter: 0 }, wall_time_ms: 1700000000500, author: "alice", ticket_id: "FOO-aaaaaa", op_type: "field_update", payload: { field: "title", value: "Local version" } }
+        claims:
+          "FOO-aaaaaa": { claim_author: "alice", claimed_at: "2026-12-01T09:00:00.000Z" }
+      files:
+        "/work/invalid.npb": "not-a-valid-cbor-bundle"
+        "/work/v2.npb": { binary_hex: "d9d9f7a200444e5042000102" }
+      bundle_files:
+        "/work/local.npb":
+          bundle_version: 1
+          prefix: "FOO"
+          operations:
+            - { op_id: "op-base-1", causal_parent: null, replica_id: "rep-one-0000000000000001", hlc: { physical_ms: 1700000000000, logical_counter: 0 }, wall_time_ms: 1700000000000, author: "alice", ticket_id: "FOO-aaaaaa", op_type: "ticket_create", payload: { title: "Base", description: "", acceptance_criteria: "", priority: "P2", state: "open", parent: null } }
+            - { op_id: "op-dup-1", causal_parent: "op-base-1", replica_id: "rep-one-0000000000000001", hlc: { physical_ms: 1700000000500, logical_counter: 0 }, wall_time_ms: 1700000000500, author: "alice", ticket_id: "FOO-aaaaaa", op_type: "field_update", payload: { field: "title", value: "Local version" } }
+        "/work/conflicting-op.npb":
+          bundle_version: 1
+          prefix: "FOO"
+          operations:
+            - { op_id: "op-base-1", causal_parent: null, replica_id: "rep-one-0000000000000001", hlc: { physical_ms: 1700000000000, logical_counter: 0 }, wall_time_ms: 1700000000000, author: "alice", ticket_id: "FOO-aaaaaa", op_type: "ticket_create", payload: { title: "Base", description: "", acceptance_criteria: "", priority: "P2", state: "open", parent: null } }
+            - { op_id: "op-dup-1", causal_parent: "op-base-1", replica_id: "rep-two-0000000000000002", hlc: { physical_ms: 1700000001000, logical_counter: 0 }, wall_time_ms: 1700000001000, author: "bob", ticket_id: "FOO-aaaaaa", op_type: "field_update", payload: { field: "title", value: "Conflicting version" } }
+    when:
+      invocations:
+        - { cli: nitpicking, argv: [bundle, merge, /work/invalid.npb] }
+        - { cli: nitpicking, argv: [bundle, restore, /work/v2.npb] }
+        - { cli: nitpicking, argv: [bundle, merge, /work/conflicting-op.npb] }
+        - { cli: nitpicking, argv: [bundle, combine, --input, /work/local.npb, --input, /work/conflicting-op.npb, --output, /work/out.npb] }
+        - { cli: nitpicking, argv: [bundle, compare, /work/conflicting-op.npb] }
+    then:
+      outcomes:
+        - exit_status: 2
+          stdout_empty: true
+          stderr_non_empty: true
+        - exit_status: 1
+          stdout_empty: true
+          stderr_non_empty: true
+        - exit_status: 2
+          stdout_empty: true
+          stderr_contains_all: ["op-dup-1"]
+          observable_workspace:
+            operation_count: 2
+            claim_count: 1
+        - exit_status: 2
+          stdout_empty: true
+          stderr_contains_all: ["op-dup-1"]
+        - exit_status: 2
+          stdout_empty: true
+          stderr_contains_all: ["op-dup-1"]
+    because: >
+      Under NP-CMD-BUNDLE-001 item 2 and NPB1-CONF-002, malformed bundle bytes fail as
+      invalid_bundle (validation_error, exit 2) while a valid deterministic header carrying
+      bundle_version 2 fails as unsupported_version (storage_error, exit 1). Under
+      NPB1-VALID-003, NP-MERGE-001, NP-MERGE-008, and NP-ERRORS-001, two non-identical
+      operations sharing op_id "op-dup-1" fail with validation_error (exit 2), report the
+      offending op_id on stderr, and leave workspace state and claims unchanged.
+
+  - id: bundle-operations-reject-ticket-id-collision
+    summary: "nitpicking bundle merge (including --dry-run), bundle combine, and bundle compare reject cross-bundle TicketID collisions with validation_error (exit 2) without mutating state."
+    illustrates:
+      - NP-CMD-BUNDLE-005
+      - NP-CMD-BUNDLE-006
+      - NP-CMD-BUNDLE-007
+      - NP-MERGE-001
+      - NP-MERGE-008
+      - NPB1-VALID-002
+      - NPB1-VALID-004
+      - NP-ERRORS-001
+      - NP-ERRORS-002
+      - NP-ERRORS-003
+    given:
+      cwd: "/work/repo"
+      workspace:
+        prefix: "FOO"
+        operations:
+          - { op_id: "op-14", causal_parent: null, replica_id: "rep-one-0000000000000001", hlc: { physical_ms: 1700000000030, logical_counter: 0 }, wall_time_ms: 1700000000030, author: "alice", ticket_id: "FOO-dddddd", op_type: "ticket_create", payload: { title: "Collision local", description: "", acceptance_criteria: "", priority: "P2", state: "open", parent: null } }
+        claims:
+          "FOO-dddddd": { claim_author: "alice", claimed_at: "2026-12-01T09:00:00.000Z" }
+      bundle_files:
+        "/work/local.npb":
+          bundle_version: 1
+          prefix: "FOO"
+          operations:
+            - { op_id: "op-14", causal_parent: null, replica_id: "rep-one-0000000000000001", hlc: { physical_ms: 1700000000030, logical_counter: 0 }, wall_time_ms: 1700000000030, author: "alice", ticket_id: "FOO-dddddd", op_type: "ticket_create", payload: { title: "Collision local", description: "", acceptance_criteria: "", priority: "P2", state: "open", parent: null } }
+        "/work/colliding.npb":
+          bundle_version: 1
+          prefix: "FOO"
+          operations:
+            - { op_id: "op-15", causal_parent: null, replica_id: "rep-two-0000000000000002", hlc: { physical_ms: 1700000002030, logical_counter: 0 }, wall_time_ms: 1700000002030, author: "bob", ticket_id: "FOO-dddddd", op_type: "ticket_create", payload: { title: "Collision incoming", description: "", acceptance_criteria: "", priority: "P2", state: "open", parent: null } }
+    when:
+      invocations:
+        - { cli: nitpicking, argv: [bundle, merge, /work/colliding.npb, --dry-run] }
+        - { cli: nitpicking, argv: [bundle, merge, /work/colliding.npb] }
+        - { cli: nitpicking, argv: [bundle, combine, --input, /work/local.npb, --input, /work/colliding.npb, --output, /work/out.npb] }
+        - { cli: nitpicking, argv: [bundle, compare, /work/colliding.npb] }
+    then:
+      outcomes:
+        - exit_status: 2
+          stdout_empty: true
+          stderr_contains_all: ["FOO-dddddd"]
+        - exit_status: 2
+          stdout_empty: true
+          stderr_contains_all: ["FOO-dddddd"]
+          observable_workspace:
+            operation_count: 1
+            claim_count: 1
+        - exit_status: 2
+          stdout_empty: true
+          stderr_contains_all: ["FOO-dddddd"]
+        - exit_status: 2
+          stdout_empty: true
+          stderr_contains_all: ["FOO-dddddd"]
+    because: >
+      Under NPB1-VALID-002 item 1, NPB1-VALID-004, NP-MERGE-001, and NP-MERGE-008, any
+      union containing two distinct ticket_create operations for the same ticket_id fails
+      validation with validation_error (exit 2), reporting FOO-dddddd on stderr and leaving
+      workspace state, claims, and destination files unchanged.
+
+  - id: bundle-combine-workspace-free-relative-to-first
+    summary: "nitpicking bundle combine merges multiple same-prefix bundles without inspecting, opening, or modifying any workspace and reports relative to the first bundle."
+    illustrates:
+      - NP-CMD-BUNDLE-006
+      - NP-FLAGS-001
+      - NP-MERGE-002
+      - NP-NITPICKING-008
+    given:
+      cwd: "/tmp/no-workspace"
+      env:
+        NP_WORKSPACE: "/nonexistent"
+      bundle_files:
+        "/tmp/b1.npb":
+          bundle_version: 1
+          prefix: "FOO"
+          operations:
+            - { op_id: "op-1", causal_parent: null, replica_id: "rep-one-0000000000000001", hlc: { physical_ms: 1700000000000, logical_counter: 0 }, wall_time_ms: 1700000000000, author: "alice", ticket_id: "FOO-aaaaaa", op_type: "ticket_create", payload: { title: "B1", description: "", acceptance_criteria: "", priority: "P2", state: "open", parent: null } }
+        "/tmp/b2.npb":
+          bundle_version: 1
+          prefix: "FOO"
+          operations:
+            - { op_id: "op-2", causal_parent: null, replica_id: "rep-two-0000000000000002", hlc: { physical_ms: 1700000001000, logical_counter: 0 }, wall_time_ms: 1700000001000, author: "bob", ticket_id: "FOO-bbbbbb", op_type: "ticket_create", payload: { title: "B2", description: "", acceptance_criteria: "", priority: "P2", state: "open", parent: null } }
+    when:
+      cli: nitpicking
+      argv: [bundle, combine, --input, /tmp/b1.npb, --input, /tmp/b2.npb, --output, /tmp/out.npb]
+    then:
+      exit_status: 0
+      stderr_empty: true
+      stdout_contains_all: ["/tmp/out.npb", "FOO"]
+      stdout_reports:
+        bundle_version: 1
+        operation_count: 2
+        added_operations: 1
+        already_present_operations: 0
+        local_only_operations: 1
+    because: >
+      Under NP-CMD-BUNDLE-006, NP-MERGE-002, NP-FLAGS-001 item 3, and NP-NITPICKING-008, bundle combine
+      skips domain validation on NP_* variables without inspecting, opening, or modifying any
+      workspace, writes the combined 2-operation bundle atomically, and reports 1 added
+      operation (op-2) and 1 local-only operation (op-1) relative to B_1.
+
+  - id: bundle-compare-workspace-vs-bundle-read-only
+    summary: "nitpicking bundle compare reports shared and side-only operation counts with latest wall_time timestamps read-only against the discovered workspace and rejects prefix mismatches."
+    illustrates:
+      - NP-CMD-BUNDLE-007
+      - NP-MERGE-008
+      - NP-FLAGS-003
+      - NP-FLAGS-004
+      - NP-FLAGS-005
+      - NP-FLAGS-006
+      - NP-NITPICKING-006
+      - NP-NITPICKING-008
+    given:
+      cwd: "/work/repo"
+      workspace:
+        prefix: "FOO"
+        operations:
+          - { op_id: "op-1", causal_parent: null, replica_id: "rep-one-0000000000000001", hlc: { physical_ms: 1700000000000, logical_counter: 0 }, wall_time_ms: 1700000000000, author: "alice", ticket_id: "FOO-aaaaaa", op_type: "ticket_create", payload: { title: "Shared", description: "", acceptance_criteria: "", priority: "P2", state: "open", parent: null } }
+          - { op_id: "op-2", causal_parent: "op-1", replica_id: "rep-one-0000000000000001", hlc: { physical_ms: 1700000001000, logical_counter: 0 }, wall_time_ms: 1700000001000, author: "alice", ticket_id: "FOO-aaaaaa", op_type: "field_update", payload: { field: "title", value: "Local edit" } }
+        claims:
+          "FOO-aaaaaa": { claim_author: "alice", claimed_at: "2026-12-01T09:00:00.000Z" }
+      bundle_files:
+        "/work/peer.npb":
+          bundle_version: 1
+          prefix: "FOO"
+          operations:
+            - { op_id: "op-1", causal_parent: null, replica_id: "rep-one-0000000000000001", hlc: { physical_ms: 1700000000000, logical_counter: 0 }, wall_time_ms: 1700000000000, author: "alice", ticket_id: "FOO-aaaaaa", op_type: "ticket_create", payload: { title: "Shared", description: "", acceptance_criteria: "", priority: "P2", state: "open", parent: null } }
+            - { op_id: "op-3", causal_parent: "op-1", replica_id: "rep-two-0000000000000002", hlc: { physical_ms: 1700000002000, logical_counter: 0 }, wall_time_ms: 1700000002000, author: "bob", ticket_id: "FOO-aaaaaa", op_type: "field_update", payload: { field: "priority", value: "P1" } }
+        "/work/other-prefix.npb":
+          bundle_version: 1
+          prefix: "BAR"
+          operations: []
+    when:
+      invocations:
+        - { cli: nitpicking, argv: [bundle, compare, /work/peer.npb] }
+        - { cli: nitpicking, argv: [bundle, compare, /work/other-prefix.npb] }
+    then:
+      outcomes:
+        - exit_status: 0
+          stderr_empty: true
+          stdout_contains_all: ["/work/repo/.np", "/work/peer.npb", "FOO"]
+          stdout_reports:
+            common_operations: 1
+            common_latest_wall_time: "2023-11-14T22:13:20.000Z"
+            only_in_first: 1
+            only_in_first_latest_wall_time: "2023-11-14T22:13:21.000Z"
+            only_in_second: 1
+            only_in_second_latest_wall_time: "2023-11-14T22:13:22.000Z"
+          observable_workspace:
+            operation_count: 2
+            claim_count: 1
+        - exit_status: 5
+          stdout_empty: true
+          stderr_contains_all: ["FOO", "BAR"]
+    because: >
+      Under NP-CMD-BUNDLE-007, NP-MERGE-008, and NP-FLAGS-003–006, workspace-vs-bundle comparison
+      exits 0 with 1 shared, 1 workspace-only, and 1 bundle-only operation along with each
+      non-empty group's latest wall_time without mutating workspace operations or claims,
+      and fails with prefix_mismatch (exit 5) when the bundle carries a different prefix.
+
+  - id: bundle-compare-two-bundles-workspace-free
+    summary: "nitpicking bundle compare --to-bundle executes workspace-free, ignores shared flags and NP_* variables, omits latest wall_time for zero-count groups, and exits 0."
+    illustrates:
+      - NP-CMD-BUNDLE-007
+      - NP-MERGE-008
+      - NP-FLAGS-001
+      - NP-NITPICKING-008
+    given:
+      cwd: "/tmp/no-workspace"
+      env:
+        NP_WORKSPACE: "/nonexistent"
+      bundle_files:
+        "/tmp/a.npb":
+          bundle_version: 1
+          prefix: "FOO"
+          operations:
+            - { op_id: "op-1", causal_parent: null, replica_id: "rep-one-0000000000000001", hlc: { physical_ms: 1700000000000, logical_counter: 0 }, wall_time_ms: 1700000000000, author: "alice", ticket_id: "FOO-aaaaaa", op_type: "ticket_create", payload: { title: "A", description: "", acceptance_criteria: "", priority: "P2", state: "open", parent: null } }
+            - { op_id: "op-2", causal_parent: "op-1", replica_id: "rep-one-0000000000000001", hlc: { physical_ms: 1700000001000, logical_counter: 0 }, wall_time_ms: 1700000001000, author: "alice", ticket_id: "FOO-aaaaaa", op_type: "field_update", payload: { field: "title", value: "Updated" } }
+        "/tmp/b.npb":
+          bundle_version: 1
+          prefix: "FOO"
+          operations:
+            - { op_id: "op-1", causal_parent: null, replica_id: "rep-one-0000000000000001", hlc: { physical_ms: 1700000000000, logical_counter: 0 }, wall_time_ms: 1700000000000, author: "alice", ticket_id: "FOO-aaaaaa", op_type: "ticket_create", payload: { title: "A", description: "", acceptance_criteria: "", priority: "P2", state: "open", parent: null } }
+    when:
+      cli: nitpicking
+      argv: [bundle, compare, /tmp/a.npb, --to-bundle, /tmp/b.npb, --workspace, ""]
+    then:
+      exit_status: 0
+      stderr_empty: true
+      stdout_contains_all: ["/tmp/a.npb", "/tmp/b.npb", "FOO"]
+      stdout_reports:
+        common_operations: 1
+        common_latest_wall_time: "2023-11-14T22:13:20.000Z"
+        only_in_first: 1
+        only_in_first_latest_wall_time: "2023-11-14T22:13:21.000Z"
+        only_in_second: 0
+        only_in_second_latest_wall_time: null
+    because: >
+      Under NP-CMD-BUNDLE-007 item 3, NP-MERGE-008, NP-FLAGS-001 item 3, and NP-NITPICKING-008, bundle
+      compare with --to-bundle skips domain validation on shared flags (including --workspace "")
+      and NP_* variables without inspecting, opening, or modifying any workspace, reporting 1
+      common operation (latest 2023-11-14T22:13:20.000Z), 1 only in /tmp/a.npb (latest
+      2023-11-14T22:13:21.000Z), and 0 only in /tmp/b.npb (omitting
+      only_in_second_latest_wall_time).

@@ -1,0 +1,77 @@
+<svg xmlns='http://www.w3.org/2000/svg' style='font-size:initial;' class="pikchr" width="1464" height="711" viewBox="0 0 1743.36 847.858" data-pikchr-date="20260403102956">
+<text x="286.513" y="30.96" text-anchor="middle" font-weight="bold" fill="rgb(0,0,0)" font-size="90%" dominant-baseline="central">A. After the Merge: One Value, Two Alternatives</text>
+<path d="M237.599,154.44L335.427,154.44A10.5 10.5 0 0 0 345.927 143.94L345.927,119.58A10.5 10.5 0 0 0 335.427 109.08L237.599,109.08A10.5 10.5 0 0 0 227.099 119.58L227.099,143.94A10.5 10.5 0 0 0 237.599 154.44Z"  style="fill:rgb(243,244,246);stroke-width:3.24;stroke:rgb(75,85,99);" />
+<text x="286.513" y="122.688" text-anchor="middle" font-weight="bold" fill="rgb(75,85,99)" font-size="90%" dominant-baseline="central">ticket_create</text>
+<text x="286.513" y="139.018" text-anchor="middle" fill="rgb(75,85,99)" font-size="72%" dominant-baseline="central">PRJ-a1b2c3</text>
+<path d="M12.66,348.898L171.566,348.898A10.5 10.5 0 0 0 182.066 338.398L182.066,299.522A10.5 10.5 0 0 0 171.566 289.022L12.66,289.022A10.5 10.5 0 0 0 2.16 299.522L2.16,338.398A10.5 10.5 0 0 0 12.66 348.898Z"  style="fill:rgb(234,244,255);stroke-width:3.24;stroke:rgb(29,78,216);" />
+<text x="92.1128" y="302.63" text-anchor="middle" font-weight="bold" fill="rgb(29,78,216)" font-size="90%" dominant-baseline="central">label_set  env:prod</text>
+<text x="92.1128" y="318.96" text-anchor="middle" fill="rgb(29,78,216)" font-size="72%" dominant-baseline="central">stamp 10  ★ WINNING END</text>
+<text x="92.1128" y="333.475" text-anchor="middle" fill="rgb(29,78,216)" font-size="72%" dominant-baseline="central">(current value)</text>
+<path d="M395.675,348.898L566.151,348.898A10.5 10.5 0 0 0 576.651 338.398L576.651,299.522A10.5 10.5 0 0 0 566.151 289.022L395.675,289.022A10.5 10.5 0 0 0 385.175 299.522L385.175,338.398A10.5 10.5 0 0 0 395.675 348.898Z"  style="fill:rgb(243,244,246);stroke-width:2.16;stroke:rgb(107,114,128);stroke-dasharray:7.2,7.2;" />
+<text x="480.913" y="302.63" text-anchor="middle" font-weight="bold" fill="rgb(107,114,128)" font-size="90%" dominant-baseline="central">label_set  env:staging</text>
+<text x="480.913" y="318.96" text-anchor="middle" fill="rgb(107,114,128)" font-size="72%" dominant-baseline="central">stamp 5  (loses the fork)</text>
+<text x="480.913" y="333.475" text-anchor="middle" fill="rgb(107,114,128)" font-size="72%" dominant-baseline="central">not an end: it has children</text>
+<path d="M257.393,543.298L402.032,543.298A10.5 10.5 0 0 0 412.532 532.798L412.532,493.922A10.5 10.5 0 0 0 402.032 483.422L257.393,483.422A10.5 10.5 0 0 0 246.893 493.922L246.893,532.798A10.5 10.5 0 0 0 257.393 543.298Z"  style="fill:rgb(255,244,224);stroke-width:3.24;stroke:rgb(180,83,9);" />
+<text x="329.713" y="497.03" text-anchor="middle" font-weight="bold" fill="rgb(180,83,9)" font-size="90%" dominant-baseline="central">label_set  env:qa</text>
+<text x="329.713" y="513.36" text-anchor="middle" fill="rgb(180,83,9)" font-size="72%" dominant-baseline="central">stamp 20</text>
+<text x="329.713" y="527.875" text-anchor="middle" fill="rgb(180,83,9)" font-size="72%" dominant-baseline="central">LOSING END: alternative</text>
+<path d="M559.793,543.298L704.432,543.298A10.5 10.5 0 0 0 714.932 532.798L714.932,493.922A10.5 10.5 0 0 0 704.432 483.422L559.793,483.422A10.5 10.5 0 0 0 549.293 493.922L549.293,532.798A10.5 10.5 0 0 0 559.793 543.298Z"  style="fill:rgb(255,244,224);stroke-width:3.24;stroke:rgb(180,83,9);" />
+<text x="632.113" y="497.03" text-anchor="middle" font-weight="bold" fill="rgb(180,83,9)" font-size="90%" dominant-baseline="central">label_set  env:dev</text>
+<text x="632.113" y="513.36" text-anchor="middle" fill="rgb(180,83,9)" font-size="72%" dominant-baseline="central">stamp 30</text>
+<text x="632.113" y="527.875" text-anchor="middle" fill="rgb(180,83,9)" font-size="72%" dominant-baseline="central">LOSING END: alternative</text>
+<polygon points="230.174,151.365 234.494,163.605 225.854,163.605" style="fill:rgb(29,78,216)"/>
+<path d="M92.1128,289.022L92.1128,248.702L230.174,248.702L230.174,157.485"  style="fill:none;stroke-width:2.16;stroke-linejoin:round;stroke:rgb(29,78,216);" />
+<polygon points="342.851,151.365 347.171,163.605 338.531,163.605" style="fill:rgb(107,114,128)"/>
+<path d="M480.913,289.022L480.913,248.702L342.851,248.702L342.851,157.485"  style="fill:none;stroke-width:2.16;stroke-linejoin:round;stroke:rgb(107,114,128);" />
+<polygon points="388.25,345.822 392.57,358.062 383.93,358.062" style="fill:rgb(180,83,9)"/>
+<path d="M329.713,483.422L329.713,443.102L388.25,443.102L388.25,351.942"  style="fill:none;stroke-width:2.16;stroke-linejoin:round;stroke:rgb(180,83,9);" />
+<polygon points="573.576,345.822 577.896,358.062 569.256,358.062" style="fill:rgb(180,83,9)"/>
+<path d="M632.113,483.422L632.113,443.102L573.576,443.102L573.576,351.942"  style="fill:none;stroke-width:2.16;stroke-linejoin:round;stroke:rgb(180,83,9);" />
+<path d="M163.685,845.698L510.141,845.698A9 9 0 0 0 519.141 836.698L519.141,794.822A9 9 0 0 0 510.141 785.822L163.685,785.822A9 9 0 0 0 154.685 794.822L154.685,836.698A9 9 0 0 0 163.685 845.698Z"  style="fill:rgb(254,252,232);stroke-width:2.16;stroke:rgb(161,98,7);stroke-dasharray:7.2,7.2;" />
+<text x="336.913" y="799.43" text-anchor="middle" font-weight="bold" fill="rgb(161,98,7)" font-size="90%" dominant-baseline="central">env slot is IN CONFLICT.</text>
+<text x="336.913" y="815.76" text-anchor="middle" fill="rgb(161,98,7)" font-size="72%" dominant-baseline="central">Value: prod.  Alternatives: qa, dev.</text>
+<text x="336.913" y="830.275" text-anchor="middle" fill="rgb(161,98,7)" font-size="72%" dominant-baseline="central">staging was superseded on its own branch, so it is history.</text>
+<path d="M826.513,2.16L826.513,845.698"  style="fill:none;stroke-width:2.16;stroke:rgb(156,163,175);stroke-dasharray:2.16,7.2;" />
+<text x="1316.11" y="30.96" text-anchor="middle" font-weight="bold" fill="rgb(0,0,0)" font-size="90%" dominant-baseline="central">B. After Review: Every Losing End Dismissed</text>
+<path d="M1267.2,154.44L1365.03,154.44A10.5 10.5 0 0 0 1375.53 143.94L1375.53,119.58A10.5 10.5 0 0 0 1365.03 109.08L1267.2,109.08A10.5 10.5 0 0 0 1256.7 119.58L1256.7,143.94A10.5 10.5 0 0 0 1267.2 154.44Z"  style="fill:rgb(243,244,246);stroke-width:3.24;stroke:rgb(75,85,99);" />
+<text x="1316.11" y="122.688" text-anchor="middle" font-weight="bold" fill="rgb(75,85,99)" font-size="90%" dominant-baseline="central">ticket_create</text>
+<text x="1316.11" y="139.018" text-anchor="middle" fill="rgb(75,85,99)" font-size="72%" dominant-baseline="central">PRJ-a1b2c3</text>
+<path d="M1042.26,348.898L1201.17,348.898A10.5 10.5 0 0 0 1211.67 338.398L1211.67,299.522A10.5 10.5 0 0 0 1201.17 289.022L1042.26,289.022A10.5 10.5 0 0 0 1031.76 299.522L1031.76,338.398A10.5 10.5 0 0 0 1042.26 348.898Z"  style="fill:rgb(234,244,255);stroke-width:3.24;stroke:rgb(29,78,216);" />
+<text x="1121.71" y="302.63" text-anchor="middle" font-weight="bold" fill="rgb(29,78,216)" font-size="90%" dominant-baseline="central">label_set  env:prod</text>
+<text x="1121.71" y="318.96" text-anchor="middle" fill="rgb(29,78,216)" font-size="72%" dominant-baseline="central">stamp 10  ★ WINNING END</text>
+<text x="1121.71" y="333.475" text-anchor="middle" fill="rgb(29,78,216)" font-size="72%" dominant-baseline="central">(current value)</text>
+<path d="M1425.27,341.64L1595.75,341.64A10.5 10.5 0 0 0 1606.25 331.14L1606.25,306.78A10.5 10.5 0 0 0 1595.75 296.28L1425.27,296.28A10.5 10.5 0 0 0 1414.77 306.78L1414.77,331.14A10.5 10.5 0 0 0 1425.27 341.64Z"  style="fill:rgb(243,244,246);stroke-width:2.16;stroke:rgb(107,114,128);stroke-dasharray:7.2,7.2;" />
+<text x="1510.51" y="309.888" text-anchor="middle" font-weight="bold" fill="rgb(107,114,128)" font-size="90%" dominant-baseline="central">label_set  env:staging</text>
+<text x="1510.51" y="326.218" text-anchor="middle" fill="rgb(107,114,128)" font-size="72%" dominant-baseline="central">stamp 5  (loses the fork)</text>
+<path d="M1294.83,543.298L1423.79,543.298A10.5 10.5 0 0 0 1434.29 532.798L1434.29,493.922A10.5 10.5 0 0 0 1423.79 483.422L1294.83,483.422A10.5 10.5 0 0 0 1284.33 493.922L1284.33,532.798A10.5 10.5 0 0 0 1294.83 543.298Z"  style="fill:rgb(243,244,246);stroke-width:2.16;stroke:rgb(107,114,128);stroke-dasharray:7.2,7.2;" />
+<text x="1359.31" y="497.03" text-anchor="middle" font-weight="bold" fill="rgb(107,114,128)" font-size="90%" dominant-baseline="central">label_set  env:qa</text>
+<text x="1359.31" y="513.36" text-anchor="middle" fill="rgb(107,114,128)" font-size="72%" dominant-baseline="central">stamp 20</text>
+<text x="1359.31" y="527.875" text-anchor="middle" fill="rgb(107,114,128)" font-size="72%" dominant-baseline="central">dismissed end</text>
+<path d="M1592.73,543.298L1730.7,543.298A10.5 10.5 0 0 0 1741.2 532.798L1741.2,493.922A10.5 10.5 0 0 0 1730.7 483.422L1592.73,483.422A10.5 10.5 0 0 0 1582.23 493.922L1582.23,532.798A10.5 10.5 0 0 0 1592.73 543.298Z"  style="fill:rgb(243,244,246);stroke-width:2.16;stroke:rgb(107,114,128);stroke-dasharray:7.2,7.2;" />
+<text x="1661.71" y="497.03" text-anchor="middle" font-weight="bold" fill="rgb(107,114,128)" font-size="90%" dominant-baseline="central">label_set  env:dev</text>
+<text x="1661.71" y="513.36" text-anchor="middle" fill="rgb(107,114,128)" font-size="72%" dominant-baseline="central">stamp 30</text>
+<text x="1661.71" y="527.875" text-anchor="middle" fill="rgb(107,114,128)" font-size="72%" dominant-baseline="central">dismissed end</text>
+<path d="M1300.25,701.64L1418.38,701.64A10.5 10.5 0 0 0 1428.88 691.14L1428.88,666.78A10.5 10.5 0 0 0 1418.38 656.28L1300.25,656.28A10.5 10.5 0 0 0 1289.75 666.78L1289.75,691.14A10.5 10.5 0 0 0 1300.25 701.64Z"  style="fill:rgb(241,236,255);stroke-width:3.24;stroke:rgb(109,40,217);" />
+<text x="1359.31" y="669.888" text-anchor="middle" font-weight="bold" fill="rgb(109,40,217)" font-size="90%" dominant-baseline="central">branch_dismiss</text>
+<text x="1359.31" y="686.218" text-anchor="middle" fill="rgb(109,40,217)" font-size="72%" dominant-baseline="central">author: alice</text>
+<path d="M1602.65,701.64L1720.78,701.64A10.5 10.5 0 0 0 1731.28 691.14L1731.28,666.78A10.5 10.5 0 0 0 1720.78 656.28L1602.65,656.28A10.5 10.5 0 0 0 1592.15 666.78L1592.15,691.14A10.5 10.5 0 0 0 1602.65 701.64Z"  style="fill:rgb(241,236,255);stroke-width:3.24;stroke:rgb(109,40,217);" />
+<text x="1661.71" y="669.888" text-anchor="middle" font-weight="bold" fill="rgb(109,40,217)" font-size="90%" dominant-baseline="central">branch_dismiss</text>
+<text x="1661.71" y="686.218" text-anchor="middle" fill="rgb(109,40,217)" font-size="72%" dominant-baseline="central">author: alice</text>
+<polygon points="1259.77,151.365 1264.09,163.605 1255.45,163.605" style="fill:rgb(29,78,216)"/>
+<path d="M1121.71,289.022L1121.71,248.702L1259.77,248.702L1259.77,157.485"  style="fill:none;stroke-width:2.16;stroke-linejoin:round;stroke:rgb(29,78,216);" />
+<polygon points="1372.45,151.365 1376.77,163.605 1368.13,163.605" style="fill:rgb(107,114,128)"/>
+<path d="M1510.51,296.28L1510.51,255.96L1372.45,255.96L1372.45,157.485"  style="fill:none;stroke-width:2.16;stroke-linejoin:round;stroke:rgb(107,114,128);" />
+<polygon points="1417.85,338.565 1422.17,350.805 1413.53,350.805" style="fill:rgb(107,114,128)"/>
+<path d="M1359.31,483.422L1359.31,443.102L1417.85,443.102L1417.85,344.685"  style="fill:none;stroke-width:2.16;stroke-linejoin:round;stroke:rgb(107,114,128);" />
+<polygon points="1603.18,338.565 1607.5,350.805 1598.86,350.805" style="fill:rgb(107,114,128)"/>
+<path d="M1661.71,483.422L1661.71,443.102L1603.18,443.102L1603.18,344.685"  style="fill:none;stroke-width:2.16;stroke-linejoin:round;stroke:rgb(107,114,128);" />
+<polygon points="1359.31,543.298 1363.63,555.538 1354.99,555.538" style="fill:rgb(109,40,217)"/>
+<path d="M1359.31,656.28L1359.31,549.418"  style="fill:none;stroke-width:2.16;stroke:rgb(109,40,217);" />
+<polygon points="1661.71,543.298 1666.03,555.538 1657.39,555.538" style="fill:rgb(109,40,217)"/>
+<path d="M1661.71,656.28L1661.71,549.418"  style="fill:none;stroke-width:2.16;stroke:rgb(109,40,217);" />
+<path d="M1189.68,845.698L1543.35,845.698A9 9 0 0 0 1552.35 836.698L1552.35,794.822A9 9 0 0 0 1543.35 785.822L1189.68,785.822A9 9 0 0 0 1180.68 794.822L1180.68,836.698A9 9 0 0 0 1189.68 845.698Z"  style="fill:rgb(230,247,237);stroke-width:2.16;stroke:rgb(21,128,61);" />
+<text x="1366.51" y="799.43" text-anchor="middle" font-weight="bold" fill="rgb(21,128,61)" font-size="90%" dominant-baseline="central">env slot is SETTLED.</text>
+<text x="1366.51" y="815.76" text-anchor="middle" fill="rgb(21,128,61)" font-size="72%" dominant-baseline="central">Value: prod (unchanged).  Alternatives: none.</text>
+<text x="1366.51" y="830.275" text-anchor="middle" fill="rgb(21,128,61)" font-size="72%" dominant-baseline="central">branch_dismiss never competes and never changes a value.</text>
+</svg>
+

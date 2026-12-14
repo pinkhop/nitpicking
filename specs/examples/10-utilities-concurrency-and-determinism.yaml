@@ -1,0 +1,186 @@
+metadata:
+  version: "1.0.0"
+  version_date: "2026-12-13"
+  status: "Approved"
+  specification:
+    title: "Nitpicking CLI (`nitpicking` and `nit`) — Specification"
+    locations:
+      - "specs/cli/SPEC.md"
+    version: "1.0.0"
+    version_date: "2026-12-13"
+
+examples:
+  - id: util-author-seeded-deterministic-and-workspace-free
+    summary: "author with --seed returns identical valid Author across repeated calls within an implementation while skipping NP_* domain validation and requiring no workspace."
+    illustrates:
+      - NP-CMD-AUTHOR-001
+      - NP-FLAGS-001
+      - NP-NIT-012
+      - NPB1-TYPE-007
+    given:
+      cwd: "/tmp/no-workspace"
+      env:
+        NP_WORKSPACE: "/nonexistent"
+        NP_PREFIX: "invalid!"
+    when:
+      repeat_invocations:
+        count: 2
+        cli: nit
+        argv: [author, --seed, deterministic-x]
+    then:
+      all_exit_status: 0
+      all_stderr_empty: true
+      identical_stdout_json: true
+      stdout_json:
+        required_non_empty_strings: [author]
+    because: >
+      Under NP-CMD-AUTHOR-001 item 1, NP-FLAGS-001 item 3, NP-NIT-012, and NPB1-TYPE-007, seeded
+      author runs without inspecting or opening any workspace, skips domain validation on
+      NP_* variables, emits a JSON object containing a non-empty valid Author string under
+      author (additive fields permitted), and returns the identical Author across repeated
+      calls with the same seed within an implementation.
+
+  - id: util-author-unseeded-random-distinct-authors
+    summary: "author without --seed draws from an unpredictable randomness source and produces non-constant valid Author values across repeated invocations without requiring a workspace."
+    illustrates:
+      - NP-CMD-AUTHOR-001
+      - NP-FLAGS-001
+      - NP-NIT-012
+      - NPB1-TYPE-007
+    observation_note: "Verify that unseeded generation draws from an unpredictable randomness source (not a constant, sequential, or fixed-seed generator) per NP-CMD-AUTHOR-001 item 2; repeated invocations should not all return the same Author."
+    given:
+      cwd: "/work/no-workspace"
+      env:
+        NP_WORKSPACE: "/nonexistent"
+        NP_PREFIX: "invalid!"
+    when:
+      repeat_invocations:
+        count: 10
+        cli: nit
+        argv: [author]
+    then:
+      all_exit_status: 0
+      all_stderr_empty: true
+      non_constant_stdout_json: true
+      stdout_json:
+        required_non_empty_strings: [author]
+    because: >
+      Under NP-CMD-AUTHOR-001 item 2, NP-FLAGS-001 item 3, NP-NIT-012, and NPB1-TYPE-007, unseeded
+      author runs without inspecting or opening any workspace, skips domain validation on
+      NP_* variables, emits a JSON object containing a non-empty valid Author string
+      (additive fields permitted), and draws from an unpredictable randomness source so
+      repeated invocations do not produce constant output.
+
+  - id: util-version-spec-version-and-bundle-versions
+    summary: "version reports spec_version '1.0.0' and bundle_versions [1] in both nit JSON and nitpicking human output without requiring a workspace."
+    illustrates:
+      - NP-CMD-VERSION-001
+      - NP-FLAGS-010
+      - NP-FLAGS-001
+      - NP-NIT-012
+      - NP-NITPICKING-008
+    given:
+      cwd: "/tmp/no-workspace"
+      env:
+        NP_WORKSPACE: "/nonexistent"
+    when:
+      invocations:
+        - { cli: nit, argv: [version] }
+        - { cli: nitpicking, argv: [version] }
+    then:
+      outcomes:
+        - exit_status: 0
+          stderr_empty: true
+          stdout_json:
+            subset_object:
+              spec_version: "1.0.0"
+              bundle_versions: [1]
+            required_non_empty_strings: [version, os, arch]
+        - exit_status: 0
+          stderr_empty: true
+          stdout_reports:
+            spec_version: "1.0.0"
+            bundle_versions: [1]
+    because: >
+      Under NP-CMD-VERSION-001, NP-FLAGS-010, NP-FLAGS-001 item 3, NP-NIT-012, and NP-NITPICKING-008,
+      version runs without inspecting or opening any workspace and reports the specification
+      edition version from the specification's edition metadata (1.0.0), supported bundle format versions ([1]),
+      CLI version, os, and arch — as a floor-not-ceiling JSON object in nit and as
+      human-readable facts (without requiring literal JSON array syntax) in nitpicking.
+
+  - id: ops-post-commit-stdout-failure-exits-1
+    summary: "If writing stdout fails after a mutation has committed, the committed mutation stands and nit exits 1 with storage_error carrying context.ticket_id without leaking any claim_token value."
+    illustrates:
+      - NP-OPERATIONAL-SAFETY-001
+      - NP-CLAIMS-006
+      - NP-NIT-005
+      - NP-NIT-006
+      - NP-ERRORS-001
+      - NP-ERRORS-002
+    observation_note: "Requires closing stdout pipe before the CLI writes its success receipt (boundary test)."
+    given:
+      cwd: "/work/repo"
+      workspace:
+        prefix: "FOO"
+        state:
+          tickets:
+            - { ticket_id: "FOO-aaaaaa", title: "Ready ticket" }
+      stdout_condition: "broken_pipe"
+    when:
+      invocations:
+        - { cli: nit, argv: [claim, acquire, FOO-aaaaaa, --author, agent-1] }
+        - cli: nit
+          argv: [ticket, create, --claim, --author, agent-1]
+          stdin: { utf8: '{"title":"Created before broken pipe"}' }
+    then:
+      outcomes:
+        - exit_status: 1
+          stderr_json:
+            category: "storage_error"
+            exit_code: 1
+            context:
+              ticket_id: "FOO-aaaaaa"
+            must_not_leak_claim_token: true
+          observable_workspace:
+            claimed_tickets: ["FOO-aaaaaa"]
+        - exit_status: 1
+          stderr_json:
+            category: "storage_error"
+            exit_code: 1
+            context:
+              required_non_empty_strings: [ticket_id]
+            must_not_leak_claim_token: true
+          observable_workspace:
+            operation_count: 2
+            claim_count: 2
+    because: >
+      Under NP-OPERATIONAL-SAFETY-001, NP-CLAIMS-006, NP-NIT-005–006, and NP-NIT-006, once a mutation commits,
+      a broken stdout pipe does not roll back the commit; nit exits 1 emitting storage_error
+      with an implementation-chosen non-empty reason token on stderr, populating
+      context.ticket_id for the created or claimed ticket while never leaking the generated
+      claim_token value.
+
+  - id: conc-parallel-claim-next-exclusivity
+    summary: "Concurrent invocations of claim next targeting a single ready ticket award the claim to at most one caller and exit 6 (no_ready_ticket) for losers."
+    illustrates:
+      - NP-CONCURRENCY-001
+      - NP-CONCURRENCY-002
+      - NP-CMD-CLAIM-003
+    observation_note: "Exercise with two concurrent OS processes targeting the same .np/ workspace."
+    given:
+      cwd: "/work/repo"
+      workspace:
+        prefix: "FOO"
+        state:
+          tickets:
+            - { ticket_id: "FOO-aaaaaa", title: "Sole ready ticket" }
+    when:
+      concurrent_invocations:
+        - { cli: nit, argv: [claim, next, --author, agent-1] }
+        - { cli: nit, argv: [claim, next, --author, agent-2] }
+    then:
+      exactly_one_exit_status: 0
+      remaining_exit_statuses: [6]
+    because: >
+      Under NP-CONCURRENCY-001 and NP-CONCURRENCY-002, atomic claim serialization ensures only one
+      concurrent process claims FOO-aaaaaa while the losing process exits 6 (no_ready_ticket).

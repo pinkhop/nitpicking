@@ -1,0 +1,559 @@
+metadata:
+  version: "1.0.0"
+  version_date: "2026-12-13"
+  status: "Approved"
+  specification:
+    title: "Nitpicking CLI (`nitpicking` and `nit`) — Specification"
+    locations:
+      - "specs/cli/SPEC.md"
+    version: "1.0.0"
+    version_date: "2026-12-13"
+
+examples:
+  - id: cli-bare-nit-markdown-orientation
+    summary: "Bare nit invocation prints plain-Markdown orientation covering claim-token safety without mentioning nitpicking, exit 6 no_ready_ticket, stdin JSON authoring guidance, shared flags, --help guidance, and 11 command groups, exiting 0."
+    illustrates:
+      - NP-NIT-001
+      - NP-NIT-011
+      - NP-FLAGS-001
+      - NP-EXIT-CODES-001
+      - NP-EXIT-CODES-002
+    given:
+      cwd: "/tmp/no-workspace"
+      env:
+        NP_WORKSPACE: "/nonexistent/broken"
+        NP_PREFIX: "invalid!"
+        NP_AUTHOR: ""
+    when:
+      cli: nit
+      argv: []
+    then:
+      exit_status: 0
+      stderr_empty: true
+      stdout_contains_all:
+        - "ticket"
+        - "open"
+        - "deferred"
+        - "closed"
+        - "claim_token"
+        - "6"
+        - "no_ready_ticket"
+        - "NP_WORKSPACE"
+        - "NP_PREFIX"
+        - "NP_AUTHOR"
+        - "ready"
+        - "workspace"
+        - "version"
+        - "nit --help"
+      stdout_must_not_contain:
+        - "nitpicking"
+      stdout_reports:
+        - "plain-Markdown orientation explaining JSON-on-stdin authoring, positional arguments and named flags, exit codes, and the 11 top-level nit command groups"
+    because: >
+      Under NP-NIT-001 and NP-NIT-011, bare nit ignores NP_* environment variables without domain
+      validation, requires no workspace, warns that lost claim tokens cannot be recovered or broken
+      via nit without mentioning the nitpicking CLI, explains exit 6 (no_ready_ticket) for empty
+      claim next queues, explains how to supply JSON on stdin without mandating literal shell
+      syntax, points callers to nit --help, and exits 0 with plain-Markdown orientation on stdout.
+
+  - id: cli-bare-nitpicking-human-orientation
+    summary: "Bare nitpicking invocation prints human-readable operator orientation without requiring a workspace or domain-validating NP_* variables, exiting 0."
+    illustrates:
+      - NP-NITPICKING-001
+      - NP-NITPICKING-005
+      - NP-FLAGS-001
+      - NP-EXIT-CODES-001
+      - NP-EXIT-CODES-002
+    given:
+      cwd: "/tmp/no-workspace"
+      env:
+        NP_WORKSPACE: "/nonexistent/broken"
+        NP_PREFIX: "invalid!"
+    when:
+      cli: nitpicking
+      argv: []
+    then:
+      exit_status: 0
+      stderr_empty: true
+      stdout_reports:
+        - "human-readable operator orientation summarizing nitpicking's role, pointing to main command groups and shared flags, and showing how to invoke --help"
+    because: >
+      Under NP-NITPICKING-001 and NP-NITPICKING-005, bare nitpicking requires no workspace, ignores
+      NP_* variables without domain validation, writes human-readable operator orientation to
+      stdout with empty stderr, and exits 0.
+
+  - id: cli-bare-group-help-both-clis
+    summary: "Invoking a command group with zero subcommands or flags does not mutate state or inspect workspaces; it SHOULD print group help to stdout (exit 0) or MAY report a usage validation_error (exit 2)."
+    illustrates:
+      - NP-HELP-001
+      - NP-EXIT-CODES-001
+      - NP-EXIT-CODES-002
+    observation_note: >
+      NP-HELP-001 recommends printing group help to stdout with exit 0 (shown in then below)
+      while permitting parser libraries that instead emit a usage error (validation_error,
+      exit 2, empty stdout, error output on stderr) without inspecting workspaces or mutating
+      state. Both behaviors conform.
+    given:
+      cwd: "/tmp/no-workspace"
+      env:
+        NP_PREFIX: "bad!"
+    when:
+      invocations:
+        - { cli: nit, argv: [ticket] }
+        - { cli: nitpicking, argv: [bundle] }
+    then:
+      all_exit_status: 0
+      all_stderr_empty: true
+      stdout_contains_per_invocation:
+        - ["create", "show", "update", "history", "progress"]
+        - ["create", "restore", "merge", "combine"]
+    because: >
+      Under NP-HELP-001, invoking a bare command group never mutates state or requires a
+      workspace; it SHOULD print group help to stdout (exit 0, ignoring NP_* variables
+      without domain validation), and MAY alternatively report validation_error (exit 2).
+
+  - id: cli-help-flag-lists-shared-and-negated-flags
+    summary: "Passing --help on a leaf command prints plain-text help listing spec-defined flags (including shared flags) without inspecting workspaces, requiring positional arguments, or domain-validating NP_* variables."
+    illustrates:
+      - NP-HELP-001
+      - NP-HELP-003
+      - NP-FLAGS-009
+      - NP-EXIT-CODES-001
+      - NP-EXIT-CODES-002
+    observation_note: >
+      Under NP-FLAGS-009 item 1, --no-retain-claim and --no-cascade are SHOULD rather than MUST;
+      implementations that support --no-<flag> forms list them in --help per NP-HELP-003, while
+      implementations whose argument parser omits --no-<flag> forms still conform.
+    given:
+      cwd: "/tmp/no-workspace"
+      env:
+        NP_WORKSPACE: "/nonexistent/broken"
+        NP_PREFIX: "bad!"
+        NP_AUTHOR: ""
+    when:
+      invocations:
+        - { cli: nit, argv: [state, close, --help] }
+        - { cli: nitpicking, argv: [state, close, --help] }
+    then:
+      all_exit_status: 0
+      all_stderr_empty: true
+      stdout_contains_per_invocation:
+        - ["--workspace", "--prefix", "--author", "--claim-token", "--retain-claim", "--cascade"]
+        - ["--workspace", "--prefix", "--author", "--reason", "--claim-token", "--retain-claim", "--cascade"]
+    because: >
+      Under NP-HELP-001 and NP-HELP-003, --help ignores NP_* variables without domain
+      validation, requires no workspace, positional arguments, or stdin payload, never mutates
+      state, and makes every spec-defined flag supported on state close visible in --help
+      output (listing --no-<flag> forms when supported per NP-FLAGS-009).
+
+  - id: cli-explicit-flags-override-np-env-vars
+    summary: "Explicit --workspace, --prefix, and --author flags override NP_WORKSPACE, NP_PREFIX, and NP_AUTHOR environment variables."
+    illustrates:
+      - NP-FLAGS-001
+      - NP-FLAGS-002
+      - NP-CMD-TICKET-002
+    given:
+      cwd: "/work/repo"
+      workspace:
+        prefix: "FOO"
+        state:
+          tickets: []
+      env:
+        NP_WORKSPACE: "/nonexistent/ignored"
+        NP_PREFIX: "WRONG"
+        NP_AUTHOR: "env-author"
+      stdin:
+        utf8: '{"title":"Created via explicit flags"}'
+    when:
+      cli: nit
+      argv: [ticket, create, --workspace, /work/repo, --prefix, FOO, --author, cli-author]
+    then:
+      exit_status: 0
+      stderr_empty: true
+      stdout_json:
+        required_non_empty_strings: [ticket_id, created_at]
+      observable_workspace:
+        appended_operations:
+          - { op_type: "ticket_create", author: "cli-author", payload: { title: "Created via explicit flags" } }
+    because: >
+      Under NP-FLAGS-001 item 2 and NP-FLAGS-002, supplied CLI flags take precedence over
+      NP_WORKSPACE, NP_PREFIX, and NP_AUTHOR, opening /work/repo/.np with prefix "FOO"
+      and attributing the new ticket_create operation to "cli-author".
+
+  - id: cli-shared-flags-without-subcommand-rejected
+    summary: "Passing shared flags without a subcommand fails with validation_error exit 2 rather than running bare orientation."
+    illustrates:
+      - NP-HELP-002
+      - NP-NIT-005
+      - NP-NIT-006
+      - NP-EXIT-CODES-001
+      - NP-EXIT-CODES-002
+    given:
+      cwd: "/work/repo"
+    when:
+      cli: nit
+      argv: [--workspace, /work/repo]
+    then:
+      exit_status: 2
+      stdout_empty: true
+      stderr_json:
+        category: "validation_error"
+        exit_code: 2
+    because: >
+      Under NP-HELP-002, shared flags without a subcommand must not fall back to bare
+      orientation and instead fail with validation_error (exit 2).
+
+  - id: cli-ignored-shared-flags-skip-domain-validation-not-utf8
+    summary: "Ignored shared flags on workspace-free or read-only commands skip domain validation, while invalid UTF-8 in an explicitly supplied CLI text flag still fails with validation_error (exit 2)."
+    illustrates:
+      - NP-FLAGS-001
+      - NP-FLAGS-002
+      - NP-TYPES-009
+      - NP-ERRORS-005
+    observation_note: >
+      On POSIX platforms where process argv entries are arbitrary byte sequences, pass raw
+      bytes 0xFF 0xFE for the second invocation's --author argument (represented here as
+      { binary_hex: "fffe" }).
+    given:
+      cwd: "/tmp/no-workspace"
+      env:
+        NP_WORKSPACE: "/nonexistent/ignored"
+        NP_PREFIX: "bad!"
+        NP_AUTHOR: "bad author"
+    when:
+      invocations:
+        - { cli: nit, argv: [version, --prefix, "bad!", --author, "bad author"] }
+        - { cli: nit, argv: [version, --author, { binary_hex: "fffe" }] }
+    then:
+      outcomes:
+        - exit_status: 0
+          stderr_empty: true
+          stdout_json:
+            subset_object:
+              spec_version: "1.0.0"
+        - exit_status: 2
+          stdout_empty: true
+          stderr_json:
+            category: "validation_error"
+            exit_code: 2
+    because: >
+      Under NP-FLAGS-001 item 3 and NP-FLAGS-002 item 2, version ignores shared flags and NP_*
+      variables without domain validation (so "bad!" and "bad author" succeed with exit 0),
+      while NP-TYPES-009 UTF-8 validation still applies to explicitly supplied CLI text
+      arguments (failing with validation_error, exit 2, on invalid UTF-8 bytes).
+
+  - id: cli-prefix-aware-upward-discovery
+    summary: "Upward discovery with an inferred or explicit prefix skips inner workspaces with non-matching prefixes and selects the outer matching workspace."
+    illustrates:
+      - NP-FLAGS-003
+      - NP-FLAGS-004
+      - NP-FLAGS-005
+      - NP-FLAGS-006
+      - NP-EXIT-CODES-001
+      - NP-EXIT-CODES-002
+    given:
+      cwd: "/work/outer/inner"
+      workspaces:
+        "/work/outer/.np":
+          prefix: "OUT"
+          state:
+            tickets:
+              - ticket_id: "OUT-a1b2c3"
+                title: "Outer ticket"
+        "/work/outer/inner/.np":
+          prefix: "INN"
+          state:
+            tickets: []
+    when:
+      cli: nit
+      argv: [ticket, show, OUT-a1b2c3]
+    then:
+      exit_status: 0
+      stderr_empty: true
+      stdout_json:
+        subset_object:
+          ticket_id: "OUT-a1b2c3"
+          title: "Outer ticket"
+    because: >
+      Under NP-FLAGS-005, nit infers prefix "OUT" from OUT-a1b2c3, walks upward from
+      /work/outer/inner, skips the readable "INN" workspace, and opens /work/outer/.np.
+
+  - id: cli-workspace-not-found-exit-3
+    summary: "Workspace discovery and explicit --workspace fail with not_found (exit 3) when no matching .np/ workspace exists."
+    illustrates:
+      - NP-FLAGS-003
+      - NP-FLAGS-004
+      - NP-FLAGS-005
+      - NP-FLAGS-006
+      - NP-NIT-006
+      - NP-EXIT-CODES-001
+      - NP-EXIT-CODES-002
+    given:
+      cwd: "/work/empty-dir"
+    when:
+      invocations:
+        - { cli: nit, argv: [ready] }
+        - { cli: nit, argv: [ready, --workspace, /work/does-not-exist] }
+    then:
+      outcomes:
+        - exit_status: 3
+          stdout_empty: true
+          stderr_json:
+            category: "not_found"
+            exit_code: 3
+        - exit_status: 3
+          stdout_empty: true
+          stderr_json:
+            category: "not_found"
+            exit_code: 3
+    because: >
+      Under NP-FLAGS-003–006 and NP-NIT-006, failing to find a matching .np/ workspace during
+      upward discovery or explicit --workspace lookup emits category not_found and exits 3.
+
+  - id: cli-missing-author-fails-validation-error
+    summary: "Omitting --author and NP_AUTHOR on a command requiring caller identity fails with validation_error (exit 2) without mutating workspace state."
+    illustrates:
+      - NP-FLAGS-002
+      - NP-ERRORS-003
+      - NP-NIT-006
+    given:
+      cwd: "/work/repo"
+      env: {}
+      workspace:
+        prefix: "FOO"
+        state:
+          tickets:
+            - { ticket_id: "FOO-aaaaaa", title: "Ready ticket", state: "open" }
+    when:
+      invocations:
+        - { cli: nit, argv: [claim, next] }
+        - cli: nit
+          argv: [ticket, create]
+          stdin: { utf8: '{"title":"Needs author"}' }
+    then:
+      outcomes:
+        - exit_status: 2
+          stdout_empty: true
+          stderr_json:
+            category: "validation_error"
+            exit_code: 2
+        - exit_status: 2
+          stdout_empty: true
+          stderr_json:
+            category: "validation_error"
+            exit_code: 2
+    because: >
+      Under NP-FLAGS-002 item 1, NP-ERRORS-003, and NP-NIT-006, mutating and claim-acquiring
+      commands require caller identity, failing with validation_error (exit 2) without
+      mutating workspace state or acquiring claims when --author and NP_AUTHOR are absent.
+
+  - id: cli-claim-token-scope-five-vs-four
+    summary: "Passing --claim-token on ticket update fails as an unknown flag (exit 2), whereas nitpicking ticket delete accepts it."
+    illustrates:
+      - NP-FLAGS-007
+      - NP-HELP-002
+    given:
+      cwd: "/work/repo"
+      workspace:
+        prefix: "FOO"
+        state:
+          tickets:
+            - ticket_id: "FOO-a1b2c3"
+              title: "Claimed ticket"
+        claims:
+          "FOO-a1b2c3": { claim_author: "alice", claimed_at: "2026-12-01T09:00:00.000Z", claim_token: "tok-1" }
+      stdin:
+        utf8: '{"title":"Updated"}'
+    when:
+      cli: nit
+      argv: [ticket, update, FOO-a1b2c3, --claim-token, tok-1, --author, alice]
+    then:
+      exit_status: 2
+      stdout_empty: true
+      stderr_json:
+        category: "validation_error"
+        exit_code: 2
+    because: >
+      Under NP-FLAGS-007, --claim-token exists solely on state close/defer/undefer and
+      claim release in nit (plus ticket delete in nitpicking).
+
+  - id: io-nit-stdin-tty-fails-with-hint
+    summary: "Invoking nit ticket create with stdin connected to a TTY fails immediately with validation_error and a non-empty hint."
+    illustrates:
+      - NP-NIT-002
+      - NP-NIT-005
+      - NP-NIT-006
+      - NP-ERRORS-003
+    given:
+      cwd: "/work/repo"
+      stdin:
+        is_tty: true
+    when:
+      cli: nit
+      argv: [ticket, create, --author, agent-1]
+    then:
+      exit_status: 2
+      stdout_empty: true
+      stderr_json:
+        category: "validation_error"
+        exit_code: 2
+        hint_non_empty: true
+    because: >
+      Under NP-NIT-002, nit ticket create MUST fail immediately without blocking when stdin
+      is a TTY, emitting a validation_error JSON envelope with a non-empty hint.
+
+  - id: io-explicit-workspace-opening-precedence
+    summary: "Explicit --workspace opening evaluates failures in NP-FLAGS-003 order: not_found (exit 3), then storage_error (exit 1) even when --prefix also mismatches, then prefix_mismatch (exit 5)."
+    illustrates:
+      - NP-FLAGS-003
+      - NP-EXIT-CODES-001
+      - NP-EXIT-CODES-002
+      - NP-ERRORS-001
+    given:
+      cwd: "/work"
+      files:
+        "/work/corrupted/.np": "not-a-directory"
+      workspaces:
+        "/work/valid/.np":
+          prefix: "REAL"
+          state:
+            tickets: []
+    when:
+      invocations:
+        - { cli: nit, argv: [ready, --workspace, /work/missing, --prefix, WANT] }
+        - { cli: nit, argv: [ready, --workspace, /work/corrupted, --prefix, WANT] }
+        - { cli: nit, argv: [ready, --workspace, /work/valid, --prefix, WANT] }
+    then:
+      outcomes:
+        - exit_status: 3
+          stdout_empty: true
+          stderr_json:
+            category: "not_found"
+            exit_code: 3
+        - exit_status: 1
+          stdout_empty: true
+          stderr_json:
+            category: "storage_error"
+            exit_code: 1
+        - exit_status: 5
+          stdout_empty: true
+          stderr_json:
+            category: "prefix_mismatch"
+            exit_code: 5
+            context:
+              expected_prefix: "WANT"
+              actual_prefix: "REAL"
+    because: >
+      Under NP-FLAGS-003 and NP-ERRORS-001, explicit --workspace fails with not_found (exit 3)
+      when no .np entry exists, fails with storage_error (exit 1) when .np is a non-directory
+      file or corrupted store (taking precedence over prefix_mismatch), and evaluates
+      prefix_mismatch (exit 5) only once the workspace opens without error.
+
+  - id: io-error-precedence-prefix-mismatch-polarity
+    summary: "Explicit --workspace conflicting with explicit --prefix sets expected_prefix to --prefix and actual_prefix to the workspace prefix."
+    illustrates:
+      - NP-FLAGS-003
+      - NP-NIT-005
+      - NP-NIT-006
+      - NP-EXIT-CODES-001
+      - NP-EXIT-CODES-002
+    given:
+      cwd: "/work/repo"
+      workspace:
+        prefix: "REAL"
+        state:
+          tickets: []
+    when:
+      cli: nit
+      argv: [ready, --workspace, /work/repo, --prefix, WANT]
+    then:
+      exit_status: 5
+      stdout_empty: true
+      stderr_json:
+        category: "prefix_mismatch"
+        exit_code: 5
+        context:
+          expected_prefix: "WANT"
+          actual_prefix: "REAL"
+    because: >
+      Under NP-NIT-005–006, when explicit --workspace conflicts with explicit --prefix,
+      expected_prefix is the caller-supplied --prefix and actual_prefix is the workspace prefix.
+
+  - id: io-exit-7-already-exists-nitpicking-only
+    summary: "Exit code 7 (already_exists) is returned solely by nitpicking workspace init on an already initialized workspace."
+    illustrates:
+      - NP-ERRORS-001
+      - NP-EXIT-CODES-001
+      - NP-EXIT-CODES-002
+      - NP-CMD-WORKSPACE-001
+    given:
+      cwd: "/work/repo"
+      workspace:
+        prefix: "FOO"
+        state:
+          tickets: []
+    when:
+      cli: nitpicking
+      argv: [workspace, init, FOO, --workspace, /work/repo]
+    then:
+      exit_status: 7
+      stdout_empty: true
+      stderr_non_empty: true
+    because: >
+      Under NP-ERRORS-001, NP-EXIT-CODES-001–002, and NP-CMD-WORKSPACE-001, workspace init on an existing initialized
+      .np/ workspace fails with already_exists (exit 7) without modifying workspace data.
+
+  - id: io-error-precedence-domain-and-claim-order
+    summary: "Post-opening domain and claim failures SHOULD evaluate in NP-ERRORS-004 order: prefix_mismatch > not_found > validation_error > claim_conflict."
+    illustrates:
+      - NP-ERRORS-004
+      - NP-CMD-STATE-001
+      - NP-CMD-STATE-002
+      - NP-CMD-STATE-003
+      - NP-CMD-STATE-004
+      - NP-CMD-STATE-005
+      - NP-CMD-STATE-006
+      - NP-NIT-005
+      - NP-NIT-006
+    given:
+      cwd: "/work/repo"
+      workspace:
+        prefix: "FOO"
+        state:
+          tickets:
+            - { ticket_id: "FOO-aaaaaa", title: "Unclaimed open ticket", state: "open" }
+      stdin:
+        utf8: '{"closing_reason":"Done"}'
+    when:
+      invocations:
+        - { cli: nit, argv: [state, close, BAR-aaaaaa, --workspace, /work/repo, --retain-claim, --claim-token, tok-x, --author, alice] }
+        - { cli: nit, argv: [state, close, FOO-zzzzzz, --workspace, /work/repo, --retain-claim, --claim-token, tok-x, --author, alice] }
+        - { cli: nit, argv: [state, close, FOO-aaaaaa, --workspace, /work/repo, --retain-claim, --claim-token, tok-x, --author, alice] }
+        - { cli: nit, argv: [state, close, FOO-aaaaaa, --workspace, /work/repo, --claim-token, tok-x, --author, alice] }
+    then:
+      outcomes:
+        - exit_status: 5
+          stdout_empty: true
+          stderr_json:
+            category: "prefix_mismatch"
+            exit_code: 5
+        - exit_status: 3
+          stdout_empty: true
+          stderr_json:
+            category: "not_found"
+            exit_code: 3
+            context: { ticket_id: "FOO-zzzzzz" }
+        - exit_status: 2
+          stdout_empty: true
+          stderr_json:
+            category: "validation_error"
+            exit_code: 2
+        - exit_status: 4
+          stdout_empty: true
+          stderr_json:
+            category: "claim_conflict"
+            exit_code: 4
+    because: >
+      Under NP-ERRORS-004, post-opening failures SHOULD evaluate prefix matching (exit 5), then
+      existence (exit 3), then domain preconditions such as --retain-claim on an unclaimed
+      ticket (exit 2), then local claim conflicts such as unexpected --claim-token (exit 4).

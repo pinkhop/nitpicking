@@ -1,0 +1,66 @@
+<svg xmlns='http://www.w3.org/2000/svg' style='font-size:initial;' class="pikchr" width="1210" height="584" viewBox="0 0 1441.18 696.658" data-pikchr-date="20260403102956">
+<text x="286.388" y="30.96" text-anchor="middle" font-weight="bold" fill="rgb(255,255,255)" font-size="90%" dominant-baseline="central">A. Root-Level Pair Slots Under ∅ (No 2-Cycles)</text>
+<path d="M210.821,154.44L361.956,154.44A22.68 22.68 0 0 0 384.636 131.76A22.68 22.68 0 0 0 361.956 109.08L210.821,109.08A22.68 22.68 0 0 0 188.141 131.76A22.68 22.68 0 0 0 210.821 154.44Z"  style="fill:rgb(5,0,19);stroke-width:3.24;stroke:rgb(176,127,255);" />
+<text x="286.388" y="122.688" text-anchor="middle" font-weight="bold" fill="rgb(176,127,255)" font-size="90%" dominant-baseline="central">Workspace Root  ∅</text>
+<text x="286.388" y="139.018" text-anchor="middle" fill="rgb(176,127,255)" font-size="72%" dominant-baseline="central">pair: [PRJ-a1b2c3, PRJ-d3e4f5]</text>
+<path d="M11.16,370.555L172.817,370.555A9 9 0 0 0 181.817 361.555L181.817,305.165A9 9 0 0 0 172.817 296.165L11.16,296.165A9 9 0 0 0 2.16 305.165L2.16,361.555A9 9 0 0 0 11.16 370.555Z"  style="fill:rgb(31,20,0);stroke-width:2.16;stroke:rgb(255,182,127);stroke-dasharray:7.2,7.2;" />
+<text x="91.9884" y="307.958" text-anchor="middle" fill="rgb(255,182,127)" font-size="72%" dominant-baseline="central">Replica A</text>
+<text x="91.9884" y="324.288" text-anchor="middle" font-weight="bold" fill="rgb(255,182,127)" font-size="90%" dominant-baseline="central">X1: blocking_set</text>
+<text x="91.9884" y="340.618" text-anchor="middle" fill="rgb(255,182,127)" font-size="72%" dominant-baseline="central">a_blocked_by_b  (stamp 10)</text>
+<text x="91.9884" y="355.133" text-anchor="middle" fill="rgb(255,182,127)" font-size="72%" dominant-baseline="central">loses the fork -&gt; alternative</text>
+<path d="M378.312,370.555L583.265,370.555A9 9 0 0 0 592.265 361.555L592.265,305.165A9 9 0 0 0 583.265 296.165L378.312,296.165A9 9 0 0 0 369.312 305.165L369.312,361.555A9 9 0 0 0 378.312 370.555Z"  style="fill:rgb(23,3,7);stroke-width:3.24;stroke:rgb(255,127,158);" />
+<text x="480.788" y="307.958" text-anchor="middle" fill="rgb(255,127,158)" font-size="72%" dominant-baseline="central">Replica B</text>
+<text x="480.788" y="324.288" text-anchor="middle" font-weight="bold" fill="rgb(255,127,158)" font-size="90%" dominant-baseline="central">X2: blocking_set  ★ WINS</text>
+<text x="480.788" y="340.618" text-anchor="middle" fill="rgb(255,127,158)" font-size="72%" dominant-baseline="central">b_blocked_by_a  (stamp 20)</text>
+<text x="480.788" y="355.133" text-anchor="middle" fill="rgb(255,127,158)" font-size="72%" dominant-baseline="central">(winning end)</text>
+<path d="M209.168,543.298L363.609,543.298A9 9 0 0 0 372.609 534.298L372.609,492.422A9 9 0 0 0 363.609 483.422L209.168,483.422A9 9 0 0 0 200.168 492.422L200.168,534.298A9 9 0 0 0 209.168 543.298Z"  style="fill:rgb(8,25,15);stroke-width:3.24;stroke:rgb(127,255,174);" />
+<text x="286.388" y="497.03" text-anchor="middle" font-weight="bold" fill="rgb(127,255,174)" font-size="90%" dominant-baseline="central">related_set</text>
+<text x="286.388" y="513.36" text-anchor="middle" fill="rgb(127,255,174)" font-size="72%" dominant-baseline="central">state: present</text>
+<text x="286.388" y="527.875" text-anchor="middle" fill="rgb(127,255,174)" font-size="72%" dominant-baseline="central">(independent slot under ∅)</text>
+<polygon points="194.784,147.797 199.104,160.037 190.464,160.037" style="fill:rgb(255,182,127)"/>
+<path d="M91.9884,296.165L91.9884,255.845L194.784,255.845L194.784,153.917"  style="fill:none;stroke-width:2.16;stroke-linejoin:round;stroke:rgb(255,182,127);" />
+<polygon points="377.993,147.797 382.313,160.037 373.673,160.037" style="fill:rgb(255,127,158)"/>
+<path d="M480.788,296.165L480.788,255.845L377.993,255.845L377.993,153.917"  style="fill:none;stroke-width:2.16;stroke-linejoin:round;stroke:rgb(255,127,158);" />
+<polygon points="286.388,154.44 290.708,166.68 282.068,166.68" style="fill:rgb(127,255,174)"/>
+<path d="M286.388,483.422L286.388,160.56"  style="fill:none;stroke-width:2.16;stroke:rgb(127,255,174);" />
+<path d="M56.2349,694.498L516.542,694.498A9 9 0 0 0 525.542 685.498L525.542,643.622A9 9 0 0 0 516.542 634.622L56.2349,634.622A9 9 0 0 0 47.2349 643.622L47.2349,685.498A9 9 0 0 0 56.2349 694.498Z"  style="fill:rgb(23,21,1);stroke-width:2.16;stroke:rgb(255,202,127);stroke-dasharray:7.2,7.2;" />
+<text x="286.388" y="648.23" text-anchor="middle" font-weight="bold" fill="rgb(255,202,127)" font-size="90%" dominant-baseline="central">Result: PRJ-d3e4f5 blocked_by PRJ-a1b2c3 + related_to.</text>
+<text x="286.388" y="664.56" text-anchor="middle" fill="rgb(255,202,127)" font-size="72%" dominant-baseline="central">Opposing blocking directions compete in one slot under ∅</text>
+<text x="286.388" y="679.075" text-anchor="middle" fill="rgb(255,202,127)" font-size="72%" dominant-baseline="central">(preventing a 2-cycle), while related_to stays independent.</text>
+<path d="M732.788,2.16L732.788,694.498"  style="fill:none;stroke-width:2.16;stroke:rgb(127,174,255);stroke-dasharray:2.16,7.2;" />
+<text x="1135.99" y="30.96" text-anchor="middle" font-weight="bold" fill="rgb(255,255,255)" font-size="90%" dominant-baseline="central">B. Comments + observed_slot_ops</text>
+<path d="M1087.07,154.44L1184.9,154.44A10.5 10.5 0 0 0 1195.4 143.94L1195.4,119.58A10.5 10.5 0 0 0 1184.9 109.08L1087.07,109.08A10.5 10.5 0 0 0 1076.57 119.58L1076.57,143.94A10.5 10.5 0 0 0 1087.07 154.44Z"  style="fill:rgb(8,25,15);stroke-width:3.24;stroke:rgb(127,255,174);" />
+<text x="1135.99" y="122.688" text-anchor="middle" font-weight="bold" fill="rgb(127,255,174)" font-size="90%" dominant-baseline="central">ticket_create</text>
+<text x="1135.99" y="139.018" text-anchor="middle" fill="rgb(127,255,174)" font-size="72%" dominant-baseline="central">PRJ-a1b2c3</text>
+<path d="M846.579,347.083L978.998,347.083A9 9 0 0 0 987.998 338.083L987.998,299.837A9 9 0 0 0 978.998 290.837L846.579,290.837A9 9 0 0 0 837.579 299.837L837.579,338.083A9 9 0 0 0 846.579 347.083Z"  style="fill:rgb(9,10,12);stroke-width:2.16;stroke:rgb(127,169,255);stroke-dasharray:7.2,7.2;" />
+<text x="912.788" y="302.63" text-anchor="middle" fill="rgb(127,169,255)" font-size="72%" dominant-baseline="central">Replica A</text>
+<text x="912.788" y="318.96" text-anchor="middle" font-weight="bold" fill="rgb(127,169,255)" font-size="90%" dominant-baseline="central">F1: priority = P0</text>
+<text x="912.788" y="335.29" text-anchor="middle" fill="rgb(127,169,255)" font-size="72%" dominant-baseline="central">stamp 10 (loses)</text>
+<path d="M1069.78,347.083L1202.2,347.083A9 9 0 0 0 1211.2 338.083L1211.2,299.837A9 9 0 0 0 1202.2 290.837L1069.78,290.837A9 9 0 0 0 1060.78 299.837L1060.78,338.083A9 9 0 0 0 1069.78 347.083Z"  style="fill:rgb(0,10,21);stroke-width:3.24;stroke:rgb(127,160,255);" />
+<text x="1135.99" y="302.63" text-anchor="middle" fill="rgb(127,160,255)" font-size="72%" dominant-baseline="central">Replica B</text>
+<text x="1135.99" y="318.96" text-anchor="middle" font-weight="bold" fill="rgb(127,160,255)" font-size="90%" dominant-baseline="central">F2: priority = P3</text>
+<text x="1135.99" y="335.29" text-anchor="middle" fill="rgb(127,160,255)" font-size="72%" dominant-baseline="central">stamp 20 ★ WINS</text>
+<path d="M1288.36,363.413L1430.02,363.413A9 9 0 0 0 1439.02 354.413L1439.02,283.507A9 9 0 0 0 1430.02 274.507L1288.36,274.507A9 9 0 0 0 1279.36 283.507L1279.36,354.413A9 9 0 0 0 1288.36 363.413Z"  style="fill:rgb(31,20,0);stroke-width:3.24;stroke:rgb(255,182,127);" />
+<text x="1359.19" y="286.301" text-anchor="middle" fill="rgb(255,182,127)" font-size="72%" dominant-baseline="central">Replica A</text>
+<text x="1359.19" y="302.63" text-anchor="middle" font-weight="bold" fill="rgb(255,182,127)" font-size="90%" dominant-baseline="central">C1: comment_add</text>
+<text x="1359.19" y="318.96" text-anchor="middle" fill="rgb(255,182,127)" font-size="72%" dominant-baseline="central">observed: [F1]</text>
+<text x="1359.19" y="333.475" text-anchor="middle" fill="rgb(255,182,127)" font-size="72%" dominant-baseline="central">possibly_diverged:</text>
+<text x="1359.19" y="347.99" text-anchor="middle" fill="rgb(255,182,127)" font-size="72%" dominant-baseline="central">[field:priority]</text>
+<path d="M1298.62,536.098L1419.75,536.098A9 9 0 0 0 1428.75 527.098L1428.75,485.222A9 9 0 0 0 1419.75 476.222L1298.62,476.222A9 9 0 0 0 1289.62 485.222L1289.62,527.098A9 9 0 0 0 1298.62 536.098Z"  style="fill:rgb(5,0,19);stroke-width:3.24;stroke:rgb(176,127,255);" />
+<text x="1359.19" y="489.83" text-anchor="middle" font-weight="bold" fill="rgb(176,127,255)" font-size="90%" dominant-baseline="central">branch_dismiss</text>
+<text x="1359.19" y="506.16" text-anchor="middle" fill="rgb(176,127,255)" font-size="72%" dominant-baseline="central">author: carol</text>
+<text x="1359.19" y="520.675" text-anchor="middle" fill="rgb(176,127,255)" font-size="72%" dominant-baseline="central">(marks C1 reviewed)</text>
+<polygon points="1079.65,151.365 1083.97,163.605 1075.33,163.605" style="fill:rgb(127,169,255)"/>
+<path d="M912.788,290.837L912.788,254.837L1079.65,254.837L1079.65,157.485"  style="fill:none;stroke-width:2.16;stroke-linejoin:round;stroke:rgb(127,169,255);" />
+<polygon points="1135.99,154.44 1140.31,166.68 1131.67,166.68" style="fill:rgb(127,160,255)"/>
+<path d="M1135.99,290.837L1135.99,160.56"  style="fill:none;stroke-width:2.16;stroke:rgb(127,160,255);" />
+<polygon points="1192.33,151.365 1196.65,163.605 1188.01,163.605" style="fill:rgb(255,182,127)"/>
+<path d="M1359.19,274.507L1359.19,238.507L1192.33,238.507L1192.33,157.485"  style="fill:none;stroke-width:2.16;stroke-linejoin:round;stroke:rgb(255,182,127);" />
+<polygon points="1359.19,363.413 1363.51,375.653 1354.87,375.653" style="fill:rgb(176,127,255)"/>
+<path d="M1359.19,476.222L1359.19,369.533"  style="fill:none;stroke-width:2.16;stroke:rgb(176,127,255);" />
+<path d="M964.741,694.498L1307.24,694.498A9 9 0 0 0 1316.24 685.498L1316.24,643.622A9 9 0 0 0 1307.24 634.622L964.741,634.622A9 9 0 0 0 955.741 643.622L955.741,685.498A9 9 0 0 0 964.741 694.498Z"  style="fill:rgb(8,25,15);stroke-width:2.16;stroke:rgb(127,255,174);" />
+<text x="1135.99" y="648.23" text-anchor="middle" font-weight="bold" fill="rgb(127,255,174)" font-size="90%" dominant-baseline="central">Comments stay immutable and grow-only.</text>
+<text x="1135.99" y="664.56" text-anchor="middle" fill="rgb(127,255,174)" font-size="72%" dominant-baseline="central">observed_slot_ops lets reduction flag possibly diverged</text>
+<text x="1135.99" y="679.075" text-anchor="middle" fill="rgb(127,255,174)" font-size="72%" dominant-baseline="central">context, and branch_dismiss clears unreviewed status.</text>
+</svg>
+

@@ -1,0 +1,3402 @@
+metadata:
+  version: "1.0.0"
+  version_date: "2026-12-13"
+  status: "Approved"
+  specification:
+    title: "Nitpicking Operation Model and Bundle Format, Version 1 (`bundle-format/v1`) — Specification"
+    location: "specs/bundle-format/v1/SPEC.md"
+    version: "1.0.0"
+    version_date: "2026-12-13"
+
+examples:
+  - id: model-stamp-tie-breaking-replica-id-and-op-id
+    summary: "Identical HLC pairs break 4-tuple operation-stamp ties by unsigned UTF-8 byte order on replica_id and then op_id."
+    illustrates:
+      - NPB1-MODEL-003
+      - NPB1-MODEL-004
+      - NPB1-REDUCE-002
+    direction: reduce
+    bundle:
+      bundle_version: 1
+      prefix: "PRJ"
+      operations:
+        - op_id: "op-create"
+          causal_parent: null
+          replica_id: "rep-a"
+          hlc: { physical_ms: 1700000000000, logical_counter: 0 }
+          wall_time_ms: 1700000000000
+          author: "alice"
+          ticket_id: "PRJ-a1b2c3"
+          op_type: "ticket_create"
+          payload:
+            title: "Initial title"
+            description: ""
+            acceptance_criteria: ""
+            priority: "P2"
+            state: "open"
+            parent: null
+        - op_id: "op-b"
+          causal_parent: "op-create"
+          replica_id: "rep-b"
+          hlc: { physical_ms: 1700000001000, logical_counter: 0 }
+          wall_time_ms: 1700000001000
+          author: "bob"
+          ticket_id: "PRJ-a1b2c3"
+          op_type: "field_update"
+          payload:
+            field: "title"
+            value: "From rep-b"
+        - op_id: "op-a"
+          causal_parent: "op-create"
+          replica_id: "rep-a"
+          hlc: { physical_ms: 1700000001000, logical_counter: 0 }
+          wall_time_ms: 1700000001000
+          author: "alice"
+          ticket_id: "PRJ-a1b2c3"
+          op_type: "field_update"
+          payload:
+            field: "title"
+            value: "From rep-a"
+        - op_id: "op-c"
+          causal_parent: "op-create"
+          replica_id: "rep-a"
+          hlc: { physical_ms: 1700000002000, logical_counter: 0 }
+          wall_time_ms: 1700000002000
+          author: "alice"
+          ticket_id: "PRJ-a1b2c3"
+          op_type: "field_update"
+          payload:
+            field: "description"
+            value: "Desc from op-c"
+        - op_id: "op-d"
+          causal_parent: "op-create"
+          replica_id: "rep-a"
+          hlc: { physical_ms: 1700000002000, logical_counter: 0 }
+          wall_time_ms: 1700000002000
+          author: "alice"
+          ticket_id: "PRJ-a1b2c3"
+          op_type: "field_update"
+          payload:
+            field: "description"
+            value: "Desc from op-d"
+    expect:
+      tickets:
+        "PRJ-a1b2c3":
+          title: "From rep-b"
+          description: "Desc from op-d"
+          priority: "P2"
+          state: "open"
+          deleted: false
+    because: >
+      For title, op-a and op-b are competing children of op-create (NPB1-MODEL-004) and share
+      (1700000001000, 0); under NPB1-MODEL-003, "rep-b" > "rep-a" in unsigned UTF-8 byte order,
+      so "op-b" is the winning end under NPB1-REDUCE-002. For description, competing children
+      op-c and op-d share both (1700000002000, 0) and replica_id "rep-a", so op_id breaks the
+      tie ("op-d" > "op-c") and "op-d" is the winning end.
+
+  - id: valid-reject-state-set-causal-parent-closed
+    summary: "An operation set containing a state_set whose causal_parent is a state_set('closed') fails structural validation."
+    illustrates:
+      - NPB1-MODEL-002
+      - NPB1-VALID-002
+    direction: validate
+    bundle:
+      bundle_version: 1
+      prefix: "PRJ"
+      operations:
+        - op_id: "op-1"
+          causal_parent: null
+          replica_id: "rep-a"
+          hlc: { physical_ms: 1700000000000, logical_counter: 0 }
+          wall_time_ms: 1700000000000
+          author: "alice"
+          ticket_id: "PRJ-a1b2c3"
+          op_type: "ticket_create"
+          payload:
+            title: "Close once"
+            description: ""
+            acceptance_criteria: ""
+            priority: "P2"
+            state: "open"
+            parent: null
+        - op_id: "op-2"
+          causal_parent: "op-1"
+          replica_id: "rep-a"
+          hlc: { physical_ms: 1700000001000, logical_counter: 0 }
+          wall_time_ms: 1700000001000
+          author: "alice"
+          ticket_id: "PRJ-a1b2c3"
+          op_type: "state_set"
+          payload:
+            state: "closed"
+        - op_id: "op-3"
+          causal_parent: "op-2"
+          replica_id: "rep-a"
+          hlc: { physical_ms: 1700000002000, logical_counter: 0 }
+          wall_time_ms: 1700000002000
+          author: "alice"
+          ticket_id: "PRJ-a1b2c3"
+          op_type: "state_set"
+          payload:
+            state: "open"
+    expect:
+      valid: false
+    because: >
+      Under NPB1-MODEL-002 and NPB1-VALID-002 item 4, a state_set operation's
+      causal_parent MUST be a ticket_create or a state_set whose state != "closed".
+
+  - id: valid-reject-label-remove-targeting-create
+    summary: "An operation set containing a label_remove whose causal_parent is a ticket_create fails structural validation."
+    illustrates:
+      - NPB1-MODEL-002
+      - NPB1-VALID-002
+    direction: validate
+    bundle:
+      bundle_version: 1
+      prefix: "PRJ"
+      operations:
+        - op_id: "op-1"
+          causal_parent: null
+          replica_id: "rep-a"
+          hlc: { physical_ms: 1700000000000, logical_counter: 0 }
+          wall_time_ms: 1700000000000
+          author: "alice"
+          ticket_id: "PRJ-a1b2c3"
+          op_type: "ticket_create"
+          payload:
+            title: "Label check"
+            description: ""
+            acceptance_criteria: ""
+            priority: "P2"
+            state: "open"
+            parent: null
+        - op_id: "op-2"
+          causal_parent: "op-1"
+          replica_id: "rep-a"
+          hlc: { physical_ms: 1700000001000, logical_counter: 0 }
+          wall_time_ms: 1700000001000
+          author: "alice"
+          ticket_id: "PRJ-a1b2c3"
+          op_type: "label_remove"
+          payload:
+            key: "env"
+    expect:
+      valid: false
+    because: >
+      Under NPB1-VALID-002 item 4, label_remove(key) MUST reference a label_set with
+      matching ASCII case-folded key, never a ticket_create.
+
+  - id: valid-reject-mismatched-comment-id-ticket
+    summary: "A comment_add operation whose comment_id encodes a different ticket_id than op.ticket_id fails domain validation."
+    illustrates:
+      - NPB1-TYPE-004
+      - NPB1-VALID-001
+    direction: validate
+    bundle:
+      bundle_version: 1
+      prefix: "PRJ"
+      operations:
+        - op_id: "op-1"
+          causal_parent: null
+          replica_id: "rep-a"
+          hlc: { physical_ms: 1700000000000, logical_counter: 0 }
+          wall_time_ms: 1700000000000
+          author: "alice"
+          ticket_id: "PRJ-a1b2c3"
+          op_type: "ticket_create"
+          payload:
+            title: "Comment check"
+            description: ""
+            acceptance_criteria: ""
+            priority: "P2"
+            state: "open"
+            parent: null
+        - op_id: "op-2"
+          causal_parent: "op-1"
+          replica_id: "rep-a"
+          hlc: { physical_ms: 1700000001000, logical_counter: 0 }
+          wall_time_ms: 1700000001000
+          author: "alice"
+          ticket_id: "PRJ-a1b2c3"
+          op_type: "comment_add"
+          payload:
+            comment_id: "PRJ-zzzzzz-c123456"
+            body: "Wrong ticket suffix inside comment_id."
+            observed_slot_ops: []
+    expect:
+      valid: false
+    because: >
+      Under NPB1-VALID-001 item 2, comment_add.payload.comment_id MUST be a canonical
+      CommentID (NPB1-TYPE-004) whose embedded ticket_id equals op.ticket_id.
+
+  - id: valid-reject-observed-leaf-ops-unsorted
+    summary: "A ticket_delete whose observed_leaf_ops is not sorted strictly ascending in unsigned ASCII byte order fails domain validation."
+    illustrates:
+      - NPB1-VALID-001
+    direction: validate
+    bundle:
+      bundle_version: 1
+      prefix: "PRJ"
+      operations:
+        - op_id: "op-1"
+          causal_parent: null
+          replica_id: "rep-a"
+          hlc: { physical_ms: 1700000000000, logical_counter: 0 }
+          wall_time_ms: 1700000000000
+          author: "alice"
+          ticket_id: "PRJ-a1b2c3"
+          op_type: "ticket_create"
+          payload:
+            title: "Delete check"
+            description: ""
+            acceptance_criteria: ""
+            priority: "P2"
+            state: "open"
+            parent: null
+        - op_id: "op-2"
+          causal_parent: "op-1"
+          replica_id: "rep-a"
+          hlc: { physical_ms: 1700000001000, logical_counter: 0 }
+          wall_time_ms: 1700000001000
+          author: "alice"
+          ticket_id: "PRJ-a1b2c3"
+          op_type: "label_set"
+          payload:
+            key: "env"
+            value: "dev"
+        - op_id: "op-3"
+          causal_parent: "op-1"
+          replica_id: "rep-a"
+          hlc: { physical_ms: 1700000002000, logical_counter: 0 }
+          wall_time_ms: 1700000002000
+          author: "alice"
+          ticket_id: "PRJ-a1b2c3"
+          op_type: "ticket_delete"
+          payload:
+            observed_leaf_ops: ["op-2", "op-1"]
+    expect:
+      valid: false
+    because: >
+      Under NPB1-VALID-001 item 2, observed_leaf_ops MUST be sorted strictly ascending in
+      unsigned ASCII byte order and deduplicated; here "op-2" precedes "op-1".
+
+  - id: valid-reject-observed-leaf-ops-causal-parent-not-ancestor
+    summary: "A ticket_delete whose causal_parent is neither equal to nor a Causal Tree ancestor of any entry in observed_leaf_ops fails structural validation."
+    illustrates:
+      - NPB1-VALID-002
+    direction: validate
+    bundle:
+      bundle_version: 1
+      prefix: "PRJ"
+      operations:
+        - op_id: "op-1"
+          causal_parent: null
+          replica_id: "rep-a"
+          hlc: { physical_ms: 1700000000000, logical_counter: 0 }
+          wall_time_ms: 1700000000000
+          author: "alice"
+          ticket_id: "PRJ-a1b2c3"
+          op_type: "ticket_create"
+          payload:
+            title: "Delete ancestor check"
+            description: ""
+            acceptance_criteria: ""
+            priority: "P2"
+            state: "open"
+            parent: null
+        - op_id: "op-2"
+          causal_parent: "op-1"
+          replica_id: "rep-a"
+          hlc: { physical_ms: 1700000001000, logical_counter: 0 }
+          wall_time_ms: 1700000001000
+          author: "alice"
+          ticket_id: "PRJ-a1b2c3"
+          op_type: "state_set"
+          payload:
+            state: "deferred"
+        - op_id: "op-3"
+          causal_parent: "op-1"
+          replica_id: "rep-a"
+          hlc: { physical_ms: 1700000002000, logical_counter: 0 }
+          wall_time_ms: 1700000002000
+          author: "alice"
+          ticket_id: "PRJ-a1b2c3"
+          op_type: "label_set"
+          payload:
+            key: "env"
+            value: "dev"
+        - op_id: "op-4"
+          causal_parent: "op-2"
+          replica_id: "rep-a"
+          hlc: { physical_ms: 1700000003000, logical_counter: 0 }
+          wall_time_ms: 1700000003000
+          author: "alice"
+          ticket_id: "PRJ-a1b2c3"
+          op_type: "ticket_delete"
+          payload:
+            observed_leaf_ops: ["op-3"]
+    expect:
+      valid: false
+    because: >
+      Under NPB1-VALID-002 item 6, ticket_delete.causal_parent MUST equal or be a Causal Tree
+      ancestor of at least one op_id in observed_leaf_ops. Here op-4 attaches to state_set
+      op-2 (a sibling branch of label_set op-3 under op-1), while observed_leaf_ops lists only
+      ["op-3"], so op-2 is neither equal to nor an ancestor of any listed leaf.
+
+  - id: valid-reject-observed-slot-ops-unsorted
+    summary: "A comment_add whose observed_slot_ops is not sorted strictly ascending in unsigned ASCII byte order fails domain validation."
+    illustrates:
+      - NPB1-VALID-001
+    direction: validate
+    bundle:
+      bundle_version: 1
+      prefix: "PRJ"
+      operations:
+        - op_id: "op-1"
+          causal_parent: null
+          replica_id: "rep-a"
+          hlc: { physical_ms: 1700000000000, logical_counter: 0 }
+          wall_time_ms: 1700000000000
+          author: "alice"
+          ticket_id: "PRJ-a1b2c3"
+          op_type: "ticket_create"
+          payload:
+            title: "Comment slot sort check"
+            description: ""
+            acceptance_criteria: ""
+            priority: "P2"
+            state: "open"
+            parent: null
+        - op_id: "op-2"
+          causal_parent: "op-1"
+          replica_id: "rep-a"
+          hlc: { physical_ms: 1700000001000, logical_counter: 0 }
+          wall_time_ms: 1700000001000
+          author: "alice"
+          ticket_id: "PRJ-a1b2c3"
+          op_type: "field_update"
+          payload:
+            field: "title"
+            value: "Updated title"
+        - op_id: "op-3"
+          causal_parent: "op-1"
+          replica_id: "rep-a"
+          hlc: { physical_ms: 1700000002000, logical_counter: 0 }
+          wall_time_ms: 1700000002000
+          author: "alice"
+          ticket_id: "PRJ-a1b2c3"
+          op_type: "field_update"
+          payload:
+            field: "priority"
+            value: "P1"
+        - op_id: "op-4"
+          causal_parent: "op-1"
+          replica_id: "rep-a"
+          hlc: { physical_ms: 1700000003000, logical_counter: 0 }
+          wall_time_ms: 1700000003000
+          author: "alice"
+          ticket_id: "PRJ-a1b2c3"
+          op_type: "comment_add"
+          payload:
+            comment_id: "PRJ-a1b2c3-c000001"
+            body: "Unsorted observed slots."
+            observed_slot_ops: ["op-3", "op-2"]
+    expect:
+      valid: false
+    because: >
+      Under NPB1-VALID-001 item 2, comment_add.payload.observed_slot_ops MUST be sorted strictly
+      ascending in lexicographical unsigned ASCII byte order and deduplicated; here "op-3" precedes
+      "op-2".
+
+  - id: valid-reject-observed-slot-ops-missing-op
+    summary: "A comment_add whose observed_slot_ops names an op_id absent from bundle.operations fails structural validation."
+    illustrates:
+      - NPB1-VALID-002
+    direction: validate
+    bundle:
+      bundle_version: 1
+      prefix: "PRJ"
+      operations:
+        - op_id: "op-1"
+          causal_parent: null
+          replica_id: "rep-a"
+          hlc: { physical_ms: 1700000000000, logical_counter: 0 }
+          wall_time_ms: 1700000000000
+          author: "alice"
+          ticket_id: "PRJ-a1b2c3"
+          op_type: "ticket_create"
+          payload:
+            title: "Comment missing op check"
+            description: ""
+            acceptance_criteria: ""
+            priority: "P2"
+            state: "open"
+            parent: null
+        - op_id: "op-2"
+          causal_parent: "op-1"
+          replica_id: "rep-a"
+          hlc: { physical_ms: 1700000001000, logical_counter: 0 }
+          wall_time_ms: 1700000001000
+          author: "alice"
+          ticket_id: "PRJ-a1b2c3"
+          op_type: "comment_add"
+          payload:
+            comment_id: "PRJ-a1b2c3-c000001"
+            body: "References nonexistent op."
+            observed_slot_ops: ["op-missing"]
+    expect:
+      valid: false
+    because: >
+      Under NPB1-VALID-002 item 6, every op_id in comment_add.payload.observed_slot_ops MUST
+      resolve to an existing slot-writing operation in bundle.operations; "op-missing" does not
+      exist.
+
+  - id: valid-conflicting-duplicate-op-id-rejected
+    summary: "Two conflicting field_update operations sharing an op_id with differing semantic content fail validation."
+    illustrates:
+      - NPB1-VALID-003
+    direction: validate
+    bundle:
+      bundle_version: 1
+      prefix: "PRJ"
+      operations:
+        - op_id: "op-create"
+          causal_parent: null
+          replica_id: "rep-a"
+          hlc: { physical_ms: 1700000000000, logical_counter: 0 }
+          wall_time_ms: 1700000000000
+          author: "alice"
+          ticket_id: "PRJ-a1b2c3"
+          op_type: "ticket_create"
+          payload:
+            title: "Initial"
+            description: ""
+            acceptance_criteria: ""
+            priority: "P2"
+            state: "open"
+            parent: null
+        - op_id: "op-dup"
+          causal_parent: "op-create"
+          replica_id: "rep-a"
+          hlc: { physical_ms: 1700000001000, logical_counter: 0 }
+          wall_time_ms: 1700000001000
+          author: "alice"
+          ticket_id: "PRJ-a1b2c3"
+          op_type: "field_update"
+          payload:
+            field: "title"
+            value: "First update"
+        - op_id: "op-dup"
+          causal_parent: "op-create"
+          replica_id: "rep-b"
+          hlc: { physical_ms: 1700000002000, logical_counter: 0 }
+          wall_time_ms: 1700000002000
+          author: "bob"
+          ticket_id: "PRJ-a1b2c3"
+          op_type: "field_update"
+          payload:
+            field: "title"
+            value: "Second update"
+    expect:
+      valid: false
+      conflicting_duplicate_op_id: true
+    because: >
+      Under NPB1-VALID-003, sharing op_id "op-dup" across distinct semantic content MUST
+      fail validation rather than silently keeping one copy. Because the bundle has a single
+      ticket_create (op-create) and both conflicting operations are valid field_update children
+      of op-create, this scenario isolates NPB1-VALID-003 without triggering NPB1-VALID-002
+      item 1.
+
+  - id: valid-reject-invalid-prefix
+    summary: "A bundle whose prefix contains lowercase ASCII letters fails domain validation."
+    illustrates:
+      - NPB1-TYPE-002
+      - NPB1-VALID-001
+    direction: validate
+    bundle:
+      bundle_version: 1
+      prefix: "prj"
+      operations: []
+    expect:
+      valid: false
+    because: >
+      Under NPB1-TYPE-002 and NPB1-VALID-001 item 1, bundle.prefix MUST consist of 1 to 10
+      uppercase ASCII letters (A-Z), so lowercase "prj" fails validation.
+
+  - id: valid-reject-invalid-ticket-id
+    summary: "An operation whose ticket_id suffix is not 6 lowercase Crockford Base32 characters fails domain validation."
+    illustrates:
+      - NPB1-TYPE-003
+      - NPB1-VALID-001
+    direction: validate
+    bundle:
+      bundle_version: 1
+      prefix: "PRJ"
+      operations:
+        - op_id: "op-1"
+          causal_parent: null
+          replica_id: "rep-a"
+          hlc: { physical_ms: 1700000000000, logical_counter: 0 }
+          wall_time_ms: 1700000000000
+          author: "alice"
+          ticket_id: "PRJ-a1b2i3"
+          op_type: "ticket_create"
+          payload:
+            title: "Invalid ID"
+            description: ""
+            acceptance_criteria: ""
+            priority: "P2"
+            state: "open"
+            parent: null
+    expect:
+      valid: false
+    because: >
+      Under NPB1-TYPE-003 and NPB1-VALID-001 item 2, canonical TicketID suffixes MUST contain
+      exactly 6 lowercase characters from Crockford's Base32 alphabet (omitting i, l, o, u),
+      so "PRJ-a1b2i3" (containing 'i') fails validation.
+
+  - id: valid-reject-invalid-author
+    summary: "An operation whose author contains whitespace fails domain validation."
+    illustrates:
+      - NPB1-TYPE-007
+      - NPB1-VALID-001
+    direction: validate
+    bundle:
+      bundle_version: 1
+      prefix: "PRJ"
+      operations:
+        - op_id: "op-1"
+          causal_parent: null
+          replica_id: "rep-a"
+          hlc: { physical_ms: 1700000000000, logical_counter: 0 }
+          wall_time_ms: 1700000000000
+          author: "alice smith"
+          ticket_id: "PRJ-a1b2c3"
+          op_type: "ticket_create"
+          payload:
+            title: "Invalid author"
+            description: ""
+            acceptance_criteria: ""
+            priority: "P2"
+            state: "open"
+            parent: null
+    expect:
+      valid: false
+    because: >
+      Under NPB1-TYPE-007 and NPB1-VALID-001 item 2, Author MUST contain no code point
+      carrying the Unicode White_Space property, so "alice smith" fails validation.
+
+  - id: valid-reject-invalid-label-key
+    summary: "A label_set operation whose key contains a colon fails domain validation."
+    illustrates:
+      - NPB1-TYPE-008
+      - NPB1-VALID-001
+    direction: validate
+    bundle:
+      bundle_version: 1
+      prefix: "PRJ"
+      operations:
+        - op_id: "op-1"
+          causal_parent: null
+          replica_id: "rep-a"
+          hlc: { physical_ms: 1700000000000, logical_counter: 0 }
+          wall_time_ms: 1700000000000
+          author: "alice"
+          ticket_id: "PRJ-a1b2c3"
+          op_type: "ticket_create"
+          payload:
+            title: "LabelKey check"
+            description: ""
+            acceptance_criteria: ""
+            priority: "P2"
+            state: "open"
+            parent: null
+        - op_id: "op-2"
+          causal_parent: "op-1"
+          replica_id: "rep-a"
+          hlc: { physical_ms: 1700000001000, logical_counter: 0 }
+          wall_time_ms: 1700000001000
+          author: "alice"
+          ticket_id: "PRJ-a1b2c3"
+          op_type: "label_set"
+          payload:
+            key: "env:prod"
+            value: "true"
+    expect:
+      valid: false
+    because: >
+      Under NPB1-TYPE-008 and NPB1-VALID-001 item 2, a LabelKey MUST consist of 1 to 64 ASCII
+      bytes starting with an ASCII letter or underscore followed by printable non-whitespace
+      ASCII bytes excluding colon (:), so "env:prod" fails validation.
+
+  - id: valid-reject-invalid-label-value
+    summary: "A label_set operation whose value contains whitespace fails domain validation."
+    illustrates:
+      - NPB1-TYPE-008
+      - NPB1-VALID-001
+    direction: validate
+    bundle:
+      bundle_version: 1
+      prefix: "PRJ"
+      operations:
+        - op_id: "op-1"
+          causal_parent: null
+          replica_id: "rep-a"
+          hlc: { physical_ms: 1700000000000, logical_counter: 0 }
+          wall_time_ms: 1700000000000
+          author: "alice"
+          ticket_id: "PRJ-a1b2c3"
+          op_type: "ticket_create"
+          payload:
+            title: "LabelValue check"
+            description: ""
+            acceptance_criteria: ""
+            priority: "P2"
+            state: "open"
+            parent: null
+        - op_id: "op-2"
+          causal_parent: "op-1"
+          replica_id: "rep-a"
+          hlc: { physical_ms: 1700000001000, logical_counter: 0 }
+          wall_time_ms: 1700000001000
+          author: "alice"
+          ticket_id: "PRJ-a1b2c3"
+          op_type: "label_set"
+          payload:
+            key: "status"
+            value: "in progress"
+    expect:
+      valid: false
+    because: >
+      Under NPB1-TYPE-008 and NPB1-VALID-001 item 2, a LabelValue MUST contain no code point
+      carrying the Unicode White_Space property, so "in progress" fails validation.
+
+  - id: valid-accept-np-prefixed-label-key
+    summary: "A label_set operation whose key starts with np- passes domain validation for durable bundle operations."
+    illustrates:
+      - NPB1-TYPE-008
+      - NPB1-VALID-001
+    direction: validate
+    bundle:
+      bundle_version: 1
+      prefix: "PRJ"
+      operations:
+        - op_id: "op-1"
+          causal_parent: null
+          replica_id: "rep-a"
+          hlc: { physical_ms: 1700000000000, logical_counter: 0 }
+          wall_time_ms: 1700000000000
+          author: "alice"
+          ticket_id: "PRJ-a1b2c3"
+          op_type: "ticket_create"
+          payload:
+            title: "System label check"
+            description: ""
+            acceptance_criteria: ""
+            priority: "P2"
+            state: "open"
+            parent: null
+        - op_id: "op-2"
+          causal_parent: "op-1"
+          replica_id: "rep-a"
+          hlc: { physical_ms: 1700000001000, logical_counter: 0 }
+          wall_time_ms: 1700000001000
+          author: "alice"
+          ticket_id: "PRJ-a1b2c3"
+          op_type: "label_set"
+          payload:
+            key: "np-source"
+            value: "import"
+    expect:
+      valid: true
+    because: >
+      Under NPB1-TYPE-008 and NPB1-VALID-001 item 2, "np-source" satisfies the LabelKey grammar
+      and np-* keys are permitted in durable bundle operations (CLI-level mutation restrictions
+      do not apply to bundle validation).
+
+  - id: valid-reject-whitespace-only-comment-body
+    summary: "A comment_add operation whose body contains only Unicode whitespace fails domain validation."
+    illustrates:
+      - NPB1-TYPE-009
+      - NPB1-VALID-001
+    direction: validate
+    bundle:
+      bundle_version: 1
+      prefix: "PRJ"
+      operations:
+        - op_id: "op-1"
+          causal_parent: null
+          replica_id: "rep-a"
+          hlc: { physical_ms: 1700000000000, logical_counter: 0 }
+          wall_time_ms: 1700000000000
+          author: "alice"
+          ticket_id: "PRJ-a1b2c3"
+          op_type: "ticket_create"
+          payload:
+            title: "CommentBody check"
+            description: ""
+            acceptance_criteria: ""
+            priority: "P2"
+            state: "open"
+            parent: null
+        - op_id: "op-2"
+          causal_parent: "op-1"
+          replica_id: "rep-a"
+          hlc: { physical_ms: 1700000001000, logical_counter: 0 }
+          wall_time_ms: 1700000001000
+          author: "alice"
+          ticket_id: "PRJ-a1b2c3"
+          op_type: "comment_add"
+          payload:
+            comment_id: "PRJ-a1b2c3-c000001"
+            body: " \t\n "
+            observed_slot_ops: []
+    expect:
+      valid: false
+    because: >
+      Under NPB1-TYPE-009 and NPB1-VALID-001 item 2, a CommentBody MUST contain at least one
+      code point that does not carry the Unicode White_Space property, so " \t\n " fails
+      validation.
+
+  - id: valid-reject-hlc-causal-parent-non-monotonic
+    summary: "A non-ticket_create operation whose HLC is not strictly greater than its causal_parent's HLC fails structural validation."
+    illustrates:
+      - NPB1-VALID-002
+    direction: validate
+    bundle:
+      bundle_version: 1
+      prefix: "PRJ"
+      operations:
+        - op_id: "op-1"
+          causal_parent: null
+          replica_id: "rep-a"
+          hlc: { physical_ms: 1700000001000, logical_counter: 0 }
+          wall_time_ms: 1700000001000
+          author: "alice"
+          ticket_id: "PRJ-a1b2c3"
+          op_type: "ticket_create"
+          payload:
+            title: "HLC check"
+            description: ""
+            acceptance_criteria: ""
+            priority: "P2"
+            state: "open"
+            parent: null
+        - op_id: "op-2"
+          causal_parent: "op-1"
+          replica_id: "rep-a"
+          hlc: { physical_ms: 1700000001000, logical_counter: 0 }
+          wall_time_ms: 1700000001000
+          author: "alice"
+          ticket_id: "PRJ-a1b2c3"
+          op_type: "field_update"
+          payload:
+            field: "title"
+            value: "Equal HLC"
+    expect:
+      valid: false
+    because: >
+      Under NPB1-VALID-002, every non-ticket_create operation MUST satisfy strict HLC
+      monotonicity hlc(causal_parent) < hlc(op) comparing (physical_ms, logical_counter)
+      lexicographically. Here op-2 has hlc (1700000001000, 0) equal to op-1, failing validation.
+
+  - id: valid-dedup-identical-duplicate-op-id
+    summary: "Two operation entries sharing the same op_id with identical semantic content pass validation and deduplicate cleanly."
+    illustrates:
+      - NPB1-VALID-003
+    direction: validate
+    bundle:
+      bundle_version: 1
+      prefix: "PRJ"
+      operations:
+        - op_id: "op-1"
+          causal_parent: null
+          replica_id: "rep-a"
+          hlc: { physical_ms: 1700000000000, logical_counter: 0 }
+          wall_time_ms: 1700000000000
+          author: "alice"
+          ticket_id: "PRJ-a1b2c3"
+          op_type: "ticket_create"
+          payload:
+            title: "Identical"
+            description: ""
+            acceptance_criteria: ""
+            priority: "P2"
+            state: "open"
+            parent: null
+        - op_id: "op-1"
+          causal_parent: null
+          replica_id: "rep-a"
+          hlc: { physical_ms: 1700000000000, logical_counter: 0 }
+          wall_time_ms: 1700000000000
+          author: "alice"
+          ticket_id: "PRJ-a1b2c3"
+          op_type: "ticket_create"
+          payload:
+            title: "Identical"
+            description: ""
+            acceptance_criteria: ""
+            priority: "P2"
+            state: "open"
+            parent: null
+    expect:
+      valid: true
+    because: >
+      Under NPB1-VALID-003, duplicate entries with the same op_id and identical semantic content
+      across all envelope and payload fields deduplicate cleanly and pass validation.
+
+  - id: valid-reject-duplicate-ticket-create-same-ticket-id
+    summary: "A single bundle containing two distinct ticket_create operations targeting the same ticket_id fails structural validation."
+    illustrates:
+      - NPB1-VALID-002
+    direction: validate
+    bundle:
+      bundle_version: 1
+      prefix: "PRJ"
+      operations:
+        - op_id: "op-1"
+          causal_parent: null
+          replica_id: "rep-a"
+          hlc: { physical_ms: 1700000000000, logical_counter: 0 }
+          wall_time_ms: 1700000000000
+          author: "alice"
+          ticket_id: "PRJ-a1b2c3"
+          op_type: "ticket_create"
+          payload:
+            title: "First ticket"
+            description: ""
+            acceptance_criteria: ""
+            priority: "P2"
+            state: "open"
+            parent: null
+        - op_id: "op-2"
+          causal_parent: null
+          replica_id: "rep-b"
+          hlc: { physical_ms: 1700000001000, logical_counter: 0 }
+          wall_time_ms: 1700000001000
+          author: "bob"
+          ticket_id: "PRJ-a1b2c3"
+          op_type: "ticket_create"
+          payload:
+            title: "Colliding ticket"
+            description: ""
+            acceptance_criteria: ""
+            priority: "P1"
+            state: "open"
+            parent: null
+    expect:
+      valid: false
+    because: >
+      Under NPB1-VALID-002 item 1, an operation set MUST contain at most one distinct
+      ticket_create operation per ticket_id. Here op-1 and op-2 are distinct ticket_create
+      operations both targeting PRJ-a1b2c3, so the bundle fails structural validation.
+
+  - id: valid-reject-merge-ticket-id-collision
+    summary: "Combining two individually valid bundles whose union contains distinct ticket_create operations for the same ticket_id fails merge validation."
+    illustrates:
+      - NPB1-VALID-002
+      - NPB1-VALID-004
+    direction: validate
+    bundle_a:
+      bundle_version: 1
+      prefix: "PRJ"
+      operations:
+        - op_id: "op-1"
+          causal_parent: null
+          replica_id: "rep-a"
+          hlc: { physical_ms: 1700000000000, logical_counter: 0 }
+          wall_time_ms: 1700000000000
+          author: "alice"
+          ticket_id: "PRJ-a1b2c3"
+          op_type: "ticket_create"
+          payload:
+            title: "Replica A ticket"
+            description: ""
+            acceptance_criteria: ""
+            priority: "P2"
+            state: "open"
+            parent: null
+    bundle_b:
+      bundle_version: 1
+      prefix: "PRJ"
+      operations:
+        - op_id: "op-2"
+          causal_parent: null
+          replica_id: "rep-b"
+          hlc: { physical_ms: 1700000001000, logical_counter: 0 }
+          wall_time_ms: 1700000001000
+          author: "bob"
+          ticket_id: "PRJ-a1b2c3"
+          op_type: "ticket_create"
+          payload:
+            title: "Replica B ticket"
+            description: ""
+            acceptance_criteria: ""
+            priority: "P2"
+            state: "open"
+            parent: null
+    expect:
+      valid: false
+    because: >
+      Under NPB1-VALID-004, the single-ticket_create-per-ticket_id rule of NPB1-VALID-002
+      item 1 MUST hold across the combined union. Although bundle_a and bundle_b are each
+      valid alone, their union carries distinct ticket_create operations op-1 and op-2 for
+      PRJ-a1b2c3 and fails validation.
+
+  - id: valid-accept-label-set-after-label-remove
+    summary: "A label_set whose causal_parent is a label_remove for the same ASCII case-folded key passes structural validation."
+    illustrates:
+      - NPB1-MODEL-002
+      - NPB1-VALID-002
+    direction: validate
+    bundle:
+      bundle_version: 1
+      prefix: "PRJ"
+      operations:
+        - op_id: "op-1"
+          causal_parent: null
+          replica_id: "rep-a"
+          hlc: { physical_ms: 1700000000000, logical_counter: 0 }
+          wall_time_ms: 1700000000000
+          author: "alice"
+          ticket_id: "PRJ-a1b2c3"
+          op_type: "ticket_create"
+          payload:
+            title: "Set after remove"
+            description: ""
+            acceptance_criteria: ""
+            priority: "P2"
+            state: "open"
+            parent: null
+        - op_id: "op-l1"
+          causal_parent: "op-1"
+          replica_id: "rep-a"
+          hlc: { physical_ms: 1700000001000, logical_counter: 0 }
+          wall_time_ms: 1700000001000
+          author: "alice"
+          ticket_id: "PRJ-a1b2c3"
+          op_type: "label_set"
+          payload:
+            key: "env"
+            value: "dev"
+        - op_id: "op-r1"
+          causal_parent: "op-l1"
+          replica_id: "rep-a"
+          hlc: { physical_ms: 1700000002000, logical_counter: 0 }
+          wall_time_ms: 1700000002000
+          author: "alice"
+          ticket_id: "PRJ-a1b2c3"
+          op_type: "label_remove"
+          payload:
+            key: "env"
+        - op_id: "op-l2"
+          causal_parent: "op-r1"
+          replica_id: "rep-a"
+          hlc: { physical_ms: 1700000003000, logical_counter: 0 }
+          wall_time_ms: 1700000003000
+          author: "alice"
+          ticket_id: "PRJ-a1b2c3"
+          op_type: "label_set"
+          payload:
+            key: "Env"
+            value: "prod"
+    expect:
+      valid: true
+    because: >
+      Under NPB1-VALID-002 item 4, label_set(key) may reference a ticket_create, a label_set, or a
+      label_remove with matching ASCII case-folded key. op-l2 ("Env") attaches to label_remove
+      op-r1 ("env"), whose key matches ASCII case-insensitively, and its HLC strictly exceeds
+      op-r1's.
+
+  - id: valid-accept-rel-add-after-rel-remove
+    status: Retired
+
+  - id: valid-reject-rel-add-targeting-rel-add
+    status: Retired
+
+  - id: valid-reject-related-to-ticket-id-not-lesser
+    status: Retired
+
+  - id: valid-accept-blocking-set-root-and-direct-flip
+    summary: "A root-level blocking_set chain under null permits direct direction flips and clearing to none as long as each child changes direction."
+    illustrates:
+      - NPB1-MODEL-002
+      - NPB1-VALID-001
+      - NPB1-VALID-002
+    direction: validate
+    bundle:
+      bundle_version: 1
+      prefix: "PRJ"
+      operations:
+        - op_id: "op-a0"
+          causal_parent: null
+          replica_id: "rep-a"
+          hlc: { physical_ms: 1700000000000, logical_counter: 0 }
+          wall_time_ms: 1700000000000
+          author: "alice"
+          ticket_id: "PRJ-aaaaaa"
+          op_type: "ticket_create"
+          payload:
+            title: "Ticket A"
+            description: ""
+            acceptance_criteria: ""
+            priority: "P2"
+            state: "open"
+            parent: null
+        - op_id: "op-b0"
+          causal_parent: null
+          replica_id: "rep-a"
+          hlc: { physical_ms: 1700000000001, logical_counter: 0 }
+          wall_time_ms: 1700000000001
+          author: "alice"
+          ticket_id: "PRJ-bbbbbb"
+          op_type: "ticket_create"
+          payload:
+            title: "Ticket B"
+            description: ""
+            acceptance_criteria: ""
+            priority: "P2"
+            state: "open"
+            parent: null
+        - op_id: "op-blk1"
+          causal_parent: null
+          replica_id: "rep-a"
+          hlc: { physical_ms: 1700000001000, logical_counter: 0 }
+          wall_time_ms: 1700000001000
+          author: "alice"
+          endpoints: ["PRJ-aaaaaa", "PRJ-bbbbbb"]
+          op_type: "blocking_set"
+          payload:
+            direction: "a_blocked_by_b"
+        - op_id: "op-blk2"
+          causal_parent: "op-blk1"
+          replica_id: "rep-a"
+          hlc: { physical_ms: 1700000002000, logical_counter: 0 }
+          wall_time_ms: 1700000002000
+          author: "alice"
+          endpoints: ["PRJ-aaaaaa", "PRJ-bbbbbb"]
+          op_type: "blocking_set"
+          payload:
+            direction: "b_blocked_by_a"
+        - op_id: "op-blk3"
+          causal_parent: "op-blk2"
+          replica_id: "rep-a"
+          hlc: { physical_ms: 1700000003000, logical_counter: 0 }
+          wall_time_ms: 1700000003000
+          author: "alice"
+          endpoints: ["PRJ-aaaaaa", "PRJ-bbbbbb"]
+          op_type: "blocking_set"
+          payload:
+            direction: "none"
+    expect:
+      valid: true
+    because: >
+      Under NPB1-VALID-002 items 1, 4, 5, and 7, op-blk1 attaches directly to null with direction
+      "a_blocked_by_b" after both endpoint ticket_create ops, op-blk2 flips directly to
+      "b_blocked_by_a", and op-blk3 clears to "none"; every step changes direction.
+
+  - id: valid-reject-blocking-set-redundant-repeat
+    summary: "A blocking_set whose direction equals its causal_parent's direction fails structural validation."
+    illustrates:
+      - NPB1-MODEL-002
+      - NPB1-VALID-002
+    direction: validate
+    bundle:
+      bundle_version: 1
+      prefix: "PRJ"
+      operations:
+        - op_id: "op-a0"
+          causal_parent: null
+          replica_id: "rep-a"
+          hlc: { physical_ms: 1700000000000, logical_counter: 0 }
+          wall_time_ms: 1700000000000
+          author: "alice"
+          ticket_id: "PRJ-aaaaaa"
+          op_type: "ticket_create"
+          payload:
+            title: "Ticket A"
+            description: ""
+            acceptance_criteria: ""
+            priority: "P2"
+            state: "open"
+            parent: null
+        - op_id: "op-b0"
+          causal_parent: null
+          replica_id: "rep-a"
+          hlc: { physical_ms: 1700000000001, logical_counter: 0 }
+          wall_time_ms: 1700000000001
+          author: "alice"
+          ticket_id: "PRJ-bbbbbb"
+          op_type: "ticket_create"
+          payload:
+            title: "Ticket B"
+            description: ""
+            acceptance_criteria: ""
+            priority: "P2"
+            state: "open"
+            parent: null
+        - op_id: "op-blk1"
+          causal_parent: null
+          replica_id: "rep-a"
+          hlc: { physical_ms: 1700000001000, logical_counter: 0 }
+          wall_time_ms: 1700000001000
+          author: "alice"
+          endpoints: ["PRJ-aaaaaa", "PRJ-bbbbbb"]
+          op_type: "blocking_set"
+          payload:
+            direction: "a_blocked_by_b"
+        - op_id: "op-blk2"
+          causal_parent: "op-blk1"
+          replica_id: "rep-b"
+          hlc: { physical_ms: 1700000002000, logical_counter: 0 }
+          wall_time_ms: 1700000002000
+          author: "bob"
+          endpoints: ["PRJ-aaaaaa", "PRJ-bbbbbb"]
+          op_type: "blocking_set"
+          payload:
+            direction: "a_blocked_by_b"
+    expect:
+      valid: false
+    because: >
+      Under NPB1-VALID-002 item 4, a non-root blocking_set MUST change direction relative to its
+      causal_parent; op-blk2 repeats "a_blocked_by_b" on top of op-blk1.
+
+  - id: valid-reject-blocking-set-none-at-null
+    summary: "A blocking_set with direction none and causal_parent null fails structural validation."
+    illustrates:
+      - NPB1-MODEL-002
+      - NPB1-VALID-002
+    direction: validate
+    bundle:
+      bundle_version: 1
+      prefix: "PRJ"
+      operations:
+        - op_id: "op-a0"
+          causal_parent: null
+          replica_id: "rep-a"
+          hlc: { physical_ms: 1700000000000, logical_counter: 0 }
+          wall_time_ms: 1700000000000
+          author: "alice"
+          ticket_id: "PRJ-aaaaaa"
+          op_type: "ticket_create"
+          payload:
+            title: "Ticket A"
+            description: ""
+            acceptance_criteria: ""
+            priority: "P2"
+            state: "open"
+            parent: null
+        - op_id: "op-b0"
+          causal_parent: null
+          replica_id: "rep-a"
+          hlc: { physical_ms: 1700000000001, logical_counter: 0 }
+          wall_time_ms: 1700000000001
+          author: "alice"
+          ticket_id: "PRJ-bbbbbb"
+          op_type: "ticket_create"
+          payload:
+            title: "Ticket B"
+            description: ""
+            acceptance_criteria: ""
+            priority: "P2"
+            state: "open"
+            parent: null
+        - op_id: "op-blk-none"
+          causal_parent: null
+          replica_id: "rep-a"
+          hlc: { physical_ms: 1700000001000, logical_counter: 0 }
+          wall_time_ms: 1700000001000
+          author: "alice"
+          endpoints: ["PRJ-aaaaaa", "PRJ-bbbbbb"]
+          op_type: "blocking_set"
+          payload:
+            direction: "none"
+    expect:
+      valid: false
+    because: >
+      Under NPB1-VALID-002 items 1 and 4, a blocking_set may attach to null only when direction
+      is not "none".
+
+  - id: valid-reject-relationship-endpoints-unsorted
+    summary: "A related_set whose endpoints are not sorted strictly ascending fails domain validation."
+    illustrates:
+      - NPB1-MODEL-002
+      - NPB1-VALID-001
+    direction: validate
+    bundle:
+      bundle_version: 1
+      prefix: "PRJ"
+      operations:
+        - op_id: "op-a0"
+          causal_parent: null
+          replica_id: "rep-a"
+          hlc: { physical_ms: 1700000000000, logical_counter: 0 }
+          wall_time_ms: 1700000000000
+          author: "alice"
+          ticket_id: "PRJ-aaaaaa"
+          op_type: "ticket_create"
+          payload:
+            title: "Ticket A"
+            description: ""
+            acceptance_criteria: ""
+            priority: "P2"
+            state: "open"
+            parent: null
+        - op_id: "op-b0"
+          causal_parent: null
+          replica_id: "rep-a"
+          hlc: { physical_ms: 1700000000001, logical_counter: 0 }
+          wall_time_ms: 1700000000001
+          author: "alice"
+          ticket_id: "PRJ-bbbbbb"
+          op_type: "ticket_create"
+          payload:
+            title: "Ticket B"
+            description: ""
+            acceptance_criteria: ""
+            priority: "P2"
+            state: "open"
+            parent: null
+        - op_id: "op-rel"
+          causal_parent: null
+          replica_id: "rep-a"
+          hlc: { physical_ms: 1700000001000, logical_counter: 0 }
+          wall_time_ms: 1700000001000
+          author: "alice"
+          endpoints: ["PRJ-bbbbbb", "PRJ-aaaaaa"]
+          op_type: "related_set"
+          payload:
+            state: "present"
+    expect:
+      valid: false
+    because: >
+      Under NPB1-VALID-001 item 2, endpoints [ticket_a, ticket_b] MUST satisfy ticket_a < ticket_b
+      in lexicographical unsigned ASCII byte order. Here "PRJ-bbbbbb" precedes "PRJ-aaaaaa".
+
+  - id: valid-reject-relationship-missing-endpoint
+    summary: "A blocking_set referencing an endpoint without a ticket_create in the bundle fails structural validation."
+    illustrates:
+      - NPB1-VALID-002
+    direction: validate
+    bundle:
+      bundle_version: 1
+      prefix: "PRJ"
+      operations:
+        - op_id: "op-a0"
+          causal_parent: null
+          replica_id: "rep-a"
+          hlc: { physical_ms: 1700000000000, logical_counter: 0 }
+          wall_time_ms: 1700000000000
+          author: "alice"
+          ticket_id: "PRJ-aaaaaa"
+          op_type: "ticket_create"
+          payload:
+            title: "Ticket A"
+            description: ""
+            acceptance_criteria: ""
+            priority: "P2"
+            state: "open"
+            parent: null
+        - op_id: "op-blk"
+          causal_parent: null
+          replica_id: "rep-a"
+          hlc: { physical_ms: 1700000001000, logical_counter: 0 }
+          wall_time_ms: 1700000001000
+          author: "alice"
+          endpoints: ["PRJ-aaaaaa", "PRJ-bbbbbb"]
+          op_type: "blocking_set"
+          payload:
+            direction: "a_blocked_by_b"
+    expect:
+      valid: false
+    because: >
+      Under NPB1-VALID-002 item 5, every blocking_set and related_set requires both endpoints'
+      ticket_create operations to exist in bundle.operations; PRJ-bbbbbb has no ticket_create.
+
+  - id: valid-reject-branch-dismiss-targeting-create
+    summary: "A branch_dismiss whose causal_parent is a ticket_create fails structural validation."
+    illustrates:
+      - NPB1-MODEL-002
+      - NPB1-VALID-002
+    direction: validate
+    bundle:
+      bundle_version: 1
+      prefix: "PRJ"
+      operations:
+        - op_id: "op-1"
+          causal_parent: null
+          replica_id: "rep-a"
+          hlc: { physical_ms: 1700000000000, logical_counter: 0 }
+          wall_time_ms: 1700000000000
+          author: "alice"
+          ticket_id: "PRJ-a1b2c3"
+          op_type: "ticket_create"
+          payload:
+            title: "Dismiss on create"
+            description: ""
+            acceptance_criteria: ""
+            priority: "P2"
+            state: "open"
+            parent: null
+        - op_id: "op-d1"
+          causal_parent: "op-1"
+          replica_id: "rep-a"
+          hlc: { physical_ms: 1700000001000, logical_counter: 0 }
+          wall_time_ms: 1700000001000
+          author: "alice"
+          op_type: "branch_dismiss"
+          payload: {}
+    expect:
+      valid: false
+    because: >
+      Under NPB1-VALID-002 item 4, branch_dismiss MUST reference a field_update, state_set,
+      label_set, label_remove, blocking_set, related_set, or comment_add. A ticket_create is
+      never a valid dismissal target, so op-d1 fails validation.
+
+  - id: valid-reject-branch-dismiss-targeting-branch-dismiss
+    summary: "A branch_dismiss whose causal_parent is another branch_dismiss fails structural validation."
+    illustrates:
+      - NPB1-MODEL-002
+      - NPB1-VALID-002
+    direction: validate
+    bundle:
+      bundle_version: 1
+      prefix: "PRJ"
+      operations:
+        - op_id: "op-1"
+          causal_parent: null
+          replica_id: "rep-a"
+          hlc: { physical_ms: 1700000000000, logical_counter: 0 }
+          wall_time_ms: 1700000000000
+          author: "alice"
+          ticket_id: "PRJ-a1b2c3"
+          op_type: "ticket_create"
+          payload:
+            title: "Dismiss on dismiss"
+            description: ""
+            acceptance_criteria: ""
+            priority: "P2"
+            state: "open"
+            parent: null
+        - op_id: "op-l1"
+          causal_parent: "op-1"
+          replica_id: "rep-a"
+          hlc: { physical_ms: 1700000001000, logical_counter: 0 }
+          wall_time_ms: 1700000001000
+          author: "alice"
+          ticket_id: "PRJ-a1b2c3"
+          op_type: "label_set"
+          payload:
+            key: "env"
+            value: "dev"
+        - op_id: "op-d1"
+          causal_parent: "op-l1"
+          replica_id: "rep-a"
+          hlc: { physical_ms: 1700000002000, logical_counter: 0 }
+          wall_time_ms: 1700000002000
+          author: "alice"
+          op_type: "branch_dismiss"
+          payload: {}
+        - op_id: "op-d2"
+          causal_parent: "op-d1"
+          replica_id: "rep-b"
+          hlc: { physical_ms: 1700000003000, logical_counter: 0 }
+          wall_time_ms: 1700000003000
+          author: "bob"
+          op_type: "branch_dismiss"
+          payload: {}
+    expect:
+      valid: false
+    because: >
+      Under NPB1-VALID-002 item 4, no operation type lists branch_dismiss as a permitted parent.
+      op-d1 validly attaches to label_set op-l1, but op-d2 attaches to branch_dismiss op-d1 and
+      fails validation.
+
+  - id: valid-accept-ticket-delete-observing-dismissed-winning-state
+    summary: "A ticket_delete whose causal_parent is a lifecycle winning state_set carrying a branch_dismiss child and whose observed_leaf_ops lists that branch_dismiss passes validation."
+    illustrates:
+      - NPB1-MODEL-002
+      - NPB1-VALID-002
+    direction: validate
+    bundle:
+      bundle_version: 1
+      prefix: "PRJ"
+      operations:
+        - op_id: "op-1"
+          causal_parent: null
+          replica_id: "rep-a"
+          hlc: { physical_ms: 1700000000000, logical_counter: 0 }
+          wall_time_ms: 1700000000000
+          author: "alice"
+          ticket_id: "PRJ-a1b2c3"
+          op_type: "ticket_create"
+          payload:
+            title: "Delete after dismissed winning state"
+            description: ""
+            acceptance_criteria: ""
+            priority: "P2"
+            state: "open"
+            parent: null
+        - op_id: "op-2"
+          causal_parent: "op-1"
+          replica_id: "rep-a"
+          hlc: { physical_ms: 1700000001000, logical_counter: 0 }
+          wall_time_ms: 1700000001000
+          author: "alice"
+          ticket_id: "PRJ-a1b2c3"
+          op_type: "state_set"
+          payload:
+            state: "deferred"
+        - op_id: "op-3"
+          causal_parent: "op-2"
+          replica_id: "rep-a"
+          hlc: { physical_ms: 1700000002000, logical_counter: 0 }
+          wall_time_ms: 1700000002000
+          author: "alice"
+          op_type: "branch_dismiss"
+          payload: {}
+        - op_id: "op-4"
+          causal_parent: "op-2"
+          replica_id: "rep-a"
+          hlc: { physical_ms: 1700000003000, logical_counter: 0 }
+          wall_time_ms: 1700000003000
+          author: "alice"
+          ticket_id: "PRJ-a1b2c3"
+          op_type: "ticket_delete"
+          payload:
+            observed_leaf_ops: ["op-3"]
+    expect:
+      valid: true
+    because: >
+      Under NPB1-VALID-002 item 4, branch_dismiss op-3 validly attaches to state_set op-2, and
+      ticket_delete op-4 validly attaches to state_set op-2. Under NPB1-VALID-002 item 6, op-3 is
+      a non-ticket_delete ticket-scoped operation on PRJ-a1b2c3, and op-4.causal_parent (op-2) is
+      a Causal Tree ancestor of op-3, with hlc(op-3) < hlc(op-4) under item 7.
+
+  - id: reduce-monotonic-tombstone-beats-higher-update
+    summary: "A lower-stamp ticket_delete permanently tombstones a ticket even when a concurrent field_update carries a higher stamp."
+    illustrates:
+      - NPB1-REDUCE-001
+      - NPB1-REDUCE-003
+    direction: reduce
+    bundle:
+      bundle_version: 1
+      prefix: "PRJ"
+      operations:
+        - op_id: "op-1"
+          causal_parent: null
+          replica_id: "rep-a"
+          hlc: { physical_ms: 1700000000000, logical_counter: 0 }
+          wall_time_ms: 1700000000000
+          author: "alice"
+          ticket_id: "PRJ-a1b2c3"
+          op_type: "ticket_create"
+          payload:
+            title: "Original"
+            description: ""
+            acceptance_criteria: ""
+            priority: "P2"
+            state: "open"
+            parent: null
+        - op_id: "op-del"
+          causal_parent: "op-1"
+          replica_id: "rep-a"
+          hlc: { physical_ms: 1700000001000, logical_counter: 0 }
+          wall_time_ms: 1700000001000
+          author: "alice"
+          ticket_id: "PRJ-a1b2c3"
+          op_type: "ticket_delete"
+          payload:
+            observed_leaf_ops: ["op-1"]
+        - op_id: "op-upd"
+          causal_parent: "op-1"
+          replica_id: "rep-b"
+          hlc: { physical_ms: 1700000009000, logical_counter: 0 }
+          wall_time_ms: 1700000009000
+          author: "bob"
+          ticket_id: "PRJ-a1b2c3"
+          op_type: "field_update"
+          payload:
+            field: "title"
+            value: "Later offline edit"
+    expect:
+      tickets:
+        "PRJ-a1b2c3":
+          deleted: true
+    because: >
+      Under NPB1-REDUCE-001, any ticket_delete operation targeting PRJ-a1b2c3 permanently
+      tombstones the ticket regardless of higher-stamp concurrent updates.
+
+  - id: reduce-monotonic-closed-lattice-beats-higher-deferred
+    summary: "Concurrent state_set('closed') operations dominate a higher-stamp state_set('deferred'), reducing deterministically to closed."
+    illustrates:
+      - NPB1-REDUCE-003
+    direction: reduce
+    bundle:
+      bundle_version: 1
+      prefix: "PRJ"
+      operations:
+        - op_id: "op-1"
+          causal_parent: null
+          replica_id: "rep-a"
+          hlc: { physical_ms: 1700000000000, logical_counter: 0 }
+          wall_time_ms: 1700000000000
+          author: "alice"
+          ticket_id: "PRJ-a1b2c3"
+          op_type: "ticket_create"
+          payload:
+            title: "Lattice"
+            description: ""
+            acceptance_criteria: ""
+            priority: "P2"
+            state: "open"
+            parent: null
+        - op_id: "op-close-early"
+          causal_parent: "op-1"
+          replica_id: "rep-a"
+          hlc: { physical_ms: 1700000001000, logical_counter: 0 }
+          wall_time_ms: 1700000001000
+          author: "alice"
+          ticket_id: "PRJ-a1b2c3"
+          op_type: "state_set"
+          payload:
+            state: "closed"
+        - op_id: "op-close-later"
+          causal_parent: "op-1"
+          replica_id: "rep-c"
+          hlc: { physical_ms: 1700000003000, logical_counter: 0 }
+          wall_time_ms: 1700000003000
+          author: "carol"
+          ticket_id: "PRJ-a1b2c3"
+          op_type: "state_set"
+          payload:
+            state: "closed"
+        - op_id: "op-defer-late"
+          causal_parent: "op-1"
+          replica_id: "rep-b"
+          hlc: { physical_ms: 1700000005000, logical_counter: 0 }
+          wall_time_ms: 1700000005000
+          author: "bob"
+          ticket_id: "PRJ-a1b2c3"
+          op_type: "state_set"
+          payload:
+            state: "deferred"
+    expect:
+      tickets:
+        "PRJ-a1b2c3":
+          state: "closed"
+          deleted: false
+    because: >
+      Under NPB1-REDUCE-003, any state_set("closed") operation dominates open and deferred
+      regardless of stamp; both concurrent close operations (op-close-early and op-close-later)
+      beat the higher-stamp op-defer-late, leaving the non-deleted ticket in active state "closed".
+
+  - id: reduce-label-add-wins-over-higher-remove
+    status: Retired
+
+  - id: reduce-label-remove-beats-lower-stamp-set-sibling
+    summary: "A label_remove and a label_set sharing a causal_parent compete, and the higher-stamp label_remove leaves the label absent."
+    illustrates:
+      - NPB1-MODEL-004
+      - NPB1-REDUCE-004
+      - NPB1-REDUCE-008
+    direction: reduce
+    bundle:
+      bundle_version: 1
+      prefix: "PRJ"
+      operations:
+        - op_id: "op-1"
+          causal_parent: null
+          replica_id: "rep-a"
+          hlc: { physical_ms: 1700000000000, logical_counter: 0 }
+          wall_time_ms: 1700000000000
+          author: "alice"
+          ticket_id: "PRJ-a1b2c3"
+          op_type: "ticket_create"
+          payload:
+            title: "Label fork"
+            description: ""
+            acceptance_criteria: ""
+            priority: "P2"
+            state: "open"
+            parent: null
+        - op_id: "op-l1"
+          causal_parent: "op-1"
+          replica_id: "rep-a"
+          hlc: { physical_ms: 1700000001000, logical_counter: 0 }
+          wall_time_ms: 1700000001000
+          author: "alice"
+          ticket_id: "PRJ-a1b2c3"
+          op_type: "label_set"
+          payload:
+            key: "env"
+            value: "dev"
+        - op_id: "op-l2"
+          causal_parent: "op-l1"
+          replica_id: "rep-b"
+          hlc: { physical_ms: 1700000002000, logical_counter: 0 }
+          wall_time_ms: 1700000002000
+          author: "bob"
+          ticket_id: "PRJ-a1b2c3"
+          op_type: "label_set"
+          payload:
+            key: "Env"
+            value: "prod"
+        - op_id: "op-r1"
+          causal_parent: "op-l1"
+          replica_id: "rep-a"
+          hlc: { physical_ms: 1700000009000, logical_counter: 0 }
+          wall_time_ms: 1700000009000
+          author: "alice"
+          ticket_id: "PRJ-a1b2c3"
+          op_type: "label_remove"
+          payload:
+            key: "env"
+    expect:
+      tickets:
+        "PRJ-a1b2c3":
+          labels: {}
+      alternatives:
+        "PRJ-a1b2c3":
+          - slot: "label:env"
+            op_id: "op-l2"
+            outcome:
+              present: true
+              key: "Env"
+              value: "prod"
+    because: >
+      For slot (PRJ-a1b2c3, "env"), the winning path runs op-1, op-l1, and then compares op-l1's
+      competing children op-l2 (label_set, physical_ms 1700000002000) and op-r1 (label_remove,
+      physical_ms 1700000009000) under NPB1-MODEL-004. op-r1 has the greater stamp and no
+      competing children, so it is the winning end and NPB1-REDUCE-004 makes the label absent.
+      op-l2 is an undismissed losing end, so NPB1-REDUCE-008 reports it as the slot's only
+      alternative.
+
+  - id: reduce-label-set-beats-lower-stamp-remove-sibling
+    summary: "A label_set and a label_remove sharing a causal_parent compete, and the higher-stamp label_set keeps the label present."
+    illustrates:
+      - NPB1-MODEL-004
+      - NPB1-REDUCE-004
+      - NPB1-REDUCE-008
+    direction: reduce
+    bundle:
+      bundle_version: 1
+      prefix: "PRJ"
+      operations:
+        - op_id: "op-1"
+          causal_parent: null
+          replica_id: "rep-a"
+          hlc: { physical_ms: 1700000000000, logical_counter: 0 }
+          wall_time_ms: 1700000000000
+          author: "alice"
+          ticket_id: "PRJ-a1b2c3"
+          op_type: "ticket_create"
+          payload:
+            title: "Label fork"
+            description: ""
+            acceptance_criteria: ""
+            priority: "P2"
+            state: "open"
+            parent: null
+        - op_id: "op-l1"
+          causal_parent: "op-1"
+          replica_id: "rep-a"
+          hlc: { physical_ms: 1700000001000, logical_counter: 0 }
+          wall_time_ms: 1700000001000
+          author: "alice"
+          ticket_id: "PRJ-a1b2c3"
+          op_type: "label_set"
+          payload:
+            key: "env"
+            value: "dev"
+        - op_id: "op-r1"
+          causal_parent: "op-l1"
+          replica_id: "rep-a"
+          hlc: { physical_ms: 1700000002000, logical_counter: 0 }
+          wall_time_ms: 1700000002000
+          author: "alice"
+          ticket_id: "PRJ-a1b2c3"
+          op_type: "label_remove"
+          payload:
+            key: "env"
+        - op_id: "op-l2"
+          causal_parent: "op-l1"
+          replica_id: "rep-b"
+          hlc: { physical_ms: 1700000009000, logical_counter: 0 }
+          wall_time_ms: 1700000009000
+          author: "bob"
+          ticket_id: "PRJ-a1b2c3"
+          op_type: "label_set"
+          payload:
+            key: "Env"
+            value: "prod"
+    expect:
+      tickets:
+        "PRJ-a1b2c3":
+          labels:
+            "Env": "prod"
+      alternatives:
+        "PRJ-a1b2c3":
+          - slot: "label:env"
+            op_id: "op-r1"
+            outcome:
+              present: false
+    because: >
+      op-l1's competing children for slot (PRJ-a1b2c3, "env") are op-r1 (label_remove, physical_ms
+      1700000002000) and op-l2 (label_set, physical_ms 1700000009000). Under NPB1-MODEL-004 the
+      greater stamp wins whichever kind of operation carries it, so op-l2 is the winning end and
+      NPB1-REDUCE-004 makes the label present with op-l2's exact key "Env" and value "prod". The
+      losing end op-r1 expresses label absence and is the slot's only alternative under
+      NPB1-REDUCE-008.
+
+  - id: reduce-label-remove-case-insensitive-key
+    summary: "A label_remove carrying uppercase key 'ENV' under a label_set carrying 'env' is structurally valid and leaves the label absent."
+    illustrates:
+      - NPB1-MODEL-002
+      - NPB1-VALID-002
+      - NPB1-REDUCE-004
+    direction: reduce
+    bundle:
+      bundle_version: 1
+      prefix: "PRJ"
+      operations:
+        - op_id: "op-1"
+          causal_parent: null
+          replica_id: "rep-a"
+          hlc: { physical_ms: 1700000000000, logical_counter: 0 }
+          wall_time_ms: 1700000000000
+          author: "alice"
+          ticket_id: "PRJ-a1b2c3"
+          op_type: "ticket_create"
+          payload:
+            title: "Case-insensitive label remove"
+            description: ""
+            acceptance_criteria: ""
+            priority: "P2"
+            state: "open"
+            parent: null
+        - op_id: "op-l1"
+          causal_parent: "op-1"
+          replica_id: "rep-a"
+          hlc: { physical_ms: 1700000001000, logical_counter: 0 }
+          wall_time_ms: 1700000001000
+          author: "alice"
+          ticket_id: "PRJ-a1b2c3"
+          op_type: "label_set"
+          payload:
+            key: "env"
+            value: "dev"
+        - op_id: "op-r1"
+          causal_parent: "op-l1"
+          replica_id: "rep-b"
+          hlc: { physical_ms: 1700000002000, logical_counter: 0 }
+          wall_time_ms: 1700000002000
+          author: "bob"
+          ticket_id: "PRJ-a1b2c3"
+          op_type: "label_remove"
+          payload:
+            key: "ENV"
+    expect:
+      tickets:
+        "PRJ-a1b2c3":
+          labels: {}
+    because: >
+      Under NPB1-MODEL-002 and NPB1-VALID-002 item 4, label_remove.payload.key ("ENV") only
+      needs to match its causal_parent label_set's key ("env") ASCII case-insensitively (exact
+      ASCII case equality is not required). Under NPB1-REDUCE-004, op-r1 is the winning end of
+      the slot for ASCII case-folded key "env", so the label is absent.
+
+  - id: reduce-related-to-add-wins-across-endpoints
+    status: Retired
+
+  - id: reduce-related-to-slot-under-lesser-ticket
+    status: Retired
+
+  - id: reduce-related-set-root-slot-symmetric
+    summary: "A related_set slot under null resolves along one winning path symmetrically for both endpoints."
+    illustrates:
+      - NPB1-MODEL-004
+      - NPB1-VALID-001
+      - NPB1-REDUCE-005
+    direction: reduce
+    bundle:
+      bundle_version: 1
+      prefix: "PRJ"
+      operations:
+        - op_id: "op-a0"
+          causal_parent: null
+          replica_id: "rep-a"
+          hlc: { physical_ms: 1700000000000, logical_counter: 0 }
+          wall_time_ms: 1700000000000
+          author: "alice"
+          ticket_id: "PRJ-aaaaaa"
+          op_type: "ticket_create"
+          payload:
+            title: "Ticket A"
+            description: ""
+            acceptance_criteria: ""
+            priority: "P2"
+            state: "open"
+            parent: null
+        - op_id: "op-b0"
+          causal_parent: null
+          replica_id: "rep-a"
+          hlc: { physical_ms: 1700000000001, logical_counter: 0 }
+          wall_time_ms: 1700000000001
+          author: "alice"
+          ticket_id: "PRJ-bbbbbb"
+          op_type: "ticket_create"
+          payload:
+            title: "Ticket B"
+            description: ""
+            acceptance_criteria: ""
+            priority: "P2"
+            state: "open"
+            parent: null
+        - op_id: "op-rel"
+          causal_parent: null
+          replica_id: "rep-a"
+          hlc: { physical_ms: 1700000001000, logical_counter: 0 }
+          wall_time_ms: 1700000001000
+          author: "alice"
+          endpoints: ["PRJ-aaaaaa", "PRJ-bbbbbb"]
+          op_type: "related_set"
+          payload:
+            state: "present"
+        - op_id: "op-unrel"
+          causal_parent: "op-rel"
+          replica_id: "rep-b"
+          hlc: { physical_ms: 1700000002000, logical_counter: 0 }
+          wall_time_ms: 1700000002000
+          author: "bob"
+          endpoints: ["PRJ-aaaaaa", "PRJ-bbbbbb"]
+          op_type: "related_set"
+          payload:
+            state: "absent"
+        - op_id: "op-rerel"
+          causal_parent: "op-unrel"
+          replica_id: "rep-b"
+          hlc: { physical_ms: 1700000003000, logical_counter: 0 }
+          wall_time_ms: 1700000003000
+          author: "bob"
+          endpoints: ["PRJ-aaaaaa", "PRJ-bbbbbb"]
+          op_type: "related_set"
+          payload:
+            state: "present"
+    expect:
+      tickets:
+        "PRJ-aaaaaa":
+          related_to: ["PRJ-bbbbbb"]
+        "PRJ-bbbbbb":
+          related_to: ["PRJ-aaaaaa"]
+    because: >
+      Under NPB1-MODEL-004 and NPB1-REDUCE-005, the related_to slot for {PRJ-aaaaaa, PRJ-bbbbbb}
+      is rooted at null (the implicit workspace root). Its winning path runs null, op-rel,
+      op-unrel, op-rerel; op-rerel sets state "present", so both endpoints project the active
+      related_to edge symmetrically.
+
+  - id: reduce-blocking-set-opposing-directions-no-2-cycle
+    summary: "Concurrent opposing blocking_set operations under null resolve via greatest stamp into one direction with the opposing direction as a relationship alternative."
+    illustrates:
+      - NPB1-MODEL-004
+      - NPB1-REDUCE-005
+      - NPB1-REDUCE-008
+    direction: reduce
+    bundle:
+      bundle_version: 1
+      prefix: "PRJ"
+      operations:
+        - op_id: "op-a0"
+          causal_parent: null
+          replica_id: "rep-a"
+          hlc: { physical_ms: 1700000000000, logical_counter: 0 }
+          wall_time_ms: 1700000000000
+          author: "alice"
+          ticket_id: "PRJ-aaaaaa"
+          op_type: "ticket_create"
+          payload:
+            title: "Ticket A"
+            description: ""
+            acceptance_criteria: ""
+            priority: "P2"
+            state: "open"
+            parent: null
+        - op_id: "op-b0"
+          causal_parent: null
+          replica_id: "rep-a"
+          hlc: { physical_ms: 1700000000001, logical_counter: 0 }
+          wall_time_ms: 1700000000001
+          author: "alice"
+          ticket_id: "PRJ-bbbbbb"
+          op_type: "ticket_create"
+          payload:
+            title: "Ticket B"
+            description: ""
+            acceptance_criteria: ""
+            priority: "P2"
+            state: "open"
+            parent: null
+        - op_id: "op-ab"
+          causal_parent: null
+          replica_id: "rep-a"
+          hlc: { physical_ms: 1700000001000, logical_counter: 0 }
+          wall_time_ms: 1700000001000
+          author: "alice"
+          endpoints: ["PRJ-aaaaaa", "PRJ-bbbbbb"]
+          op_type: "blocking_set"
+          payload:
+            direction: "a_blocked_by_b"
+        - op_id: "op-ba"
+          causal_parent: null
+          replica_id: "rep-b"
+          hlc: { physical_ms: 1700000002000, logical_counter: 0 }
+          wall_time_ms: 1700000002000
+          author: "bob"
+          endpoints: ["PRJ-aaaaaa", "PRJ-bbbbbb"]
+          op_type: "blocking_set"
+          payload:
+            direction: "b_blocked_by_a"
+    expect:
+      tickets:
+        "PRJ-aaaaaa":
+          blocked_by: []
+        "PRJ-bbbbbb":
+          blocked_by: ["PRJ-aaaaaa"]
+      relationship_alternatives:
+        "PRJ-aaaaaa:PRJ-bbbbbb":
+          - slot: "blocking"
+            op_id: "op-ab"
+            outcome:
+              direction: "a_blocked_by_b"
+    because: >
+      Under NPB1-MODEL-004 and NPB1-REDUCE-005, op-ab and op-ba are competing children of null in
+      the single blocking slot for {PRJ-aaaaaa, PRJ-bbbbbb}. op-ba carries the greater stamp, so
+      PRJ-bbbbbb is blocked_by PRJ-aaaaaa (preventing a 2-ticket cycle), and op-ab remains an
+      unreviewed relationship alternative under NPB1-REDUCE-008.
+
+  - id: reduce-comments-dedup-and-wall-time-order
+    summary: "Comments deduplicate by comment_id keeping the smallest stamp and sort by wall_time_ms then 4-tuple stamp."
+    illustrates:
+      - NPB1-REDUCE-006
+      - NPB1-REDUCE-009
+    direction: reduce
+    bundle:
+      bundle_version: 1
+      prefix: "PRJ"
+      operations:
+        - op_id: "op-1"
+          causal_parent: null
+          replica_id: "rep-a"
+          hlc: { physical_ms: 1700000000000, logical_counter: 0 }
+          wall_time_ms: 1700000000000
+          author: "alice"
+          ticket_id: "PRJ-a1b2c3"
+          op_type: "ticket_create"
+          payload:
+            title: "Comments"
+            description: ""
+            acceptance_criteria: ""
+            priority: "P2"
+            state: "open"
+            parent: null
+        - op_id: "op-c-early"
+          causal_parent: "op-1"
+          replica_id: "rep-a"
+          hlc: { physical_ms: 1700000005000, logical_counter: 0 }
+          wall_time_ms: 1700000002000
+          author: "alice"
+          ticket_id: "PRJ-a1b2c3"
+          op_type: "comment_add"
+          payload:
+            comment_id: "PRJ-a1b2c3-c000001"
+            body: "Earlier wall_time"
+            observed_slot_ops: []
+        - op_id: "op-c-dup-win"
+          causal_parent: "op-1"
+          replica_id: "rep-a"
+          hlc: { physical_ms: 1700000003000, logical_counter: 0 }
+          wall_time_ms: 1700000003000
+          author: "alice"
+          ticket_id: "PRJ-a1b2c3"
+          op_type: "comment_add"
+          payload:
+            comment_id: "PRJ-a1b2c3-c000002"
+            body: "Smaller stamp wins dedup"
+            observed_slot_ops: []
+        - op_id: "op-c-dup-lose"
+          causal_parent: "op-1"
+          replica_id: "rep-b"
+          hlc: { physical_ms: 1700000004000, logical_counter: 0 }
+          wall_time_ms: 1700000004000
+          author: "bob"
+          ticket_id: "PRJ-a1b2c3"
+          op_type: "comment_add"
+          payload:
+            comment_id: "PRJ-a1b2c3-c000002"
+            body: "Larger stamp loses dedup"
+            observed_slot_ops: []
+    expect:
+      tickets:
+        "PRJ-a1b2c3":
+          comments:
+            - comment_id: "PRJ-a1b2c3-c000001"
+              body: "Earlier wall_time"
+              created_at: 1700000002000
+              possibly_diverged_slots: []
+            - comment_id: "PRJ-a1b2c3-c000002"
+              body: "Smaller stamp wins dedup"
+              created_at: 1700000003000
+              possibly_diverged_slots: []
+    because: >
+      Under NPB1-REDUCE-006 item 1, duplicate comment_id "PRJ-a1b2c3-c000002" keeps the
+      smallest 4-tuple stamp (op-c-dup-win), and comments sort by wall_time_ms ascending
+      even though op-c-early had a larger hlc.physical_ms. Because no slot diverged, both
+      comments report possibly_diverged_slots: [] under NPB1-REDUCE-009.
+
+  - id: reduce-comment-possible-context-divergence-and-dismissal
+    summary: "Comments report possibly_diverged_slots for observed losing branches, observed active edges whose peer was deleted, and unobserved earlier winning writes, and branch_dismiss clears the comment's unreviewed status."
+    illustrates:
+      - NPB1-REDUCE-006
+      - NPB1-REDUCE-009
+    direction: reduce
+    bundle:
+      bundle_version: 1
+      prefix: "PRJ"
+      operations:
+        - op_id: "op-a0"
+          causal_parent: null
+          replica_id: "rep-a"
+          hlc: { physical_ms: 1700000000000, logical_counter: 0 }
+          wall_time_ms: 1700000000000
+          author: "alice"
+          ticket_id: "PRJ-aaaaaa"
+          op_type: "ticket_create"
+          payload:
+            title: "Main ticket"
+            description: ""
+            acceptance_criteria: ""
+            priority: "P2"
+            state: "open"
+            parent: null
+        - op_id: "op-b0"
+          causal_parent: null
+          replica_id: "rep-a"
+          hlc: { physical_ms: 1700000000001, logical_counter: 0 }
+          wall_time_ms: 1700000000001
+          author: "alice"
+          ticket_id: "PRJ-bbbbbb"
+          op_type: "ticket_create"
+          payload:
+            title: "Blocker to be deleted"
+            description: ""
+            acceptance_criteria: ""
+            priority: "P2"
+            state: "open"
+            parent: null
+        - op_id: "op-blk"
+          causal_parent: null
+          replica_id: "rep-a"
+          hlc: { physical_ms: 1700000001000, logical_counter: 0 }
+          wall_time_ms: 1700000001000
+          author: "alice"
+          endpoints: ["PRJ-aaaaaa", "PRJ-bbbbbb"]
+          op_type: "blocking_set"
+          payload:
+            direction: "a_blocked_by_b"
+        - op_id: "op-p0"
+          causal_parent: "op-a0"
+          replica_id: "rep-a"
+          hlc: { physical_ms: 1700000002000, logical_counter: 0 }
+          wall_time_ms: 1700000002000
+          author: "alice"
+          ticket_id: "PRJ-aaaaaa"
+          op_type: "field_update"
+          payload:
+            field: "priority"
+            value: "P0"
+        - op_id: "op-p3"
+          causal_parent: "op-a0"
+          replica_id: "rep-b"
+          hlc: { physical_ms: 1700000003000, logical_counter: 0 }
+          wall_time_ms: 1700000003000
+          author: "bob"
+          ticket_id: "PRJ-aaaaaa"
+          op_type: "field_update"
+          payload:
+            field: "priority"
+            value: "P3"
+        - op_id: "op-desc"
+          causal_parent: "op-a0"
+          replica_id: "rep-b"
+          hlc: { physical_ms: 1700000004000, logical_counter: 0 }
+          wall_time_ms: 1700000004000
+          author: "bob"
+          ticket_id: "PRJ-aaaaaa"
+          op_type: "field_update"
+          payload:
+            field: "description"
+            value: "Rewritten spec"
+        - op_id: "op-del-b"
+          causal_parent: "op-b0"
+          replica_id: "rep-b"
+          hlc: { physical_ms: 1700000005000, logical_counter: 0 }
+          wall_time_ms: 1700000005000
+          author: "bob"
+          ticket_id: "PRJ-bbbbbb"
+          op_type: "ticket_delete"
+          payload:
+            observed_leaf_ops: ["op-b0", "op-blk"]
+        - op_id: "op-c1"
+          causal_parent: "op-a0"
+          replica_id: "rep-a"
+          hlc: { physical_ms: 1700000006000, logical_counter: 0 }
+          wall_time_ms: 1700000006000
+          author: "alice"
+          ticket_id: "PRJ-aaaaaa"
+          op_type: "comment_add"
+          payload:
+            comment_id: "PRJ-aaaaaa-c000001"
+            body: "P0 hotfix waiting on PRJ-bbbbbb"
+            observed_slot_ops: ["op-blk", "op-p0"]
+        - op_id: "op-c2"
+          causal_parent: "op-a0"
+          replica_id: "rep-a"
+          hlc: { physical_ms: 1700000007000, logical_counter: 0 }
+          wall_time_ms: 1700000007000
+          author: "alice"
+          ticket_id: "PRJ-aaaaaa"
+          op_type: "comment_add"
+          payload:
+            comment_id: "PRJ-aaaaaa-c000002"
+            body: "Reviewed and still accurate"
+            observed_slot_ops: ["op-blk", "op-p0"]
+        - op_id: "op-dismiss-c2"
+          causal_parent: "op-c2"
+          replica_id: "rep-b"
+          hlc: { physical_ms: 1700000008000, logical_counter: 0 }
+          wall_time_ms: 1700000008000
+          author: "carol"
+          op_type: "branch_dismiss"
+          payload: {}
+    expect:
+      tickets:
+        "PRJ-aaaaaa":
+          priority: "P3"
+          description: "Rewritten spec"
+          blocked_by: []
+          comments:
+            - comment_id: "PRJ-aaaaaa-c000001"
+              body: "P0 hotfix waiting on PRJ-bbbbbb"
+              created_at: 1700000006000
+              possibly_diverged_slots: ["blocking:PRJ-bbbbbb", "field:description", "field:priority"]
+            - comment_id: "PRJ-aaaaaa-c000002"
+              body: "Reviewed and still accurate"
+              created_at: 1700000007000
+              possibly_diverged_slots: []
+    because: >
+      Under NPB1-REDUCE-009, op-c1 observed losing priority op-p0 ("field:priority") and active
+      blocking edge op-blk whose peer PRJ-bbbbbb was deleted ("blocking:PRJ-bbbbbb"), and also
+      missed earlier winning write op-desc (hlc 1700000004000 < 1700000006000,
+      "field:description"), yielding sorted possibly_diverged_slots
+      ["blocking:PRJ-bbbbbb", "field:description", "field:priority"]. op-c2 had the same
+      divergences, but branch_dismiss op-dismiss-c2 names op-c2 as causal_parent, clearing its
+      unreviewed possibly_diverged_slots to [].
+
+  - id: reduce-comment-divergence-mixed-case-label-lowercase
+    summary: "When a comment observed a label_set with a mixed-case key that later lost to a concurrent write, possibly_diverged_slots reports the label key folded to lowercase."
+    illustrates:
+      - NPB1-REDUCE-003
+      - NPB1-REDUCE-006
+      - NPB1-REDUCE-009
+    direction: reduce
+    bundle:
+      bundle_version: 1
+      prefix: "PRJ"
+      operations:
+        - op_id: "op-1"
+          causal_parent: null
+          replica_id: "rep-a"
+          hlc: { physical_ms: 1700000000000, logical_counter: 0 }
+          wall_time_ms: 1700000000000
+          author: "alice"
+          ticket_id: "PRJ-a1b2c3"
+          op_type: "ticket_create"
+          payload:
+            title: "Mixed-case label divergence"
+            description: ""
+            acceptance_criteria: ""
+            priority: "P2"
+            state: "open"
+            parent: null
+        - op_id: "op-2"
+          causal_parent: "op-1"
+          replica_id: "rep-a"
+          hlc: { physical_ms: 1700000001000, logical_counter: 0 }
+          wall_time_ms: 1700000001000
+          author: "alice"
+          ticket_id: "PRJ-a1b2c3"
+          op_type: "label_set"
+          payload:
+            key: "Env"
+            value: "dev"
+        - op_id: "op-3"
+          causal_parent: "op-1"
+          replica_id: "rep-a"
+          hlc: { physical_ms: 1700000002000, logical_counter: 0 }
+          wall_time_ms: 1700000002000
+          author: "alice"
+          ticket_id: "PRJ-a1b2c3"
+          op_type: "comment_add"
+          payload:
+            comment_id: "PRJ-a1b2c3-c000001"
+            body: "Checking Env label."
+            observed_slot_ops: ["op-2"]
+        - op_id: "op-4"
+          causal_parent: "op-1"
+          replica_id: "rep-b"
+          hlc: { physical_ms: 1700000003000, logical_counter: 0 }
+          wall_time_ms: 1700000003000
+          author: "bob"
+          ticket_id: "PRJ-a1b2c3"
+          op_type: "label_set"
+          payload:
+            key: "env"
+            value: "prod"
+    expect:
+      tickets:
+        "PRJ-a1b2c3":
+          labels:
+            "env": "prod"
+          comments:
+            - comment_id: "PRJ-a1b2c3-c000001"
+              body: "Checking Env label."
+              created_at: 1700000002000
+              possibly_diverged_slots: ["label:env"]
+    because: >
+      Under NPB1-REDUCE-003, op-2 ("Env": "dev") and op-4 ("env": "prod") share the ASCII
+      case-folded label slot "env", and higher-stamped op-4 wins. Because op-3 observed losing
+      op-2 in observed_slot_ops, NPB1-REDUCE-009 folds the label key to lowercase and emits
+      "label:env" in possibly_diverged_slots.
+
+  - id: reduce-open-deferred-lww-without-closed
+    status: Retired
+
+  - id: reduce-open-deferred-winning-path-without-closed
+    summary: "Without any closed operation, the lifecycle state follows the winning path, ignoring a later-stamped state_set beneath a losing sibling."
+    illustrates:
+      - NPB1-MODEL-004
+      - NPB1-REDUCE-003
+      - NPB1-REDUCE-008
+    direction: reduce
+    bundle:
+      bundle_version: 1
+      prefix: "PRJ"
+      operations:
+        - op_id: "op-1"
+          causal_parent: null
+          replica_id: "rep-a"
+          hlc: { physical_ms: 1700000000000, logical_counter: 0 }
+          wall_time_ms: 1700000000000
+          author: "alice"
+          ticket_id: "PRJ-a1b2c3"
+          op_type: "ticket_create"
+          payload:
+            title: "Open deferred fork"
+            description: ""
+            acceptance_criteria: ""
+            priority: "P2"
+            state: "open"
+            parent: null
+        - op_id: "op-2"
+          causal_parent: "op-1"
+          replica_id: "rep-a"
+          hlc: { physical_ms: 1700000001000, logical_counter: 0 }
+          wall_time_ms: 1700000001000
+          author: "alice"
+          ticket_id: "PRJ-a1b2c3"
+          op_type: "state_set"
+          payload:
+            state: "deferred"
+        - op_id: "op-3"
+          causal_parent: "op-1"
+          replica_id: "rep-b"
+          hlc: { physical_ms: 1700000002000, logical_counter: 0 }
+          wall_time_ms: 1700000002000
+          author: "bob"
+          ticket_id: "PRJ-a1b2c3"
+          op_type: "state_set"
+          payload:
+            state: "open"
+        - op_id: "op-4"
+          causal_parent: "op-2"
+          replica_id: "rep-a"
+          hlc: { physical_ms: 1700000005000, logical_counter: 0 }
+          wall_time_ms: 1700000005000
+          author: "alice"
+          ticket_id: "PRJ-a1b2c3"
+          op_type: "state_set"
+          payload:
+            state: "deferred"
+    expect:
+      tickets:
+        "PRJ-a1b2c3":
+          state: "open"
+          deleted: false
+      alternatives:
+        "PRJ-a1b2c3":
+          - slot: "state"
+            op_id: "op-4"
+            outcome:
+              state: "deferred"
+    because: >
+      No ticket_delete or state_set("closed") exists, so NPB1-REDUCE-003 takes the state written
+      by the winning end of the lifecycle state slot. op-1's competing children are op-2
+      (physical_ms 1700000001000) and op-3 (physical_ms 1700000002000); op-3 has the greater stamp
+      and no competing children, so it is the winning end and the state is "open". op-4 carries
+      the greatest stamp in the ticket but sits beneath the losing sibling op-2, so it does not
+      affect the state; as an undismissed losing end it is an alternative under NPB1-REDUCE-008.
+      op-2 has a competing child and is not an end.
+
+  - id: reduce-multiple-surviving-label-sets
+    status: Retired
+
+  - id: reduce-label-concurrent-sets-greatest-sibling-wins
+    summary: "Two label_set operations for the same ASCII case-folded key sharing a causal_parent resolve to the one with the greater 4-tuple stamp."
+    illustrates:
+      - NPB1-MODEL-004
+      - NPB1-REDUCE-004
+      - NPB1-REDUCE-008
+    direction: reduce
+    bundle:
+      bundle_version: 1
+      prefix: "PRJ"
+      operations:
+        - op_id: "op-1"
+          causal_parent: null
+          replica_id: "rep-a"
+          hlc: { physical_ms: 1700000000000, logical_counter: 0 }
+          wall_time_ms: 1700000000000
+          author: "alice"
+          ticket_id: "PRJ-a1b2c3"
+          op_type: "ticket_create"
+          payload:
+            title: "Concurrent labels"
+            description: ""
+            acceptance_criteria: ""
+            priority: "P2"
+            state: "open"
+            parent: null
+        - op_id: "op-l1"
+          causal_parent: "op-1"
+          replica_id: "rep-a"
+          hlc: { physical_ms: 1700000001000, logical_counter: 0 }
+          wall_time_ms: 1700000001000
+          author: "alice"
+          ticket_id: "PRJ-a1b2c3"
+          op_type: "label_set"
+          payload:
+            key: "env"
+            value: "dev"
+        - op_id: "op-l2"
+          causal_parent: "op-1"
+          replica_id: "rep-b"
+          hlc: { physical_ms: 1700000002000, logical_counter: 0 }
+          wall_time_ms: 1700000002000
+          author: "bob"
+          ticket_id: "PRJ-a1b2c3"
+          op_type: "label_set"
+          payload:
+            key: "Env"
+            value: "staging"
+    expect:
+      tickets:
+        "PRJ-a1b2c3":
+          labels:
+            "Env": "staging"
+      alternatives:
+        "PRJ-a1b2c3":
+          - slot: "label:env"
+            op_id: "op-l1"
+            outcome:
+              present: true
+              key: "env"
+              value: "dev"
+    because: >
+      op-l1 and op-l2 both write slot (PRJ-a1b2c3, "env") and share causal_parent op-1, so they
+      are competing children under NPB1-MODEL-004. op-l2 has the greater 4-tuple stamp and is the
+      winning end, supplying both the exact key ("Env") and the value ("staging") under
+      NPB1-REDUCE-004. The label has exactly one value; op-l1 is an undismissed losing end and
+      appears only as an alternative under NPB1-REDUCE-008.
+
+  - id: reduce-field-losing-branch-later-stamp-ignored
+    summary: "A field_update beneath a losing sibling does not affect the field even when it carries the greatest stamp in the ticket."
+    illustrates:
+      - NPB1-MODEL-004
+      - NPB1-REDUCE-002
+      - NPB1-REDUCE-008
+    direction: reduce
+    bundle:
+      bundle_version: 1
+      prefix: "PRJ"
+      operations:
+        - op_id: "op-1"
+          causal_parent: null
+          replica_id: "rep-a"
+          hlc: { physical_ms: 1700000000000, logical_counter: 0 }
+          wall_time_ms: 1700000000000
+          author: "alice"
+          ticket_id: "PRJ-a1b2c3"
+          op_type: "ticket_create"
+          payload:
+            title: "Base"
+            description: ""
+            acceptance_criteria: ""
+            priority: "P2"
+            state: "open"
+            parent: null
+        - op_id: "op-a"
+          causal_parent: "op-1"
+          replica_id: "rep-a"
+          hlc: { physical_ms: 1700000001000, logical_counter: 0 }
+          wall_time_ms: 1700000001000
+          author: "alice"
+          ticket_id: "PRJ-a1b2c3"
+          op_type: "field_update"
+          payload:
+            field: "title"
+            value: "From A"
+        - op_id: "op-b"
+          causal_parent: "op-1"
+          replica_id: "rep-b"
+          hlc: { physical_ms: 1700000002000, logical_counter: 0 }
+          wall_time_ms: 1700000002000
+          author: "bob"
+          ticket_id: "PRJ-a1b2c3"
+          op_type: "field_update"
+          payload:
+            field: "title"
+            value: "From B"
+        - op_id: "op-a2"
+          causal_parent: "op-a"
+          replica_id: "rep-a"
+          hlc: { physical_ms: 1700000009000, logical_counter: 0 }
+          wall_time_ms: 1700000009000
+          author: "alice"
+          ticket_id: "PRJ-a1b2c3"
+          op_type: "field_update"
+          payload:
+            field: "title"
+            value: "From A again"
+    expect:
+      tickets:
+        "PRJ-a1b2c3":
+          title: "From B"
+      alternatives:
+        "PRJ-a1b2c3":
+          - slot: "field:title"
+            op_id: "op-a2"
+            outcome:
+              value: "From A again"
+    because: >
+      The winning path of the title slot starts at op-1 and compares only op-1's competing
+      children op-a (physical_ms 1700000001000) and op-b (physical_ms 1700000002000) under
+      NPB1-MODEL-004. op-b has the greater stamp and no competing children, so it is the winning
+      end and NPB1-REDUCE-002 yields "From B". op-a2 (physical_ms 1700000009000) sits beneath the
+      losing sibling op-a and never takes part in the comparison. op-a2 is the only losing end
+      (op-a has a competing child and is not an end), so NPB1-REDUCE-008 reports it as the slot's
+      only alternative.
+
+  - id: reduce-alternatives-undismissed-losing-ends
+    summary: "Every undismissed end off the winning path is an alternative, including both ends beneath a fork inside a losing branch."
+    illustrates:
+      - NPB1-MODEL-004
+      - NPB1-REDUCE-004
+      - NPB1-REDUCE-008
+    direction: reduce
+    bundle:
+      bundle_version: 1
+      prefix: "PRJ"
+      operations:
+        - op_id: "op-1"
+          causal_parent: null
+          replica_id: "rep-a"
+          hlc: { physical_ms: 1700000000000, logical_counter: 0 }
+          wall_time_ms: 1700000000000
+          author: "alice"
+          ticket_id: "PRJ-a1b2c3"
+          op_type: "ticket_create"
+          payload:
+            title: "Environment label"
+            description: ""
+            acceptance_criteria: ""
+            priority: "P2"
+            state: "open"
+            parent: null
+        - op_id: "op-staging"
+          causal_parent: "op-1"
+          replica_id: "rep-b"
+          hlc: { physical_ms: 1700000005000, logical_counter: 0 }
+          wall_time_ms: 1700000005000
+          author: "bob"
+          ticket_id: "PRJ-a1b2c3"
+          op_type: "label_set"
+          payload:
+            key: "env"
+            value: "staging"
+        - op_id: "op-prod"
+          causal_parent: "op-1"
+          replica_id: "rep-a"
+          hlc: { physical_ms: 1700000010000, logical_counter: 0 }
+          wall_time_ms: 1700000010000
+          author: "alice"
+          ticket_id: "PRJ-a1b2c3"
+          op_type: "label_set"
+          payload:
+            key: "env"
+            value: "prod"
+        - op_id: "op-qa"
+          causal_parent: "op-staging"
+          replica_id: "rep-b"
+          hlc: { physical_ms: 1700000020000, logical_counter: 0 }
+          wall_time_ms: 1700000020000
+          author: "bob"
+          ticket_id: "PRJ-a1b2c3"
+          op_type: "label_set"
+          payload:
+            key: "env"
+            value: "qa"
+        - op_id: "op-dev"
+          causal_parent: "op-staging"
+          replica_id: "rep-c"
+          hlc: { physical_ms: 1700000030000, logical_counter: 0 }
+          wall_time_ms: 1700000030000
+          author: "carol"
+          ticket_id: "PRJ-a1b2c3"
+          op_type: "label_set"
+          payload:
+            key: "env"
+            value: "dev"
+    expect:
+      tickets:
+        "PRJ-a1b2c3":
+          labels:
+            "env": "prod"
+      alternatives:
+        "PRJ-a1b2c3":
+          - slot: "label:env"
+            op_id: "op-qa"
+            outcome:
+              present: true
+              key: "env"
+              value: "qa"
+          - slot: "label:env"
+            op_id: "op-dev"
+            outcome:
+              present: true
+              key: "env"
+              value: "dev"
+    because: >
+      op-1's competing children for slot (PRJ-a1b2c3, "env") are op-staging (physical_ms
+      1700000005000) and op-prod (physical_ms 1700000010000). op-prod has the greater stamp and no
+      competing children, so it is the winning end and the label is "env": "prod" under
+      NPB1-REDUCE-004, even though op-qa and op-dev beneath the losing sibling carry later stamps.
+      The slot's ends are op-prod, op-qa, and op-dev; op-staging has competing children and is not
+      an end. Under NPB1-REDUCE-008 the losing ends op-qa and op-dev have no branch_dismiss child,
+      so both are alternatives and the slot is in conflict.
+      The superseded value "staging" is not an alternative.
+
+  - id: reduce-alternatives-one-end-dismissed
+    summary: "A branch_dismiss on one losing end removes that end from the alternatives and leaves the slot in conflict while another losing end remains undismissed."
+    illustrates:
+      - NPB1-MODEL-004
+      - NPB1-REDUCE-004
+      - NPB1-REDUCE-008
+    direction: reduce
+    bundle:
+      bundle_version: 1
+      prefix: "PRJ"
+      operations:
+        - op_id: "op-1"
+          causal_parent: null
+          replica_id: "rep-a"
+          hlc: { physical_ms: 1700000000000, logical_counter: 0 }
+          wall_time_ms: 1700000000000
+          author: "alice"
+          ticket_id: "PRJ-a1b2c3"
+          op_type: "ticket_create"
+          payload:
+            title: "Environment label"
+            description: ""
+            acceptance_criteria: ""
+            priority: "P2"
+            state: "open"
+            parent: null
+        - op_id: "op-staging"
+          causal_parent: "op-1"
+          replica_id: "rep-b"
+          hlc: { physical_ms: 1700000005000, logical_counter: 0 }
+          wall_time_ms: 1700000005000
+          author: "bob"
+          ticket_id: "PRJ-a1b2c3"
+          op_type: "label_set"
+          payload:
+            key: "env"
+            value: "staging"
+        - op_id: "op-prod"
+          causal_parent: "op-1"
+          replica_id: "rep-a"
+          hlc: { physical_ms: 1700000010000, logical_counter: 0 }
+          wall_time_ms: 1700000010000
+          author: "alice"
+          ticket_id: "PRJ-a1b2c3"
+          op_type: "label_set"
+          payload:
+            key: "env"
+            value: "prod"
+        - op_id: "op-qa"
+          causal_parent: "op-staging"
+          replica_id: "rep-b"
+          hlc: { physical_ms: 1700000020000, logical_counter: 0 }
+          wall_time_ms: 1700000020000
+          author: "bob"
+          ticket_id: "PRJ-a1b2c3"
+          op_type: "label_set"
+          payload:
+            key: "env"
+            value: "qa"
+        - op_id: "op-dev"
+          causal_parent: "op-staging"
+          replica_id: "rep-c"
+          hlc: { physical_ms: 1700000030000, logical_counter: 0 }
+          wall_time_ms: 1700000030000
+          author: "carol"
+          ticket_id: "PRJ-a1b2c3"
+          op_type: "label_set"
+          payload:
+            key: "env"
+            value: "dev"
+        - op_id: "op-dismiss-qa"
+          causal_parent: "op-qa"
+          replica_id: "rep-a"
+          hlc: { physical_ms: 1700000040000, logical_counter: 0 }
+          wall_time_ms: 1700000040000
+          author: "alice"
+          op_type: "branch_dismiss"
+          payload: {}
+    expect:
+      tickets:
+        "PRJ-a1b2c3":
+          labels:
+            "env": "prod"
+      alternatives:
+        "PRJ-a1b2c3":
+          - slot: "label:env"
+            op_id: "op-dev"
+            outcome:
+              present: true
+              key: "env"
+              value: "dev"
+    because: >
+      op-1's competing children for slot (PRJ-a1b2c3, "env") are op-staging (physical_ms
+      1700000005000) and op-prod (physical_ms 1700000010000). op-prod has the greater stamp and no
+      competing children, so it is the winning end and the label is "env": "prod" under
+      NPB1-REDUCE-004, even though op-qa and op-dev beneath the losing sibling carry later stamps.
+      op-dismiss-qa names losing end op-qa as its causal_parent, so op-qa is dismissed under
+      NPB1-REDUCE-008 item 1. op-dev has no branch_dismiss child and remains the slot's only
+      alternative, so the slot is still in conflict. op-dismiss-qa writes no slot and changes
+      neither the winning path nor the value.
+
+  - id: reduce-alternatives-all-ends-dismissed
+    summary: "When every losing end carries a branch_dismiss child, the slot has no alternatives and is settled."
+    illustrates:
+      - NPB1-MODEL-004
+      - NPB1-REDUCE-004
+      - NPB1-REDUCE-008
+    direction: reduce
+    bundle:
+      bundle_version: 1
+      prefix: "PRJ"
+      operations:
+        - op_id: "op-1"
+          causal_parent: null
+          replica_id: "rep-a"
+          hlc: { physical_ms: 1700000000000, logical_counter: 0 }
+          wall_time_ms: 1700000000000
+          author: "alice"
+          ticket_id: "PRJ-a1b2c3"
+          op_type: "ticket_create"
+          payload:
+            title: "Environment label"
+            description: ""
+            acceptance_criteria: ""
+            priority: "P2"
+            state: "open"
+            parent: null
+        - op_id: "op-staging"
+          causal_parent: "op-1"
+          replica_id: "rep-b"
+          hlc: { physical_ms: 1700000005000, logical_counter: 0 }
+          wall_time_ms: 1700000005000
+          author: "bob"
+          ticket_id: "PRJ-a1b2c3"
+          op_type: "label_set"
+          payload:
+            key: "env"
+            value: "staging"
+        - op_id: "op-prod"
+          causal_parent: "op-1"
+          replica_id: "rep-a"
+          hlc: { physical_ms: 1700000010000, logical_counter: 0 }
+          wall_time_ms: 1700000010000
+          author: "alice"
+          ticket_id: "PRJ-a1b2c3"
+          op_type: "label_set"
+          payload:
+            key: "env"
+            value: "prod"
+        - op_id: "op-qa"
+          causal_parent: "op-staging"
+          replica_id: "rep-b"
+          hlc: { physical_ms: 1700000020000, logical_counter: 0 }
+          wall_time_ms: 1700000020000
+          author: "bob"
+          ticket_id: "PRJ-a1b2c3"
+          op_type: "label_set"
+          payload:
+            key: "env"
+            value: "qa"
+        - op_id: "op-dev"
+          causal_parent: "op-staging"
+          replica_id: "rep-c"
+          hlc: { physical_ms: 1700000030000, logical_counter: 0 }
+          wall_time_ms: 1700000030000
+          author: "carol"
+          ticket_id: "PRJ-a1b2c3"
+          op_type: "label_set"
+          payload:
+            key: "env"
+            value: "dev"
+        - op_id: "op-dismiss-qa"
+          causal_parent: "op-qa"
+          replica_id: "rep-a"
+          hlc: { physical_ms: 1700000040000, logical_counter: 0 }
+          wall_time_ms: 1700000040000
+          author: "alice"
+          op_type: "branch_dismiss"
+          payload: {}
+        - op_id: "op-dismiss-dev"
+          causal_parent: "op-dev"
+          replica_id: "rep-a"
+          hlc: { physical_ms: 1700000041000, logical_counter: 0 }
+          wall_time_ms: 1700000041000
+          author: "alice"
+          op_type: "branch_dismiss"
+          payload: {}
+    expect:
+      tickets:
+        "PRJ-a1b2c3":
+          labels:
+            "env": "prod"
+      alternatives:
+        "PRJ-a1b2c3": []
+    because: >
+      op-1's competing children for slot (PRJ-a1b2c3, "env") are op-staging (physical_ms
+      1700000005000) and op-prod (physical_ms 1700000010000). op-prod has the greater stamp and no
+      competing children, so it is the winning end and the label is "env": "prod" under
+      NPB1-REDUCE-004, even though op-qa and op-dev beneath the losing sibling carry later stamps.
+      Both losing ends are dismissed under NPB1-REDUCE-008 item 1: op-dismiss-qa names op-qa and
+      op-dismiss-dev names op-dev. The slot therefore has no alternatives and is settled, and the
+      value stays "prod".
+
+  - id: reduce-alternatives-dismissed-end-gains-competing-child
+    summary: "A label_set written beneath a dismissed end becomes a new undismissed end and is an alternative."
+    illustrates:
+      - NPB1-MODEL-004
+      - NPB1-REDUCE-004
+      - NPB1-REDUCE-008
+    direction: reduce
+    bundle:
+      bundle_version: 1
+      prefix: "PRJ"
+      operations:
+        - op_id: "op-1"
+          causal_parent: null
+          replica_id: "rep-a"
+          hlc: { physical_ms: 1700000000000, logical_counter: 0 }
+          wall_time_ms: 1700000000000
+          author: "alice"
+          ticket_id: "PRJ-a1b2c3"
+          op_type: "ticket_create"
+          payload:
+            title: "Environment label"
+            description: ""
+            acceptance_criteria: ""
+            priority: "P2"
+            state: "open"
+            parent: null
+        - op_id: "op-staging"
+          causal_parent: "op-1"
+          replica_id: "rep-b"
+          hlc: { physical_ms: 1700000005000, logical_counter: 0 }
+          wall_time_ms: 1700000005000
+          author: "bob"
+          ticket_id: "PRJ-a1b2c3"
+          op_type: "label_set"
+          payload:
+            key: "env"
+            value: "staging"
+        - op_id: "op-prod"
+          causal_parent: "op-1"
+          replica_id: "rep-a"
+          hlc: { physical_ms: 1700000010000, logical_counter: 0 }
+          wall_time_ms: 1700000010000
+          author: "alice"
+          ticket_id: "PRJ-a1b2c3"
+          op_type: "label_set"
+          payload:
+            key: "env"
+            value: "prod"
+        - op_id: "op-qa"
+          causal_parent: "op-staging"
+          replica_id: "rep-b"
+          hlc: { physical_ms: 1700000020000, logical_counter: 0 }
+          wall_time_ms: 1700000020000
+          author: "bob"
+          ticket_id: "PRJ-a1b2c3"
+          op_type: "label_set"
+          payload:
+            key: "env"
+            value: "qa"
+        - op_id: "op-dev"
+          causal_parent: "op-staging"
+          replica_id: "rep-c"
+          hlc: { physical_ms: 1700000030000, logical_counter: 0 }
+          wall_time_ms: 1700000030000
+          author: "carol"
+          ticket_id: "PRJ-a1b2c3"
+          op_type: "label_set"
+          payload:
+            key: "env"
+            value: "dev"
+        - op_id: "op-dismiss-qa"
+          causal_parent: "op-qa"
+          replica_id: "rep-a"
+          hlc: { physical_ms: 1700000040000, logical_counter: 0 }
+          wall_time_ms: 1700000040000
+          author: "alice"
+          op_type: "branch_dismiss"
+          payload: {}
+        - op_id: "op-dismiss-dev"
+          causal_parent: "op-dev"
+          replica_id: "rep-a"
+          hlc: { physical_ms: 1700000041000, logical_counter: 0 }
+          wall_time_ms: 1700000041000
+          author: "alice"
+          op_type: "branch_dismiss"
+          payload: {}
+        - op_id: "op-canary"
+          causal_parent: "op-qa"
+          replica_id: "rep-b"
+          hlc: { physical_ms: 1700000050000, logical_counter: 0 }
+          wall_time_ms: 1700000050000
+          author: "bob"
+          ticket_id: "PRJ-a1b2c3"
+          op_type: "label_set"
+          payload:
+            key: "env"
+            value: "canary"
+    expect:
+      tickets:
+        "PRJ-a1b2c3":
+          labels:
+            "env": "prod"
+      alternatives:
+        "PRJ-a1b2c3":
+          - slot: "label:env"
+            op_id: "op-canary"
+            outcome:
+              present: true
+              key: "env"
+              value: "canary"
+    because: >
+      op-1's competing children for slot (PRJ-a1b2c3, "env") are op-staging (physical_ms
+      1700000005000) and op-prod (physical_ms 1700000010000). op-prod has the greater stamp and no
+      competing children, so it is the winning end and the label is "env": "prod" under
+      NPB1-REDUCE-004, even though op-qa and op-dev beneath the losing sibling carry later stamps.
+      op-canary writes the slot with causal_parent op-qa, so op-qa has a competing child and is
+      not an end; op-dismiss-qa therefore has no effect under NPB1-REDUCE-008 item 4. op-canary is
+      a losing end with no branch_dismiss child and is the slot's only alternative, while op-dev
+      stays dismissed by op-dismiss-dev. op-canary carries the greatest stamp among the label
+      operations, yet the value stays "prod" because op-canary sits beneath the losing sibling op-
+      staging.
+
+  - id: reduce-target-side-audit-history-projection
+    summary: "Audit history for both endpoints of a root-level blocking_set operation projects the relationship from each ticket's own perspective in 4-tuple stamp order."
+    illustrates:
+      - NPB1-REDUCE-006
+    direction: reduce
+    bundle:
+      bundle_version: 1
+      prefix: "PRJ"
+      operations:
+        - op_id: "op-a0"
+          causal_parent: null
+          replica_id: "rep-a"
+          hlc: { physical_ms: 1700000000000, logical_counter: 0 }
+          wall_time_ms: 1700000000000
+          author: "alice"
+          ticket_id: "PRJ-aaaaaa"
+          op_type: "ticket_create"
+          payload:
+            title: "Source"
+            description: ""
+            acceptance_criteria: ""
+            priority: "P2"
+            state: "open"
+            parent: null
+        - op_id: "op-b0"
+          causal_parent: null
+          replica_id: "rep-a"
+          hlc: { physical_ms: 1700000001000, logical_counter: 0 }
+          wall_time_ms: 1700000001000
+          author: "alice"
+          ticket_id: "PRJ-bbbbbb"
+          op_type: "ticket_create"
+          payload:
+            title: "Target"
+            description: ""
+            acceptance_criteria: ""
+            priority: "P2"
+            state: "open"
+            parent: null
+        - op_id: "op-rel"
+          causal_parent: null
+          replica_id: "rep-a"
+          hlc: { physical_ms: 1700000002000, logical_counter: 0 }
+          wall_time_ms: 1700000002000
+          author: "alice"
+          endpoints: ["PRJ-aaaaaa", "PRJ-bbbbbb"]
+          op_type: "blocking_set"
+          payload:
+            direction: "a_blocked_by_b"
+    expect:
+      audit_history_op_ids:
+        "PRJ-aaaaaa": ["op-a0", "op-rel"]
+        "PRJ-bbbbbb": ["op-b0", "op-rel"]
+      audit_history:
+        "PRJ-aaaaaa":
+          - op_id: "op-a0"
+            op_type: "ticket_create"
+            author: "alice"
+            wall_time_ms: 1700000000000
+            payload:
+              title: "Source"
+              description: ""
+              acceptance_criteria: ""
+              priority: "P2"
+              state: "open"
+              parent: null
+          - op_id: "op-rel"
+            op_type: "blocking_set"
+            author: "alice"
+            wall_time_ms: 1700000002000
+            payload:
+              target_id: "PRJ-bbbbbb"
+              direction: "blocked_by"
+        "PRJ-bbbbbb":
+          - op_id: "op-b0"
+            op_type: "ticket_create"
+            author: "alice"
+            wall_time_ms: 1700000001000
+            payload:
+              title: "Target"
+              description: ""
+              acceptance_criteria: ""
+              priority: "P2"
+              state: "open"
+              parent: null
+          - op_id: "op-rel"
+            op_type: "blocking_set"
+            author: "alice"
+            wall_time_ms: 1700000002000
+            payload:
+              target_id: "PRJ-aaaaaa"
+              direction: "blocks"
+    because: >
+      Under NPB1-REDUCE-006 item 2, audit history for both PRJ-aaaaaa and PRJ-bbbbbb includes
+      pair-scoped blocking_set op-rel projected from each ticket's perspective: direction
+      "blocked_by" targeting PRJ-bbbbbb on PRJ-aaaaaa, and direction "blocks" targeting
+      PRJ-aaaaaa on PRJ-bbbbbb.
+
+  - id: reduce-branch-dismiss-audit-history-dismissed-op-id
+    summary: "A branch_dismiss appears in its ticket's audit history with a projected payload whose dismissed_op_id names the dismissed operation."
+    illustrates:
+      - NPB1-MODEL-002
+      - NPB1-REDUCE-006
+      - NPB1-REDUCE-008
+    direction: reduce
+    bundle:
+      bundle_version: 1
+      prefix: "PRJ"
+      operations:
+        - op_id: "op-1"
+          causal_parent: null
+          replica_id: "rep-a"
+          hlc: { physical_ms: 1700000000000, logical_counter: 0 }
+          wall_time_ms: 1700000000000
+          author: "alice"
+          ticket_id: "PRJ-a1b2c3"
+          op_type: "ticket_create"
+          payload:
+            title: "Dismissal history"
+            description: ""
+            acceptance_criteria: ""
+            priority: "P2"
+            state: "open"
+            parent: null
+        - op_id: "op-l1"
+          causal_parent: "op-1"
+          replica_id: "rep-a"
+          hlc: { physical_ms: 1700000001000, logical_counter: 0 }
+          wall_time_ms: 1700000001000
+          author: "alice"
+          ticket_id: "PRJ-a1b2c3"
+          op_type: "label_set"
+          payload:
+            key: "env"
+            value: "dev"
+        - op_id: "op-l2"
+          causal_parent: "op-1"
+          replica_id: "rep-b"
+          hlc: { physical_ms: 1700000002000, logical_counter: 0 }
+          wall_time_ms: 1700000002000
+          author: "bob"
+          ticket_id: "PRJ-a1b2c3"
+          op_type: "label_set"
+          payload:
+            key: "env"
+            value: "prod"
+        - op_id: "op-d1"
+          causal_parent: "op-l1"
+          replica_id: "rep-b"
+          hlc: { physical_ms: 1700000003000, logical_counter: 0 }
+          wall_time_ms: 1700000003000
+          author: "carol"
+          op_type: "branch_dismiss"
+          payload: {}
+    expect:
+      tickets:
+        "PRJ-a1b2c3":
+          labels:
+            "env": "prod"
+      alternatives:
+        "PRJ-a1b2c3": []
+      audit_history:
+        "PRJ-a1b2c3":
+          - op_id: "op-1"
+            op_type: "ticket_create"
+            author: "alice"
+            wall_time_ms: 1700000000000
+            payload:
+              title: "Dismissal history"
+              description: ""
+              acceptance_criteria: ""
+              priority: "P2"
+              state: "open"
+              parent: null
+          - op_id: "op-l1"
+            op_type: "label_set"
+            author: "alice"
+            wall_time_ms: 1700000001000
+            payload:
+              key: "env"
+              value: "dev"
+          - op_id: "op-l2"
+            op_type: "label_set"
+            author: "bob"
+            wall_time_ms: 1700000002000
+            payload:
+              key: "env"
+              value: "prod"
+          - op_id: "op-d1"
+            op_type: "branch_dismiss"
+            author: "carol"
+            wall_time_ms: 1700000003000
+            payload:
+              dismissed_op_id: "op-l1"
+    because: >
+      Under NPB1-REDUCE-006 item 2, audit history lists every durable operation targeting
+      PRJ-a1b2c3 in 4-tuple stamp order, including branch_dismiss op-d1. A branch_dismiss carries
+      an empty payload (NPB1-MODEL-002), and its audit entry projects the payload
+      {dismissed_op_id: "op-l1"}, naming the dismissed operation from its causal_parent; the entry's author ("carol") and wall_time_ms record who dismissed
+      it and when. op-l1 is the slot's only losing end and is dismissed, so the slot has no
+      alternatives under NPB1-REDUCE-008.
+
+  - id: reduce-commutativity-ab-equals-ba
+    summary: "Reducing A union B yields the exact same operation set, materialized state, and audit history as reducing B union A."
+    illustrates:
+      - NPB1-VALID-004
+      - NPB1-REDUCE-006
+      - NPB1-REDUCE-007
+    direction: converge
+    bundle_a:
+      bundle_version: 1
+      prefix: "PRJ"
+      operations:
+        - op_id: "op-1"
+          causal_parent: null
+          replica_id: "rep-a"
+          hlc: { physical_ms: 1700000000000, logical_counter: 0 }
+          wall_time_ms: 1700000000000
+          author: "alice"
+          ticket_id: "PRJ-a1b2c3"
+          op_type: "ticket_create"
+          payload:
+            title: "Base"
+            description: ""
+            acceptance_criteria: ""
+            priority: "P2"
+            state: "open"
+            parent: null
+        - op_id: "op-2"
+          causal_parent: "op-1"
+          replica_id: "rep-a"
+          hlc: { physical_ms: 1700000001000, logical_counter: 0 }
+          wall_time_ms: 1700000001000
+          author: "alice"
+          ticket_id: "PRJ-a1b2c3"
+          op_type: "field_update"
+          payload:
+            field: "priority"
+            value: "P1"
+    bundle_b:
+      bundle_version: 1
+      prefix: "PRJ"
+      operations:
+        - op_id: "op-1"
+          causal_parent: null
+          replica_id: "rep-a"
+          hlc: { physical_ms: 1700000000000, logical_counter: 0 }
+          wall_time_ms: 1700000000000
+          author: "alice"
+          ticket_id: "PRJ-a1b2c3"
+          op_type: "ticket_create"
+          payload:
+            title: "Base"
+            description: ""
+            acceptance_criteria: ""
+            priority: "P2"
+            state: "open"
+            parent: null
+        - op_id: "op-3"
+          causal_parent: "op-1"
+          replica_id: "rep-b"
+          hlc: { physical_ms: 1700000002000, logical_counter: 0 }
+          wall_time_ms: 1700000002000
+          author: "bob"
+          ticket_id: "PRJ-a1b2c3"
+          op_type: "field_update"
+          payload:
+            field: "title"
+            value: "Updated by Bob"
+    expect:
+      equivalent_orders:
+        - ["bundle_a", "bundle_b"]
+        - ["bundle_b", "bundle_a"]
+      tickets:
+        "PRJ-a1b2c3":
+          title: "Updated by Bob"
+          priority: "P1"
+          state: "open"
+      audit_history_op_ids:
+        "PRJ-a1b2c3": ["op-1", "op-2", "op-3"]
+    because: >
+      Under NPB1-REDUCE-007, set union deduplicated by op_id followed by NPB1-REDUCE-001
+      through NPB1-REDUCE-006 and NPB1-REDUCE-008–009 is commutative, producing identical
+      materialized state and identical audit history regardless of bundle arrival order.
+
+  - id: reduce-associativity-abc
+    summary: "Reducing (A union B) union C yields the exact same operation set, materialized state, and audit history as reducing A union (B union C)."
+    illustrates:
+      - NPB1-VALID-004
+      - NPB1-REDUCE-006
+      - NPB1-REDUCE-007
+    direction: converge
+    bundle_a:
+      bundle_version: 1
+      prefix: "PRJ"
+      operations:
+        - op_id: "op-1"
+          causal_parent: null
+          replica_id: "rep-a"
+          hlc: { physical_ms: 1700000000000, logical_counter: 0 }
+          wall_time_ms: 1700000000000
+          author: "alice"
+          ticket_id: "PRJ-a1b2c3"
+          op_type: "ticket_create"
+          payload:
+            title: "Base"
+            description: ""
+            acceptance_criteria: ""
+            priority: "P2"
+            state: "open"
+            parent: null
+    bundle_b:
+      bundle_version: 1
+      prefix: "PRJ"
+      operations:
+        - op_id: "op-1"
+          causal_parent: null
+          replica_id: "rep-a"
+          hlc: { physical_ms: 1700000000000, logical_counter: 0 }
+          wall_time_ms: 1700000000000
+          author: "alice"
+          ticket_id: "PRJ-a1b2c3"
+          op_type: "ticket_create"
+          payload:
+            title: "Base"
+            description: ""
+            acceptance_criteria: ""
+            priority: "P2"
+            state: "open"
+            parent: null
+        - op_id: "op-2"
+          causal_parent: "op-1"
+          replica_id: "rep-b"
+          hlc: { physical_ms: 1700000001000, logical_counter: 0 }
+          wall_time_ms: 1700000001000
+          author: "bob"
+          ticket_id: "PRJ-a1b2c3"
+          op_type: "label_set"
+          payload:
+            key: "env"
+            value: "dev"
+    bundle_c:
+      bundle_version: 1
+      prefix: "PRJ"
+      operations:
+        - op_id: "op-1"
+          causal_parent: null
+          replica_id: "rep-a"
+          hlc: { physical_ms: 1700000000000, logical_counter: 0 }
+          wall_time_ms: 1700000000000
+          author: "alice"
+          ticket_id: "PRJ-a1b2c3"
+          op_type: "ticket_create"
+          payload:
+            title: "Base"
+            description: ""
+            acceptance_criteria: ""
+            priority: "P2"
+            state: "open"
+            parent: null
+        - op_id: "op-3"
+          causal_parent: "op-1"
+          replica_id: "rep-c"
+          hlc: { physical_ms: 1700000002000, logical_counter: 0 }
+          wall_time_ms: 1700000002000
+          author: "carol"
+          ticket_id: "PRJ-a1b2c3"
+          op_type: "field_update"
+          payload:
+            field: "priority"
+            value: "P1"
+    expect:
+      equivalent_orders:
+        - [["bundle_a", "bundle_b"], "bundle_c"]
+        - ["bundle_a", ["bundle_b", "bundle_c"]]
+      tickets:
+        "PRJ-a1b2c3":
+          title: "Base"
+          priority: "P1"
+          state: "open"
+          labels:
+            "env": "dev"
+      audit_history_op_ids:
+        "PRJ-a1b2c3": ["op-1", "op-2", "op-3"]
+    because: >
+      Under NPB1-REDUCE-007, set union deduplicated by op_id followed by NPB1-REDUCE-001
+      through NPB1-REDUCE-006 and NPB1-REDUCE-008–009 is associative across three bundles.
+
+  - id: reduce-idempotency-aa-equals-a
+    summary: "Reducing A union A yields the exact same operation set, materialized state, and audit history as reducing A alone."
+    illustrates:
+      - NPB1-VALID-003
+      - NPB1-REDUCE-006
+      - NPB1-REDUCE-007
+    direction: converge
+    bundle_a:
+      bundle_version: 1
+      prefix: "PRJ"
+      operations:
+        - op_id: "op-1"
+          causal_parent: null
+          replica_id: "rep-a"
+          hlc: { physical_ms: 1700000000000, logical_counter: 0 }
+          wall_time_ms: 1700000000000
+          author: "alice"
+          ticket_id: "PRJ-a1b2c3"
+          op_type: "ticket_create"
+          payload:
+            title: "Idempotent"
+            description: ""
+            acceptance_criteria: ""
+            priority: "P2"
+            state: "open"
+            parent: null
+        - op_id: "op-2"
+          causal_parent: "op-1"
+          replica_id: "rep-a"
+          hlc: { physical_ms: 1700000001000, logical_counter: 0 }
+          wall_time_ms: 1700000001000
+          author: "alice"
+          ticket_id: "PRJ-a1b2c3"
+          op_type: "field_update"
+          payload:
+            field: "priority"
+            value: "P0"
+    bundle_b:
+      bundle_version: 1
+      prefix: "PRJ"
+      operations:
+        - op_id: "op-1"
+          causal_parent: null
+          replica_id: "rep-a"
+          hlc: { physical_ms: 1700000000000, logical_counter: 0 }
+          wall_time_ms: 1700000000000
+          author: "alice"
+          ticket_id: "PRJ-a1b2c3"
+          op_type: "ticket_create"
+          payload:
+            title: "Idempotent"
+            description: ""
+            acceptance_criteria: ""
+            priority: "P2"
+            state: "open"
+            parent: null
+        - op_id: "op-2"
+          causal_parent: "op-1"
+          replica_id: "rep-a"
+          hlc: { physical_ms: 1700000001000, logical_counter: 0 }
+          wall_time_ms: 1700000001000
+          author: "alice"
+          ticket_id: "PRJ-a1b2c3"
+          op_type: "field_update"
+          payload:
+            field: "priority"
+            value: "P0"
+    expect:
+      equivalent_orders:
+        - ["bundle_a"]
+        - ["bundle_a", "bundle_b"]
+      tickets:
+        "PRJ-a1b2c3":
+          title: "Idempotent"
+          priority: "P0"
+          state: "open"
+      audit_history_op_ids:
+        "PRJ-a1b2c3": ["op-1", "op-2"]
+    because: >
+      Under NPB1-VALID-003 and NPB1-REDUCE-007, merging a bundle with itself deduplicates
+      identical operations by op_id and reduces to the exact same materialized state and audit
+      history as A alone.

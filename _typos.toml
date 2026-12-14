@@ -1,0 +1,8 @@
+[default]
+extend-ignore-re = [
+  # Intentional B-then-A operation and scenario identifiers in bundle-format/v1 examples.
+  '\bop-ba\b',
+  '\bab-equals-ba\b',
+  # Intentional 60-column mid-word truncation ("without") in NITPICKING_UI_DESIGN.html.
+  '\bwithou…',
+]

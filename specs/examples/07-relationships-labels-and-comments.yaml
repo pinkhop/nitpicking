@@ -1,0 +1,847 @@
+metadata:
+  version: "1.0.0"
+  version_date: "2026-12-13"
+  status: "Approved"
+  specification:
+    title: "Nitpicking CLI (`nitpicking` and `nit`) — Specification"
+    locations:
+      - "specs/cli/SPEC.md"
+    version: "1.0.0"
+    version_date: "2026-12-13"
+
+examples:
+  - id: rel-add-blocks-normalizes-and-rejects-cycle
+    summary: "rel add --type blocks emits pair-scoped blocking_set under null on claimed targets and rejects introducing direct or transitive directed blocking cycles with validation_error (exit 2) without mutating workspace state."
+    illustrates:
+      - NP-CMD-REL-001
+      - NP-WRITES-009
+      - NP-CLAIMS-004
+      - NP-ERRORS-003
+      - NP-ERRORS-004
+      - NP-NIT-005
+      - NP-NIT-006
+    given:
+      cwd: "/work/repo"
+      workspace:
+        prefix: "FOO"
+        operations:
+          - { op_id: "op-1", causal_parent: null, replica_id: "rep-fixture-000000000001", hlc: { physical_ms: 1700000000000, logical_counter: 0 }, wall_time_ms: 1700000000000, author: "alice", ticket_id: "FOO-aaaaaa", op_type: "ticket_create", payload: { title: "A", description: "", acceptance_criteria: "", priority: "P2", state: "open", parent: null } }
+          - { op_id: "op-2", causal_parent: null, replica_id: "rep-fixture-000000000001", hlc: { physical_ms: 1700000000001, logical_counter: 0 }, wall_time_ms: 1700000000001, author: "alice", ticket_id: "FOO-bbbbbb", op_type: "ticket_create", payload: { title: "B", description: "", acceptance_criteria: "", priority: "P2", state: "open", parent: null } }
+          - { op_id: "op-3", causal_parent: null, replica_id: "rep-fixture-000000000001", hlc: { physical_ms: 1700000000002, logical_counter: 0 }, wall_time_ms: 1700000000002, author: "alice", ticket_id: "FOO-cccccc", op_type: "ticket_create", payload: { title: "C", description: "", acceptance_criteria: "", priority: "P2", state: "open", parent: null } }
+          - { op_id: "op-4", causal_parent: null, replica_id: "rep-fixture-000000000001", hlc: { physical_ms: 1700000000003, logical_counter: 0 }, wall_time_ms: 1700000000003, author: "alice", endpoints: ["FOO-aaaaaa", "FOO-bbbbbb"], op_type: "blocking_set", payload: { direction: "a_blocked_by_b" } }
+        claims:
+          "FOO-bbbbbb": { claim_author: "bob", claimed_at: "2026-12-01T09:00:00.000Z" }
+    when:
+      invocations:
+        - { cli: nit, argv: [rel, add, --source, FOO-cccccc, --type, blocks, --target, FOO-bbbbbb, --author, alice] }
+        - { cli: nit, argv: [rel, add, --source, FOO-aaaaaa, --type, blocks, --target, FOO-cccccc, --author, alice] }
+        - { cli: nit, argv: [rel, add, --source, FOO-bbbbbb, --type, blocked_by, --target, FOO-aaaaaa, --author, alice] }
+    then:
+      outcomes:
+        - exit_status: 0
+          stderr_empty: true
+          stdout_json: { subset_object: {} }
+          observable_workspace:
+            operation_count: 5
+            appended_operations:
+              - { op_type: "blocking_set", endpoints: ["FOO-bbbbbb", "FOO-cccccc"], causal_parent: null, payload: { direction: "a_blocked_by_b" } }
+        - exit_status: 2
+          stdout_empty: true
+          stderr_json: { category: "validation_error", exit_code: 2 }
+          observable_workspace:
+            operation_count: 5
+            appended_operations: []
+        - exit_status: 2
+          stdout_empty: true
+          stderr_json: { category: "validation_error", exit_code: 2 }
+          observable_workspace:
+            operation_count: 5
+            appended_operations: []
+    because: >
+      Under NP-CMD-REL-001, NP-WRITES-009, and NP-CLAIMS-004, FOO-cccccc blocks FOO-bbbbbb
+      emits a pair-scoped blocking_set with endpoints ["FOO-bbbbbb", "FOO-cccccc"], causal_parent null,
+      and direction "a_blocked_by_b", succeeding on claimed FOO-bbbbbb without --claim-token and
+      producing the acyclic chain A -> B -> C. Attempting to add either A blocks C (normalizing to C
+      blocked_by A, completing the transitive cycle A -> B -> C -> A) or B blocked_by A (opposite
+      direction already active) fails with validation_error (exit 2) per NP-CMD-REL-001, NP-ERRORS-003,
+      and NP-ERRORS-004 without mutating workspace state (operation_count remains 5). workspace doctor
+      retains the blocker_cycle check (NP-DIAGNOSTICS-001) for cycles introduced by concurrent CRDT merges.
+
+  - id: rel-add-idempotent-and-rel-remove
+    summary: "rel add on an already-active edge is an idempotent no-op, rel remove appends one blocking_set(none) or related_set(absent) on the pair slot's winning end, and repeating rel remove is a no-op."
+    illustrates:
+      - NP-CMD-REL-001
+      - NP-CMD-REL-002
+      - NP-WRITES-009
+      - NP-WRITES-012
+      - NP-CLAIMS-004
+      - NP-NIT-012
+    given:
+      cwd: "/work/repo"
+      workspace:
+        prefix: "FOO"
+        state:
+          tickets:
+            - { ticket_id: "FOO-aaaaaa", title: "Ticket A", blocked_by: ["FOO-bbbbbb"], related_to: ["FOO-bbbbbb"] }
+            - { ticket_id: "FOO-bbbbbb", title: "Ticket B" }
+        claims:
+          "FOO-aaaaaa": { claim_author: "bob", claimed_at: "2026-12-01T09:00:00.000Z" }
+    when:
+      invocations:
+        - { cli: nit, argv: [rel, add, --source, FOO-aaaaaa, --type, blocked_by, --target, FOO-bbbbbb, --author, alice] }
+        - { cli: nit, argv: [rel, remove, --source, FOO-bbbbbb, --type, blocks, --target, FOO-aaaaaa, --author, alice] }
+        - { cli: nit, argv: [rel, remove, --source, FOO-bbbbbb, --type, related_to, --target, FOO-aaaaaa, --author, alice] }
+        - { cli: nit, argv: [rel, remove, --source, FOO-aaaaaa, --type, blocked_by, --target, FOO-bbbbbb, --author, alice] }
+    then:
+      outcomes:
+        - exit_status: 0
+          stderr_empty: true
+          stdout_json: { subset_object: {} }
+          observable_workspace:
+            appended_operations: []
+        - exit_status: 0
+          stderr_empty: true
+          stdout_json: { subset_object: {} }
+          observable_workspace:
+            appended_operations:
+              - { op_type: "blocking_set", endpoints: ["FOO-aaaaaa", "FOO-bbbbbb"], causal_parent: "winning end of the {FOO-aaaaaa, FOO-bbbbbb} blocking slot", payload: { direction: "none" } }
+        - exit_status: 0
+          stderr_empty: true
+          stdout_json: { subset_object: {} }
+          observable_workspace:
+            appended_operations:
+              - { op_type: "related_set", endpoints: ["FOO-aaaaaa", "FOO-bbbbbb"], causal_parent: "winning end of the {FOO-aaaaaa, FOO-bbbbbb} related_to slot", payload: { state: "absent" } }
+        - exit_status: 0
+          stderr_empty: true
+          stdout_json: { subset_object: {} }
+          observable_workspace:
+            appended_operations: []
+    because: >
+      Under NP-CMD-REL-001 and NP-WRITES-012, re-adding an already-active blocked_by edge emits zero
+      operations. Under NP-CMD-REL-002 and NP-WRITES-009, rel remove succeeds on claimed
+      FOO-aaaaaa without --claim-token and appends one pair-scoped blocking_set(direction: "none") or
+      related_set(state: "absent") with canonical endpoints ["FOO-aaaaaa", "FOO-bbbbbb"] whose
+      causal_parent is the winning end of that pair's slot. rel remove emits zero operations when the
+      edge is already absent.
+
+  - id: rel-related-to-lesser-ticket-id-and-readd-after-remove
+    summary: "rel add --type related_to emits a pair-scoped related_set under null with sorted endpoints whichever ticket is --source, both tickets' histories project the peer, and re-adding chains onto the absent operation."
+    illustrates:
+      - NP-CMD-REL-001
+      - NP-CMD-REL-002
+      - NP-WRITES-009
+      - NP-CMD-TICKET-008
+      - NPB1-VALID-001
+      - NPB1-MODEL-004
+      - NPB1-REDUCE-005
+      - NPB1-REDUCE-006
+    given:
+      cwd: "/work/repo"
+      workspace:
+        prefix: "FOO"
+        state:
+          tickets:
+            - { ticket_id: "FOO-aaaaaa", title: "Lesser ID" }
+            - { ticket_id: "FOO-bbbbbb", title: "Greater ID" }
+    when:
+      invocations:
+        - { cli: nit, argv: [rel, add, --source, FOO-bbbbbb, --type, related_to, --target, FOO-aaaaaa, --author, alice] }
+        - { cli: nit, argv: [ticket, history, FOO-bbbbbb] }
+        - { cli: nit, argv: [ticket, history, FOO-aaaaaa] }
+        - { cli: nit, argv: [rel, remove, --source, FOO-aaaaaa, --type, related_to, --target, FOO-bbbbbb, --author, alice] }
+        - { cli: nit, argv: [rel, add, --source, FOO-bbbbbb, --type, related_to, --target, FOO-aaaaaa, --author, alice] }
+        - { cli: nit, argv: [ticket, show, FOO-bbbbbb] }
+    then:
+      outcomes:
+        - exit_status: 0
+          stderr_empty: true
+          stdout_json: { subset_object: {} }
+          observable_workspace:
+            appended_operations:
+              - { op_type: "related_set", endpoints: ["FOO-aaaaaa", "FOO-bbbbbb"], causal_parent: null, payload: { state: "present" } }
+        - exit_status: 0
+          stderr_empty: true
+          stdout_json:
+            ordered_items:
+              - { op_type: "ticket_create", author: "fixture-author" }
+              - { op_type: "related_set", author: "alice", payload: { target_id: "FOO-aaaaaa", state: "present" } }
+        - exit_status: 0
+          stderr_empty: true
+          stdout_json:
+            ordered_items:
+              - { op_type: "ticket_create", author: "fixture-author" }
+              - { op_type: "related_set", author: "alice", payload: { target_id: "FOO-bbbbbb", state: "present" } }
+        - exit_status: 0
+          stderr_empty: true
+          stdout_json: { subset_object: {} }
+          observable_workspace:
+            appended_operations:
+              - { op_type: "related_set", endpoints: ["FOO-aaaaaa", "FOO-bbbbbb"], causal_parent: "winning end of the {FOO-aaaaaa, FOO-bbbbbb} related_to slot (the related_set appended by the first invocation)", payload: { state: "absent" } }
+        - exit_status: 0
+          stderr_empty: true
+          stdout_json: { subset_object: {} }
+          observable_workspace:
+            appended_operations:
+              - { op_type: "related_set", endpoints: ["FOO-aaaaaa", "FOO-bbbbbb"], causal_parent: "winning end of the {FOO-aaaaaa, FOO-bbbbbb} related_to slot (the related_set appended by the fourth invocation)", payload: { state: "present" } }
+        - exit_status: 0
+          stderr_empty: true
+          stdout_json:
+            subset_object:
+              ticket_id: "FOO-bbbbbb"
+              related_to: ["FOO-aaaaaa"]
+    because: >
+      Under NP-CMD-REL-001 item 2, NP-WRITES-009, and NPB1-VALID-001, every related_set
+      operation carries canonical endpoints ["FOO-aaaaaa", "FOO-bbbbbb"] (sorted ascending) and
+      attaches to null on the first write, whichever endpoint is supplied as --source. Under
+      NP-CMD-TICKET-008 and NPB1-REDUCE-006 item 2, both FOO-aaaaaa's and FOO-bbbbbb's histories
+      project the peer symmetrically ({target_id, state}). Each later write attaches to the winning
+      end of the pair's related_to slot (NPB1-MODEL-004): absent to present, then the second present
+      to absent, after which the edge is active again (NPB1-REDUCE-005).
+
+  - id: rel-self-relationship-rejected
+    summary: "rel add and rel remove reject self-referencing edges where normalized source_id equals target_id statelessly before workspace discovery with validation_error (exit 2)."
+    illustrates:
+      - NP-CMD-REL-001
+      - NP-CMD-REL-002
+      - NP-TYPES-001
+      - NP-NIT-005
+      - NP-NIT-006
+    given:
+      cwd: "/work/repo"
+      workspace:
+        prefix: "FOO"
+        state:
+          tickets:
+            - { ticket_id: "FOO-aaaaaa", title: "Self target" }
+    when:
+      invocations:
+        - { cli: nit, argv: [rel, add, --source, FOO-aaaaaa, --type, blocked_by, --target, FOO-AAAAAA, --author, alice] }
+        - { cli: nit, argv: [rel, remove, --source, FOO-aaaaaa, --type, related_to, --target, FOO-aaaaaa, --author, alice] }
+        - { cli: nit, argv: [rel, add, --source, FOO-999999, --type, blocked_by, --target, FOO-999999, --workspace, /work/no-such-dir, --author, alice] }
+    then:
+      outcomes:
+        - exit_status: 2
+          stdout_empty: true
+          stderr_json: { category: "validation_error", exit_code: 2 }
+          observable_workspace:
+            appended_operations: []
+        - exit_status: 2
+          stdout_empty: true
+          stderr_json: { category: "validation_error", exit_code: 2 }
+          observable_workspace:
+            appended_operations: []
+        - exit_status: 2
+          stdout_empty: true
+          stderr_json: { category: "validation_error", exit_code: 2 }
+    because: >
+      Under NP-TYPES-001, the prefix must be uppercase ASCII while the suffix folds to lowercase
+      Crockford Base32, so FOO-AAAAAA normalizes to FOO-aaaaaa. Under NP-CMD-REL-001 and
+      NP-CMD-REL-002, both rel add and rel remove check self-relationships statelessly before
+      workspace discovery or ticket lookup, rejecting them with validation_error (exit 2)
+      without mutating workspace state — even when pointing --workspace at a nonexistent
+      directory with a nonexistent ticket ID (rather than failing with not_found exit 3).
+
+  - id: rel-blocked-by-ancestor-descendant-rejected
+    summary: "Both rel add --type blocked_by in either direction between ancestor and descendant and ticket update setting parent across an existing blocked_by edge fail with validation_error (exit 2)."
+    illustrates:
+      - NP-CMD-REL-001
+      - NP-HIERARCHY-004
+      - NP-CMD-TICKET-004
+      - NP-CMD-TICKET-005
+      - NP-ERRORS-004
+      - NP-NIT-005
+      - NP-NIT-006
+      - NP-NITPICKING-006
+    given:
+      cwd: "/work/repo"
+      workspace:
+        prefix: "FOO"
+        state:
+          tickets:
+            - { ticket_id: "FOO-aaaaaa", title: "Root ancestor" }
+            - { ticket_id: "FOO-bbbbbb", title: "Child", parent: "FOO-aaaaaa" }
+            - { ticket_id: "FOO-cccccc", title: "Grandchild", parent: "FOO-bbbbbb" }
+            - { ticket_id: "FOO-dddddd", title: "Peer root" }
+            - { ticket_id: "FOO-eeeeee", title: "Peer child", parent: "FOO-dddddd", blocked_by: ["FOO-aaaaaa"] }
+    when:
+      invocations:
+        - { cli: nit, argv: [rel, add, --source, FOO-aaaaaa, --type, blocked_by, --target, FOO-cccccc, --author, alice] }
+        - { cli: nit, argv: [rel, add, --source, FOO-cccccc, --type, blocked_by, --target, FOO-aaaaaa, --author, alice] }
+        - cli: nit
+          argv: [ticket, update, FOO-dddddd, --author, alice]
+          stdin: { utf8: '{"parent":"FOO-bbbbbb"}' }
+        - { cli: nitpicking, argv: [ticket, update, FOO-eeeeee, --parent, FOO-aaaaaa, --author, alice] }
+    then:
+      outcomes:
+        - exit_status: 2
+          stdout_empty: true
+          stderr_json: { category: "validation_error", exit_code: 2 }
+          observable_workspace:
+            appended_operations: []
+        - exit_status: 2
+          stdout_empty: true
+          stderr_json: { category: "validation_error", exit_code: 2 }
+          observable_workspace:
+            appended_operations: []
+        - exit_status: 2
+          stdout_empty: true
+          stderr_json: { category: "validation_error", exit_code: 2 }
+          observable_workspace:
+            appended_operations: []
+        - exit_status: 2
+          stdout_empty: true
+          stderr_non_empty: true
+          observable_workspace:
+            appended_operations: []
+    because: >
+      Under NP-CMD-REL-001 and NP-ERRORS-004, rel add --type blocked_by rejects ancestor-descendant
+      pairs in both directions (FOO-aaaaaa blocked_by FOO-cccccc and FOO-cccccc blocked_by
+      FOO-aaaaaa) with validation_error (exit 2). Under NP-HIERARCHY-004 precondition 6 and
+      NP-CMD-TICKET-004–005, reparenting FOO-dddddd under FOO-bbbbbb (whose descendant FOO-eeeeee is
+      blocked_by FOO-bbbbbb's ancestor FOO-aaaaaa) or reparenting FOO-eeeeee directly under
+      FOO-aaaaaa is likewise rejected with validation_error (exit 2) without emitting any
+      operations.
+
+  - id: rel-summary-and-graph-include-closed-filtering
+    summary: "rel summary and rel graph filter closed tickets by default and include them in canonical order with --include-closed."
+    illustrates:
+      - NP-CMD-REL-003
+      - NP-CMD-REL-004
+      - NP-NIT-012
+    given:
+      cwd: "/work/repo"
+      workspace:
+        prefix: "FOO"
+        state:
+          tickets:
+            - { ticket_id: "FOO-aaaaaa", title: "Open root", state: "open" }
+            - { ticket_id: "FOO-bbbbbb", title: "Open child", state: "open", parent: "FOO-aaaaaa", blocked_by: ["FOO-cccccc"] }
+            - { ticket_id: "FOO-cccccc", title: "Closed peer", state: "closed", related_to: ["FOO-aaaaaa"] }
+    when:
+      invocations:
+        - { cli: nit, argv: [rel, summary] }
+        - { cli: nit, argv: [rel, graph, --include-closed] }
+    then:
+      outcomes:
+        - exit_status: 0
+          stderr_empty: true
+          stdout_json:
+            subset_object:
+              hierarchies:
+                - root_ids: ["FOO-aaaaaa"]
+                  member_ids: ["FOO-aaaaaa", "FOO-bbbbbb"]
+                  edges: [{ child_id: "FOO-bbbbbb", parent_id: "FOO-aaaaaa", dangling: false }]
+                  has_cycle: false
+                  has_dangling_parent: false
+              blocking_chains: []
+              related_clusters: []
+        - exit_status: 0
+          stderr_empty: true
+          stdout_json:
+            subset_object:
+              edges:
+                - { edge_type: "blocked_by", source_id: "FOO-bbbbbb", target_id: "FOO-cccccc", dangling: false }
+                - { edge_type: "parent", source_id: "FOO-bbbbbb", target_id: "FOO-aaaaaa", dangling: false }
+                - { edge_type: "related_to", source_id: "FOO-aaaaaa", target_id: "FOO-cccccc", dangling: false }
+    because: >
+      Under NP-CMD-REL-003, default rel summary omits closed FOO-cccccc so blocking_chains and
+      related_clusters are empty. Under NP-CMD-REL-004, rel graph --include-closed includes all
+      three visible nodes and emits edges sorted by (edge_type, source_id, target_id).
+
+  - id: rel-tree-expand-modes-and-cycle-termination
+    summary: "rel tree terminates safely on post-merge parent cycles without duplicating ancestry nodes as descendants, populates all 10 <TreeNode> fields, and respects --expand target, siblings, and all."
+    illustrates:
+      - NP-CMD-REL-005
+      - NP-CMD-REL-008
+      - NP-HIERARCHY-002
+      - NP-READINESS-003
+      - NP-NIT-012
+    observation_note: >
+      The mutual-parent ticket_create fixture (FOO-aaaaaa and FOO-bbbbbb) represents a
+      post-merge anomalous workspace state unreachable through local CLI mutations alone
+      (local mutations reject parent cycles under NP-HIERARCHY-004). Reproduce this starting state
+      via bundle restore/merge or direct test setup.
+    given:
+      cwd: "/work/repo"
+      workspace:
+        prefix: "FOO"
+        operations:
+          - { op_id: "op-1", causal_parent: null, replica_id: "rep-fixture-000000000001", hlc: { physical_ms: 1700000000000, logical_counter: 0 }, wall_time_ms: 1700000000000, author: "alice", ticket_id: "FOO-aaaaaa", op_type: "ticket_create", payload: { title: "Cycle A", description: "", acceptance_criteria: "", priority: "P2", state: "open", parent: "FOO-bbbbbb" } }
+          - { op_id: "op-2", causal_parent: null, replica_id: "rep-fixture-000000000001", hlc: { physical_ms: 1700000000001, logical_counter: 0 }, wall_time_ms: 1700000000001, author: "alice", ticket_id: "FOO-bbbbbb", op_type: "ticket_create", payload: { title: "Cycle B", description: "", acceptance_criteria: "", priority: "P2", state: "open", parent: "FOO-aaaaaa" } }
+          - { op_id: "op-3", causal_parent: null, replica_id: "rep-fixture-000000000001", hlc: { physical_ms: 1700000000002, logical_counter: 0 }, wall_time_ms: 1700000000002, author: "alice", ticket_id: "FOO-cccccc", op_type: "ticket_create", payload: { title: "Uncle C", description: "", acceptance_criteria: "", priority: "P2", state: "open", parent: "FOO-bbbbbb" } }
+          - { op_id: "op-4", causal_parent: null, replica_id: "rep-fixture-000000000001", hlc: { physical_ms: 1700000000003, logical_counter: 0 }, wall_time_ms: 1700000000003, author: "alice", ticket_id: "FOO-dddddd", op_type: "ticket_create", payload: { title: "Cousin D", description: "", acceptance_criteria: "", priority: "P2", state: "open", parent: "FOO-cccccc" } }
+          - { op_id: "op-5", causal_parent: null, replica_id: "rep-fixture-000000000001", hlc: { physical_ms: 1700000000004, logical_counter: 0 }, wall_time_ms: 1700000000004, author: "alice", ticket_id: "FOO-eeeeee", op_type: "ticket_create", payload: { title: "Target E", description: "", acceptance_criteria: "", priority: "P2", state: "open", parent: "FOO-aaaaaa" } }
+          - { op_id: "op-6", causal_parent: null, replica_id: "rep-fixture-000000000001", hlc: { physical_ms: 1700000000005, logical_counter: 0 }, wall_time_ms: 1700000000005, author: "alice", ticket_id: "FOO-ffffff", op_type: "ticket_create", payload: { title: "Sibling F", description: "", acceptance_criteria: "", priority: "P2", state: "open", parent: "FOO-aaaaaa" } }
+          - { op_id: "op-7", causal_parent: null, replica_id: "rep-fixture-000000000001", hlc: { physical_ms: 1700000000006, logical_counter: 0 }, wall_time_ms: 1700000000006, author: "alice", ticket_id: "FOO-111111", op_type: "ticket_create", payload: { title: "Nephew 1", description: "", acceptance_criteria: "", priority: "P2", state: "open", parent: "FOO-ffffff" } }
+    when:
+      invocations:
+        - { cli: nit, argv: [rel, tree, --ticket, FOO-eeeeee] }
+        - { cli: nit, argv: [rel, tree, --ticket, FOO-eeeeee, --expand, siblings] }
+        - { cli: nit, argv: [rel, tree, --ticket, FOO-eeeeee, --expand, all] }
+    then:
+      outcomes:
+        - exit_status: 0
+          stderr_empty: true
+          stdout_json:
+            subset_object:
+              focused_id: "FOO-eeeeee"
+              dangling_parent_id: null
+              cycle_detected: true
+              expand: "target"
+              root:
+                ticket_id: "FOO-bbbbbb"
+                title: "Cycle B"
+                priority: "P2"
+                state: "open"
+                ready: false
+                claimed: false
+                child_count: 2
+                focused: false
+                expanded: true
+                children:
+                  - ticket_id: "FOO-aaaaaa"
+                    title: "Cycle A"
+                    priority: "P2"
+                    state: "open"
+                    ready: false
+                    claimed: false
+                    child_count: 3
+                    focused: false
+                    expanded: true
+                    children:
+                      - ticket_id: "FOO-eeeeee"
+                        title: "Target E"
+                        priority: "P2"
+                        state: "open"
+                        ready: false
+                        claimed: false
+                        child_count: 0
+                        focused: true
+                        expanded: true
+                        children: []
+                      - ticket_id: "FOO-ffffff"
+                        title: "Sibling F"
+                        priority: "P2"
+                        state: "open"
+                        ready: false
+                        claimed: false
+                        child_count: 1
+                        focused: false
+                        expanded: false
+                        children: []
+                  - ticket_id: "FOO-cccccc"
+                    title: "Uncle C"
+                    priority: "P2"
+                    state: "open"
+                    ready: false
+                    claimed: false
+                    child_count: 1
+                    focused: false
+                    expanded: false
+                    children: []
+        - exit_status: 0
+          stderr_empty: true
+          stdout_json:
+            subset_object:
+              focused_id: "FOO-eeeeee"
+              dangling_parent_id: null
+              cycle_detected: true
+              expand: "siblings"
+              root:
+                ticket_id: "FOO-bbbbbb"
+                title: "Cycle B"
+                priority: "P2"
+                state: "open"
+                ready: false
+                claimed: false
+                child_count: 2
+                focused: false
+                expanded: true
+                children:
+                  - ticket_id: "FOO-aaaaaa"
+                    title: "Cycle A"
+                    priority: "P2"
+                    state: "open"
+                    ready: false
+                    claimed: false
+                    child_count: 3
+                    focused: false
+                    expanded: true
+                    children:
+                      - ticket_id: "FOO-eeeeee"
+                        title: "Target E"
+                        priority: "P2"
+                        state: "open"
+                        ready: false
+                        claimed: false
+                        child_count: 0
+                        focused: true
+                        expanded: true
+                        children: []
+                      - ticket_id: "FOO-ffffff"
+                        title: "Sibling F"
+                        priority: "P2"
+                        state: "open"
+                        ready: false
+                        claimed: false
+                        child_count: 1
+                        focused: false
+                        expanded: true
+                        children:
+                          - { ticket_id: "FOO-111111", title: "Nephew 1", priority: "P2", state: "open", ready: false, claimed: false, child_count: 0, focused: false, expanded: true, children: [] }
+                  - ticket_id: "FOO-cccccc"
+                    title: "Uncle C"
+                    priority: "P2"
+                    state: "open"
+                    ready: false
+                    claimed: false
+                    child_count: 1
+                    focused: false
+                    expanded: false
+                    children: []
+        - exit_status: 0
+          stderr_empty: true
+          stdout_json:
+            subset_object:
+              focused_id: "FOO-eeeeee"
+              dangling_parent_id: null
+              cycle_detected: true
+              expand: "all"
+              root:
+                ticket_id: "FOO-bbbbbb"
+                title: "Cycle B"
+                priority: "P2"
+                state: "open"
+                ready: false
+                claimed: false
+                child_count: 2
+                focused: false
+                expanded: true
+                children:
+                  - ticket_id: "FOO-aaaaaa"
+                    title: "Cycle A"
+                    priority: "P2"
+                    state: "open"
+                    ready: false
+                    claimed: false
+                    child_count: 3
+                    focused: false
+                    expanded: true
+                    children:
+                      - ticket_id: "FOO-eeeeee"
+                        title: "Target E"
+                        priority: "P2"
+                        state: "open"
+                        ready: false
+                        claimed: false
+                        child_count: 0
+                        focused: true
+                        expanded: true
+                        children: []
+                      - ticket_id: "FOO-ffffff"
+                        title: "Sibling F"
+                        priority: "P2"
+                        state: "open"
+                        ready: false
+                        claimed: false
+                        child_count: 1
+                        focused: false
+                        expanded: true
+                        children:
+                          - { ticket_id: "FOO-111111", title: "Nephew 1", priority: "P2", state: "open", ready: false, claimed: false, child_count: 0, focused: false, expanded: true, children: [] }
+                  - ticket_id: "FOO-cccccc"
+                    title: "Uncle C"
+                    priority: "P2"
+                    state: "open"
+                    ready: false
+                    claimed: false
+                    child_count: 1
+                    focused: false
+                    expanded: true
+                    children:
+                      - { ticket_id: "FOO-dddddd", title: "Cousin D", priority: "P2", state: "open", ready: false, claimed: false, child_count: 0, focused: false, expanded: true, children: [] }
+    because: >
+      Under NP-CMD-REL-005 and NP-CMD-REL-008, the upward ancestry walk from FOO-eeeeee visits
+      FOO-aaaaaa and FOO-bbbbbb and stops on cycle without duplicating FOO-bbbbbb as a
+      descendant, while retaining FOO-aaaaaa's read-model child_count of 3 (FOO-bbbbbb,
+      FOO-eeeeee, and FOO-ffffff). Every node exposes all 10 required <TreeNode> fields
+      (with ready: false due to ancestor_cycle per NP-READINESS-003, focused: true solely on
+      FOO-eeeeee, and expanded: true for path nodes, focused descendants, and expanded
+      sibling subtrees). --expand target keeps non-path siblings (FOO-ffffff, FOO-cccccc)
+      compact; --expand siblings expands only direct sibling FOO-ffffff; --expand all
+      expands FOO-cccccc as well.
+
+  - id: label-set-casing-change-and-remove-idempotent
+    summary: "label set is a no-op on identical key:value, emits label_set when key casing changes, and label remove matches case-insensitively and is idempotent when absent."
+    illustrates:
+      - NP-CMD-LABEL-001
+      - NP-CMD-LABEL-002
+      - NP-WRITES-007
+      - NP-WRITES-008
+      - NP-WRITES-012
+      - NP-NIT-012
+    given:
+      cwd: "/work/repo"
+      workspace:
+        prefix: "FOO"
+        state:
+          tickets:
+            - { ticket_id: "FOO-aaaaaa", title: "Labeled", labels: { env: "prod" } }
+    when:
+      invocations:
+        - { cli: nit, argv: [label, set, "env:prod", --ticket, FOO-aaaaaa, --author, alice] }
+        - { cli: nit, argv: [label, set, "Env:prod", --ticket, FOO-aaaaaa, --author, alice] }
+        - { cli: nit, argv: [label, remove, "ENV", --ticket, FOO-aaaaaa, --author, alice] }
+        - { cli: nit, argv: [label, remove, "env", --ticket, FOO-aaaaaa, --author, alice] }
+    then:
+      outcomes:
+        - exit_status: 0
+          stderr_empty: true
+          stdout_json: { subset_object: {} }
+          observable_workspace:
+            appended_operations: []
+        - exit_status: 0
+          stderr_empty: true
+          stdout_json: { subset_object: {} }
+          observable_workspace:
+            appended_operations:
+              - { op_type: "label_set", ticket_id: "FOO-aaaaaa", causal_parent: "winning end of the env label slot (the label_set that wrote env:prod)", payload: { key: "Env", value: "prod" } }
+        - exit_status: 0
+          stderr_empty: true
+          stdout_json: { subset_object: {} }
+          observable_workspace:
+            appended_operations:
+              - { op_type: "label_remove", ticket_id: "FOO-aaaaaa", causal_parent: "winning end of the env label slot (the label_set appended by the second invocation)", payload: { key: "Env" } }
+        - exit_status: 0
+          stderr_empty: true
+          stdout_json: { subset_object: {} }
+          observable_workspace:
+            appended_operations: []
+    because: >
+      Under NP-WRITES-012, setting identical env:prod emits zero ops, whereas changing key
+      casing to Env:prod emits label_set. Removing ENV matches case-insensitively, and
+      repeating label remove env is an idempotent no-op. Under NP-WRITES-007 and NP-WRITES-008,
+      each command appends exactly one operation attached to the winning end of the env label
+      slot.
+
+  - id: label-set-after-remove-attaches-to-label-remove
+    summary: "label set on a key whose label was removed appends one label_set whose causal_parent is the label_remove that removed it."
+    illustrates:
+      - NP-CMD-LABEL-001
+      - NP-CMD-LABEL-002
+      - NP-WRITES-007
+      - NP-WRITES-008
+      - NPB1-MODEL-004
+      - NPB1-REDUCE-004
+    given:
+      cwd: "/work/repo"
+      workspace:
+        prefix: "FOO"
+        state:
+          tickets:
+            - { ticket_id: "FOO-aaaaaa", title: "Labeled", labels: { env: "prod" } }
+    when:
+      invocations:
+        - { cli: nit, argv: [label, remove, env, --ticket, FOO-aaaaaa, --author, alice] }
+        - { cli: nit, argv: [label, set, "env:staging", --ticket, FOO-aaaaaa, --author, alice] }
+        - { cli: nit, argv: [ticket, show, FOO-aaaaaa] }
+    then:
+      outcomes:
+        - exit_status: 0
+          stderr_empty: true
+          stdout_json: { subset_object: {} }
+          observable_workspace:
+            appended_operations:
+              - { op_type: "label_remove", ticket_id: "FOO-aaaaaa", causal_parent: "winning end of the env label slot (the label_set that wrote env:prod)", payload: { key: "env" } }
+        - exit_status: 0
+          stderr_empty: true
+          stdout_json: { subset_object: {} }
+          observable_workspace:
+            appended_operations:
+              - { op_type: "label_set", ticket_id: "FOO-aaaaaa", causal_parent: "winning end of the env label slot (the label_remove appended by the first invocation)", payload: { key: "env", value: "staging" } }
+        - exit_status: 0
+          stderr_empty: true
+          stdout_json:
+            subset_object:
+              ticket_id: "FOO-aaaaaa"
+              labels: { env: "staging" }
+    because: >
+      Under NP-WRITES-007, NP-WRITES-008, and NPB1-MODEL-004, every write to the env label slot
+      attaches to the slot's winning end. After label remove, that end is the label_remove, so
+      label set appends exactly one label_set as its child rather than attaching to
+      ticket_create, and the label is present with value staging (NPB1-REDUCE-004).
+
+  - id: label-propagate-and-list-sorting
+    summary: "label propagate copies the parent's stored key:value to non-matching descendants while skipping matching key-case variants, and label list aggregates and sorts keys and values deterministically."
+    illustrates:
+      - NP-CMD-LABEL-003
+      - NP-CMD-LABEL-004
+      - NP-TYPES-010
+      - NP-NIT-012
+    given:
+      cwd: "/work/repo"
+      workspace:
+        prefix: "FOO"
+        state:
+          tickets:
+            - { ticket_id: "FOO-aaaaaa", title: "Parent", labels: { Env: "prod", area: "api" } }
+            - { ticket_id: "FOO-bbbbbb", title: "Already matches", parent: "FOO-aaaaaa", labels: { env: "prod" } }
+            - { ticket_id: "FOO-cccccc", title: "Needs update", parent: "FOO-aaaaaa", labels: { env: "dev" } }
+            - { ticket_id: "FOO-dddddd", title: "Extra dev", state: "deferred", labels: { env: "dev" } }
+    when:
+      invocations:
+        - { cli: nit, argv: [label, propagate, env, --ticket, FOO-aaaaaa, --author, alice] }
+        - { cli: nit, argv: [label, list] }
+    then:
+      outcomes:
+        - exit_status: 0
+          stderr_empty: true
+          stdout_json:
+            subset_object:
+              updated_ids: ["FOO-cccccc"]
+              skipped_ids: ["FOO-bbbbbb"]
+        - exit_status: 0
+          stderr_empty: true
+          stdout_json:
+            items_include:
+              - key: "area"
+                values:
+                  - { value: "api", total: 1, open: 1, deferred: 0, closed: 0 }
+              - key: "env"
+                values:
+                  - { value: "prod", total: 3, open: 3, deferred: 0, closed: 0 }
+                  - { value: "dev", total: 1, open: 0, deferred: 1, closed: 0 }
+    because: >
+      Under NP-CMD-LABEL-003, FOO-bbbbbb already matches Env:prod under ASCII case-insensitive
+      key matching and exact value matching, so it is skipped while FOO-cccccc is updated.
+      Under NP-CMD-LABEL-004, label list orders lowercase ASCII keys ascending ("area" before
+      "env", alongside any implementation-defined virtual np-* labels) and orders each key's
+      values by total descending ("prod" with 3 before "dev" with 1).
+
+  - id: comment-add-on-closed-and-search-not-found-scope
+    summary: "comment add succeeds on closed tickets without a claim, whereas comment search fails with not_found (exit 3) when --parent is deleted or missing."
+    illustrates:
+      - NP-CMD-COMMENT-001
+      - NP-CMD-COMMENT-003
+      - NP-CLAIMS-004
+      - NP-NIT-005
+      - NP-NIT-006
+      - NP-NIT-012
+    given:
+      cwd: "/work/repo"
+      workspace:
+        prefix: "FOO"
+        state:
+          tickets:
+            - { ticket_id: "FOO-aaaaaa", title: "Closed ticket", state: "closed" }
+      stdin:
+        utf8: '{"body":"Post-close audit note"}'
+    when:
+      invocations:
+        - { cli: nit, argv: [comment, add, --ticket, FOO-aaaaaa, --author, alice] }
+        - { cli: nit, argv: [comment, search, audit, --parent, FOO-zzzzzz] }
+    then:
+      outcomes:
+        - exit_status: 0
+          stderr_empty: true
+          stdout_json:
+            required_non_empty_strings: [comment_id, created_at]
+        - exit_status: 3
+          stdout_empty: true
+          stderr_json:
+            category: "not_found"
+            exit_code: 3
+            context: { ticket_id: "FOO-zzzzzz" }
+    because: >
+      Under NP-CMD-COMMENT-001 and NP-CLAIMS-004, closed tickets accept comments without claims.
+      Under NP-CMD-COMMENT-003, --parent acts as an explicit resource scope and fails with
+      not_found (exit 3) and context.ticket_id when missing.
+
+  - id: comment-show-verbatim-and-not-found
+    summary: "comment show reads a comment verbatim with owning ticket_id and omits claim_token, failing with not_found (exit 3) when absent."
+    illustrates:
+      - NP-CMD-COMMENT-002
+      - NP-CLAIMS-006
+      - NP-NIT-005
+      - NP-NIT-006
+      - NP-NIT-012
+    given:
+      cwd: "/work/repo"
+      workspace:
+        prefix: "FOO"
+        state:
+          tickets:
+            - ticket_id: "FOO-aaaaaa"
+              title: "With comment"
+              comments:
+                - { comment_id: "FOO-aaaaaa-c111111", author: "alice", body: "Line 1\nLine 2", wall_time_ms: 1700000001000 }
+        claims:
+          "FOO-aaaaaa": { claim_author: "alice", claimed_at: "2026-12-01T09:00:00.000Z", claim_token: "tok-secret" }
+    when:
+      invocations:
+        - { cli: nit, argv: [comment, show, FOO-aaaaaa-c111111] }
+        - { cli: nit, argv: [comment, show, FOO-aaaaaa-c999999] }
+    then:
+      outcomes:
+        - exit_status: 0
+          stderr_empty: true
+          stdout_json:
+            must_not_contain_substring: "tok-secret"
+            must_not_leak_claim_token: true
+            subset_object:
+              ticket_id: "FOO-aaaaaa"
+              comment:
+                comment_id: "FOO-aaaaaa-c111111"
+                author: "alice"
+                body: "Line 1\nLine 2"
+                created_at: "2023-11-14T22:13:21.000Z"
+        - exit_status: 3
+          stdout_empty: true
+          stderr_json:
+            category: "not_found"
+            exit_code: 3
+            context: { comment_id: "FOO-aaaaaa-c999999" }
+    because: >
+      Under NP-CMD-COMMENT-002 and NP-CLAIMS-006, comment show returns the verbatim comment
+      without leaking claim_token, and reports not_found (exit 3) with context.comment_id
+      when the comment does not exist.
+
+  - id: comment-search-structural-filters-and-implementation-defined-matching
+    summary: "comment search combines --ticket and --comment-author structural filters under AND semantics (matching --comment-author ASCII case-insensitively) and returns matching comments with implementation-defined text matching."
+    illustrates:
+      - NP-CMD-COMMENT-003
+      - NP-TYPES-010
+      - NP-NIT-012
+    given:
+      cwd: "/work/repo"
+      workspace:
+        prefix: "FOO"
+        state:
+          tickets:
+            - ticket_id: "FOO-aaaaaa"
+              title: "Auth work"
+              comments:
+                - { comment_id: "FOO-aaaaaa-c111111", author: "agent-beta", body: "Verified token rotation", wall_time_ms: 1700000001000 }
+                - { comment_id: "FOO-aaaaaa-c222222", author: "carol", body: "Assigned token review", wall_time_ms: 1700000002000 }
+                - { comment_id: "FOO-aaaaaa-c333333", author: "agent-beta", body: "Other unrelated note", wall_time_ms: 1700000003000 }
+            - ticket_id: "FOO-bbbbbb"
+              title: "Unscoped ticket"
+              comments:
+                - { comment_id: "FOO-bbbbbb-c444444", author: "agent-beta", body: "Verified token rotation out of scope", wall_time_ms: 1700000004000 }
+    when:
+      cli: nit
+      argv: [comment, search, token, --ticket, FOO-aaaaaa, --comment-author, AGENT-BETA]
+    then:
+      exit_status: 0
+      stderr_empty: true
+      stdout_json:
+        items_include:
+          - ticket_id: "FOO-aaaaaa"
+            comment: { comment_id: "FOO-aaaaaa-c111111", author: "agent-beta", body: "Verified token rotation", created_at: "2023-11-14T22:13:21.000Z" }
+        excludes_comment_ids: ["FOO-aaaaaa-c222222", "FOO-bbbbbb-c444444"]
+    because: >
+      Under NP-CMD-COMMENT-003 and NP-TYPES-010, --comment-author AGENT-BETA matches agent-beta
+      ASCII case-insensitively and combines with --ticket FOO-aaaaaa under AND semantics, excluding
+      carol's comment FOO-aaaaaa-c222222 and out-of-scope FOO-bbbbbb-c444444 while matching
+      FOO-aaaaaa-c111111; exact text matching and relevance ranking depend on the implementation's
+      search algorithm.

@@ -1,0 +1,510 @@
+metadata:
+  version: "1.0.0"
+  version_date: "2026-12-13"
+  status: "Approved"
+  specification:
+    title: "Nitpicking CLI (`nitpicking` and `nit`) — Specification"
+    locations:
+      - "specs/cli/SPEC.md"
+    version: "1.0.0"
+    version_date: "2026-12-13"
+
+examples:
+  - id: ticket-create-claim-atomic-and-closed-rejected
+    summary: "nit ticket create --claim atomically creates the ticket and returns claim_token, while state 'closed' is rejected with exit 2."
+    illustrates:
+      - NP-CMD-TICKET-001
+      - NP-CMD-TICKET-002
+      - NP-WRITES-002
+      - NP-CLAIMS-006
+    given:
+      cwd: "/work/repo"
+      workspace:
+        prefix: "FOO"
+        state:
+          tickets: []
+    when:
+      invocations:
+        - cli: nit
+          argv: [ticket, create, --claim, --author, agent-1]
+          stdin: { utf8: '{"title":"Implement parser","labels":{"kind":"feat","area":"cli"}}' }
+        - cli: nit
+          argv: [ticket, create, --author, agent-1]
+          stdin: { utf8: '{"title":"Already done","state":"closed"}' }
+    then:
+      outcomes:
+        - exit_status: 0
+          stderr_empty: true
+          stdout_json:
+            required_non_empty_strings: [ticket_id, created_at, claim_author, claim_token, claimed_at]
+          observable_workspace:
+            appended_operations:
+              - { op_type: "ticket_create", causal_parent: null }
+              - { op_type: "label_set", causal_parent: "new ticket_create", payload: { key: "area", value: "cli" } }
+              - { op_type: "label_set", causal_parent: "new ticket_create", payload: { key: "kind", value: "feat" } }
+        - exit_status: 2
+          stdout_empty: true
+          stderr_json:
+            category: "validation_error"
+            exit_code: 2
+    because: >
+      Under NP-CMD-TICKET-002 and NP-WRITES-002, ticket create --claim emits ticket_create
+      followed by one label_set per supplied label (sibling label_set order is
+      implementation-defined) and atomically acquires a local claim, returning at minimum
+      the 5-field receipt (NP-NIT-012). Under NP-CMD-TICKET-001, creating a ticket directly in
+      state "closed" is rejected with validation_error (exit 2).
+
+  - id: ticket-show-closed-20-field-and-include-comments
+    summary: "nit ticket show emits at minimum the 20-field <Ticket> floor with 4-field comment summaries by default (omitting body) and 5-field comments with --include-comments, while allowing additive fields and virtual np-* labels."
+    illustrates:
+      - NP-CMD-TICKET-003
+      - NP-NIT-008
+      - NP-NIT-012
+      - NP-CLAIMS-006
+    observation_note: >
+      Under NP-NIT-012, subset_object permits additive fields on <Ticket>, comment entries,
+      and labels (including virtual or durable np-* labels), while NP-NIT-008 requires
+      default comment summaries to omit the body key and NP-CLAIMS-006 requires omitting
+      claim_token.
+    given:
+      cwd: "/work/repo"
+      workspace:
+        prefix: "FOO"
+        state:
+          tickets:
+            - ticket_id: "FOO-a1b2c3"
+              title: "Show target"
+              state: "closed"
+              closing_reason: "Completed"
+              comments:
+                - { comment_id: "FOO-a1b2c3-c111111", author: "bob", body: "Secret body", wall_time_ms: 1700000001000 }
+        claims:
+          "FOO-a1b2c3": { claim_author: "alice", claimed_at: "2026-12-01T09:00:00.000Z", claim_token: "tok-secret" }
+    when:
+      invocations:
+        - { cli: nit, argv: [ticket, show, FOO-a1b2c3] }
+        - { cli: nit, argv: [ticket, show, FOO-a1b2c3, --include-comments] }
+    then:
+      outcomes:
+        - exit_status: 0
+          stderr_empty: true
+          stdout_must_not_contain: ["tok-secret", "Secret body"]
+          stdout_json:
+            must_not_contain_substring: "tok-secret"
+            omits_keys: [claim_token]
+            subset_object:
+              ticket_id: "FOO-a1b2c3"
+              title: "Show target"
+              description: ""
+              acceptance_criteria: ""
+              priority: "P2"
+              state: "closed"
+              author: "fixture-author"
+              parent: null
+              labels: {}
+              created_at: "2023-11-14T22:13:20.000Z"
+              ready: false
+              reasons_not_ready: ["closed"]
+              claimed: true
+              claim_author: "alice"
+              claimed_at: "2026-12-01T09:00:00.000Z"
+              blocked_by: []
+              blocks: []
+              related_to: []
+              comments:
+                - { comment_id: "FOO-a1b2c3-c111111", author: "bob", created_at: "2023-11-14T22:13:21.000Z", possibly_diverged_slots: [] }
+              child_count: 0
+        - exit_status: 0
+          stderr_empty: true
+          stdout_json:
+            must_not_contain_substring: "tok-secret"
+            subset_object:
+              comments:
+                - { comment_id: "FOO-a1b2c3-c111111", author: "bob", body: "Secret body", created_at: "2023-11-14T22:13:21.000Z", possibly_diverged_slots: [] }
+    because: >
+      Under NP-CMD-TICKET-003, NP-NIT-008, and NP-NIT-012, ticket show exposes at minimum the
+      20 documented <Ticket> fields (permitting additive fields and virtual np-* labels),
+      omits claim_token while exposing non-secret claim metadata, and omits comment bodies
+      unless --include-comments is set.
+
+  - id: ticket-update-per-field-emission-clearing-and-noop
+    summary: "ticket update emits one field_update per changed field, clears nullable fields, rejects null title, and emits zero ops on no-op."
+    illustrates:
+      - NP-CMD-TICKET-004
+      - NP-CMD-TICKET-005
+      - NP-WRITES-002
+      - NP-WRITES-012
+      - NP-CLAIMS-001
+      - NP-CLAIMS-002
+      - NP-CLAIMS-003
+      - NP-CLAIMS-004
+    given:
+      cwd: "/work/repo"
+      workspace:
+        prefix: "FOO"
+        state:
+          tickets:
+            - ticket_id: "FOO-aaaaaa"
+              title: "Old title"
+              description: "Old desc"
+              acceptance_criteria: "Old AC"
+              priority: "P2"
+        claims:
+          "FOO-aaaaaa": { claim_author: "bob", claimed_at: "2026-12-01T09:00:00.000Z" }
+    when:
+      invocations:
+        - cli: nit
+          argv: [ticket, update, FOO-aaaaaa, --author, alice]
+          stdin: { utf8: '{"priority":"P1","title":"New title","description":null}' }
+        - cli: nit
+          argv: [ticket, update, FOO-aaaaaa, --author, alice]
+          stdin: { utf8: '{"acceptance_criteria":""}' }
+        - cli: nit
+          argv: [ticket, update, FOO-aaaaaa, --author, alice]
+          stdin: { utf8: '{"title":null}' }
+        - cli: nit
+          argv: [ticket, update, FOO-aaaaaa, --author, alice]
+          stdin: { utf8: '{"parent":""}' }
+        - cli: nit
+          argv: [ticket, update, FOO-aaaaaa, --author, alice]
+          stdin: { utf8: '{"title":"New title","priority":"P1"}' }
+    then:
+      outcomes:
+        - exit_status: 0
+          stderr_empty: true
+          stdout_json:
+            subset_object: {}
+          observable_workspace:
+            appended_operations:
+              - { op_type: "field_update", causal_parent: "current winning title operation", payload: { field: "title", value: "New title" } }
+              - { op_type: "field_update", causal_parent: "current winning description operation", payload: { field: "description", value: "" } }
+              - { op_type: "field_update", causal_parent: "current winning priority operation", payload: { field: "priority", value: "P1" } }
+        - exit_status: 0
+          stderr_empty: true
+          stdout_json: { subset_object: {} }
+          observable_workspace:
+            appended_operations:
+              - { op_type: "field_update", causal_parent: "current winning acceptance_criteria operation", payload: { field: "acceptance_criteria", value: "" } }
+        - exit_status: 2
+          stdout_empty: true
+          stderr_json: { category: "validation_error", exit_code: 2 }
+        - exit_status: 2
+          stdout_empty: true
+          stderr_json: { category: "validation_error", exit_code: 2 }
+        - exit_status: 0
+          stderr_empty: true
+          stdout_json: { subset_object: {} }
+          observable_workspace:
+            appended_operations: []
+    because: >
+      Under NP-CMD-TICKET-004–005 and NP-CLAIMS-001–004, claimed tickets update without a claim token,
+      and NP-WRITES-002 emits one field_update per changed field (sibling field_update
+      order is implementation-defined). Both null and "" clear description/acceptance_criteria,
+      whereas null title and "" parent fail with validation_error (exit 2), and an unchanged
+      patch emits zero operations (NP-WRITES-012).
+
+  - id: ticket-history-operation-stamp-order-and-no-claims
+    summary: "ticket history lists durable operations in 4-tuple stamp order, projects incoming relationships, and excludes all local claim events."
+    illustrates:
+      - NP-CMD-TICKET-008
+      - NPB1-REDUCE-006
+      - NP-CLAIMS-005
+      - NP-NITPICKING-008
+    given:
+      cwd: "/work/repo"
+      workspace:
+        prefix: "FOO"
+        operations:
+          - { op_id: "op-1", causal_parent: null, replica_id: "rep-fixture-000000000001", hlc: { physical_ms: 1700000000000, logical_counter: 0 }, wall_time_ms: 1700000000000, author: "alice", ticket_id: "FOO-aaaaaa", op_type: "ticket_create", payload: { title: "A", description: "", acceptance_criteria: "", priority: "P2", state: "open", parent: null } }
+          - { op_id: "op-2", causal_parent: null, replica_id: "rep-fixture-000000000001", hlc: { physical_ms: 1700000000001, logical_counter: 0 }, wall_time_ms: 1700000000001, author: "alice", ticket_id: "FOO-bbbbbb", op_type: "ticket_create", payload: { title: "B", description: "", acceptance_criteria: "", priority: "P2", state: "open", parent: null } }
+          - { op_id: "op-3", causal_parent: null, replica_id: "rep-fixture-000000000001", hlc: { physical_ms: 1700000001000, logical_counter: 0 }, wall_time_ms: 1700000001000, author: "bob", endpoints: ["FOO-aaaaaa", "FOO-bbbbbb"], op_type: "blocking_set", payload: { direction: "b_blocked_by_a" } }
+        claims:
+          "FOO-aaaaaa": { claim_author: "alice", claimed_at: "2026-12-01T09:00:00.000Z" }
+    when:
+      invocations:
+        - { cli: nit, argv: [ticket, history, FOO-aaaaaa] }
+        - { cli: nitpicking, argv: [ticket, history, FOO-aaaaaa] }
+    then:
+      outcomes:
+        - exit_status: 0
+          stderr_empty: true
+          stdout_json:
+            ordered_items:
+              - { op_id: "op-1", op_type: "ticket_create", author: "alice", wall_time: "2023-11-14T22:13:20.000Z", payload: { title: "A", description: "", acceptance_criteria: "", priority: "P2", state: "open", parent: null } }
+              - { op_id: "op-3", op_type: "blocking_set", author: "bob", wall_time: "2023-11-14T22:13:21.000Z", payload: { target_id: "FOO-bbbbbb", direction: "blocks" } }
+        - exit_status: 0
+          stderr_empty: true
+          stdout_contains: "FOO-bbbbbb"
+          stdout_reports:
+            - "ticket creation by alice at 2023-11-14T22:13:20.000Z with title A and priority P2"
+            - "blocking relationship update by bob at 2023-11-14T22:13:21.000Z showing blocks peer FOO-bbbbbb"
+            - "no local claim events shown"
+    because: >
+      Under NP-CMD-TICKET-008 and NPB1-REDUCE-006 item 2, pair-scoped blocking_set operations
+      involving FOO-aaaaaa project from FOO-aaaaaa's perspective as direction "blocks" targeting
+      FOO-bbbbbb, and local claims never appear in history.
+      In nitpicking (NP-NITPICKING-008), presentation and whether op_id appears by default or
+      on request are implementation-defined while displayed ticket IDs use canonical form.
+
+
+  - id: ticket-history-branch-dismiss-entry-and-unchanged-value
+    summary: "ticket history lists a branch_dismiss operation as an ordinary entry naming the dismissed operation, and the dismissal leaves the label's value unchanged."
+    illustrates:
+      - NP-CMD-TICKET-008
+      - NP-CMD-TICKET-003
+      - NPB1-MODEL-004
+      - NPB1-REDUCE-004
+      - NPB1-REDUCE-006
+      - NPB1-REDUCE-008
+    observation_note: "No command emits branch_dismiss, so the workspace reaches this state only through bundle restore or bundle merge (see Post-Merge and Externally Imported States in specs/EXAMPLES.md); construct via bundle restore/merge or direct fixture setup."
+    given:
+      cwd: "/work/repo"
+      workspace:
+        prefix: "FOO"
+        operations:
+          - { op_id: "op-1", causal_parent: null, replica_id: "rep-fixture-000000000001", hlc: { physical_ms: 1700000000000, logical_counter: 0 }, wall_time_ms: 1700000000000, author: "alice", ticket_id: "FOO-aaaaaa", op_type: "ticket_create", payload: { title: "Reviewed conflict", description: "", acceptance_criteria: "", priority: "P2", state: "open", parent: null } }
+          - { op_id: "op-3", causal_parent: "op-1", replica_id: "rep-fixture-000000000002", hlc: { physical_ms: 1700000000500, logical_counter: 0 }, wall_time_ms: 1700000000500, author: "bob", ticket_id: "FOO-aaaaaa", op_type: "label_set", payload: { key: "env", value: "staging" } }
+          - { op_id: "op-2", causal_parent: "op-1", replica_id: "rep-fixture-000000000001", hlc: { physical_ms: 1700000001000, logical_counter: 0 }, wall_time_ms: 1700000001000, author: "alice", ticket_id: "FOO-aaaaaa", op_type: "label_set", payload: { key: "env", value: "prod" } }
+          - { op_id: "op-4", causal_parent: "op-3", replica_id: "rep-fixture-000000000001", hlc: { physical_ms: 1700000003000, logical_counter: 0 }, wall_time_ms: 1700000003000, author: "carol", op_type: "branch_dismiss", payload: {} }
+    when:
+      invocations:
+        - { cli: nit, argv: [ticket, history, FOO-aaaaaa] }
+        - { cli: nitpicking, argv: [ticket, history, FOO-aaaaaa] }
+        - { cli: nit, argv: [ticket, show, FOO-aaaaaa] }
+    then:
+      outcomes:
+        - exit_status: 0
+          stderr_empty: true
+          stdout_json:
+            ordered_items:
+              - { op_id: "op-1", op_type: "ticket_create", author: "alice", wall_time: "2023-11-14T22:13:20.000Z" }
+              - { op_id: "op-3", op_type: "label_set", author: "bob", wall_time: "2023-11-14T22:13:20.500Z", payload: { key: "env", value: "staging" } }
+              - { op_id: "op-2", op_type: "label_set", author: "alice", wall_time: "2023-11-14T22:13:21.000Z", payload: { key: "env", value: "prod" } }
+              - { op_id: "op-4", op_type: "branch_dismiss", author: "carol", wall_time: "2023-11-14T22:13:23.000Z", payload: { dismissed_op_id: "op-3" } }
+        - exit_status: 0
+          stderr_empty: true
+          stdout_reports:
+            - "ticket creation by alice at 2023-11-14T22:13:20.000Z"
+            - "label env set to staging by bob at 2023-11-14T22:13:20.500Z"
+            - "label env set to prod by alice at 2023-11-14T22:13:21.000Z"
+            - "dismissal by carol at 2023-11-14T22:13:23.000Z of the operation that set env to staging"
+        - exit_status: 0
+          stderr_empty: true
+          stdout_json:
+            subset_object:
+              ticket_id: "FOO-aaaaaa"
+              labels: { env: "prod" }
+    because: >
+      Under NPB1-MODEL-004, op-2 and op-3 are competing children of op-1 for the env label slot;
+      op-2 carries the greater 4-tuple operation stamp, so env is prod (NPB1-REDUCE-004) and
+      op-3 is a losing end. op-4 is a branch_dismiss naming op-3 as causal_parent: under
+      NPB1-REDUCE-008 it marks that end as dismissed and changes no value. Under
+      NP-CMD-TICKET-008 and NPB1-REDUCE-006 item 2, history lists all four operations in
+      4-tuple stamp order, and the branch_dismiss entry carries its author, its wall_time, and
+      dismissed_op_id "op-3". In nitpicking, wording and layout are implementation-defined.
+
+  - id: ticket-progress-descendant-counts-and-closed-boolean
+    summary: "ticket progress counts non-deleted descendants by state and sets descendants_closed true iff total > 0 and open == 0 and deferred == 0."
+    illustrates:
+      - NP-CMD-TICKET-009
+      - NP-HIERARCHY-001
+    given:
+      cwd: "/work/repo"
+      workspace:
+        prefix: "FOO"
+        state:
+          tickets:
+            - { ticket_id: "FOO-aaaaaa", title: "Parent", state: "open" }
+            - { ticket_id: "FOO-bbbbbb", title: "Child 1", state: "closed", parent: "FOO-aaaaaa" }
+            - { ticket_id: "FOO-cccccc", title: "Grandchild", state: "closed", parent: "FOO-bbbbbb" }
+    when:
+      cli: nit
+      argv: [ticket, progress, FOO-aaaaaa]
+    then:
+      exit_status: 0
+      stderr_empty: true
+      stdout_json:
+        subset_object:
+          ticket_id: "FOO-aaaaaa"
+          open: 0
+          deferred: 0
+          closed: 2
+          total: 2
+          descendants_closed: true
+    because: >
+      Under NP-CMD-TICKET-009, both closed descendants are counted across the subtree, yielding
+      total: 2 and descendants_closed: true.
+
+  - id: ticket-hierarchy-depth-subtree-cycle-and-unanchored-parent
+    summary: "Local parent mutations enforce depth(parent) + subtree_height(ticket) <= 5, reject parent cycles, and reject unanchored parents with undefined depth."
+    illustrates:
+      - NP-HIERARCHY-004
+      - NP-HIERARCHY-003
+      - NP-CMD-TICKET-004
+      - NP-CMD-TICKET-005
+    given:
+      cwd: "/work/repo"
+      workspace:
+        prefix: "FOO"
+        operations:
+          - { op_id: "op-1", causal_parent: null, replica_id: "rep-fixture-000000000001", hlc: { physical_ms: 1700000000000, logical_counter: 0 }, wall_time_ms: 1700000000000, author: "alice", ticket_id: "FOO-aaaaaa", op_type: "ticket_create", payload: { title: "D1", description: "", acceptance_criteria: "", priority: "P2", state: "open", parent: null } }
+          - { op_id: "op-2", causal_parent: null, replica_id: "rep-fixture-000000000001", hlc: { physical_ms: 1700000000001, logical_counter: 0 }, wall_time_ms: 1700000000001, author: "alice", ticket_id: "FOO-bbbbbb", op_type: "ticket_create", payload: { title: "D2", description: "", acceptance_criteria: "", priority: "P2", state: "open", parent: "FOO-aaaaaa" } }
+          - { op_id: "op-3", causal_parent: null, replica_id: "rep-fixture-000000000001", hlc: { physical_ms: 1700000000002, logical_counter: 0 }, wall_time_ms: 1700000000002, author: "alice", ticket_id: "FOO-cccccc", op_type: "ticket_create", payload: { title: "D3", description: "", acceptance_criteria: "", priority: "P2", state: "open", parent: "FOO-bbbbbb" } }
+          - { op_id: "op-4", causal_parent: null, replica_id: "rep-fixture-000000000001", hlc: { physical_ms: 1700000000003, logical_counter: 0 }, wall_time_ms: 1700000000003, author: "alice", ticket_id: "FOO-dddddd", op_type: "ticket_create", payload: { title: "D4", description: "", acceptance_criteria: "", priority: "P2", state: "open", parent: "FOO-cccccc" } }
+          - { op_id: "op-5", causal_parent: null, replica_id: "rep-fixture-000000000001", hlc: { physical_ms: 1700000000004, logical_counter: 0 }, wall_time_ms: 1700000000004, author: "alice", ticket_id: "FOO-eeeeee", op_type: "ticket_create", payload: { title: "Subtree root", description: "", acceptance_criteria: "", priority: "P2", state: "open", parent: null } }
+          - { op_id: "op-6", causal_parent: null, replica_id: "rep-fixture-000000000001", hlc: { physical_ms: 1700000000005, logical_counter: 0 }, wall_time_ms: 1700000000005, author: "alice", ticket_id: "FOO-ffffff", op_type: "ticket_create", payload: { title: "Subtree leaf", description: "", acceptance_criteria: "", priority: "P2", state: "open", parent: "FOO-eeeeee" } }
+          - { op_id: "op-7", causal_parent: null, replica_id: "rep-fixture-000000000001", hlc: { physical_ms: 1700000000006, logical_counter: 0 }, wall_time_ms: 1700000000006, author: "alice", ticket_id: "FOO-111111", op_type: "ticket_create", payload: { title: "Unanchored", description: "", acceptance_criteria: "", priority: "P2", state: "open", parent: "FOO-zzzzzz" } }
+    when:
+      invocations:
+        - cli: nit
+          argv: [ticket, update, FOO-eeeeee, --author, alice]
+          stdin: { utf8: '{"parent":"FOO-dddddd"}' }
+        - cli: nit
+          argv: [ticket, update, FOO-aaaaaa, --author, alice]
+          stdin: { utf8: '{"parent":"FOO-cccccc"}' }
+        - cli: nit
+          argv: [ticket, create, --author, alice]
+          stdin: { utf8: '{"title":"Child of unanchored","parent":"FOO-111111"}' }
+    then:
+      outcomes:
+        - exit_status: 2
+          stdout_empty: true
+          stderr_json: { category: "validation_error", exit_code: 2 }
+        - exit_status: 2
+          stdout_empty: true
+          stderr_json: { category: "validation_error", exit_code: 2 }
+        - exit_status: 2
+          stdout_empty: true
+          stderr_json: { category: "validation_error", exit_code: 2 }
+    because: >
+      Under NP-HIERARCHY-004, reparenting FOO-eeeeee (subtree_height 2) under FOO-dddddd
+      (depth 4) would push FOO-ffffff to depth 6 (> 5); reparenting FOO-aaaaaa under its
+      descendant FOO-cccccc would create a cycle; and FOO-111111 has undefined depth due
+      to its dangling parent. All three fail with validation_error (exit 2).
+
+  - id: ticket-parent-rejects-closed-ancestor-accepts-deferred
+    summary: "ticket create and ticket update reject a closed parent or a parent with a closed ancestor (validation_error, exit 2), while accepting a deferred parent whose open child reports ancestor_deferred."
+    illustrates:
+      - NP-HIERARCHY-004
+      - NP-CMD-TICKET-001
+      - NP-CMD-TICKET-004
+      - NP-CMD-TICKET-005
+      - NP-READINESS-003
+      - NP-NIT-006
+    given:
+      cwd: "/work/repo"
+      workspace:
+        prefix: "FOO"
+        state:
+          tickets:
+            - { ticket_id: "FOO-aaaaaa", title: "Closed root", state: "closed" }
+            - { ticket_id: "FOO-bbbbbb", title: "Open child under closed root", state: "open", parent: "FOO-aaaaaa" }
+            - { ticket_id: "FOO-cccccc", title: "Deferred root", state: "deferred" }
+            - { ticket_id: "FOO-dddddd", title: "Standalone open", state: "open" }
+    when:
+      invocations:
+        - cli: nit
+          argv: [ticket, create, --author, alice]
+          stdin: { utf8: '{"title":"Under closed parent","parent":"FOO-aaaaaa"}' }
+        - cli: nit
+          argv: [ticket, create, --author, alice]
+          stdin: { utf8: '{"title":"Deferred under closed ancestor","state":"deferred","parent":"FOO-bbbbbb"}' }
+        - cli: nit
+          argv: [ticket, update, FOO-dddddd, --author, alice]
+          stdin: { utf8: '{"parent":"FOO-bbbbbb"}' }
+        - cli: nit
+          argv: [ticket, update, FOO-dddddd, --author, alice]
+          stdin: { utf8: '{"parent":"FOO-cccccc"}' }
+        - { cli: nit, argv: [ticket, show, FOO-dddddd] }
+    then:
+      outcomes:
+        - exit_status: 2
+          stdout_empty: true
+          stderr_json: { category: "validation_error", exit_code: 2 }
+        - exit_status: 2
+          stdout_empty: true
+          stderr_json: { category: "validation_error", exit_code: 2 }
+        - exit_status: 2
+          stdout_empty: true
+          stderr_json: { category: "validation_error", exit_code: 2 }
+        - exit_status: 0
+          stderr_empty: true
+          stdout_json: { subset_object: {} }
+        - exit_status: 0
+          stderr_empty: true
+          stdout_json:
+            subset_object:
+              ticket_id: "FOO-dddddd"
+              parent: "FOO-cccccc"
+              ready: false
+              reasons_not_ready: ["ancestor_deferred"]
+    because: >
+      Under NP-HIERARCHY-004 item 5, local parent mutations unconditionally reject a closed
+      parent or a parent with any closed ancestor (validation_error, exit 2) regardless
+      of child state, while allowing attachment under a deferred parent (causing the open
+      child to report ancestor_deferred in reasons_not_ready per NP-READINESS-003).
+
+  - id: ticket-show-reasons-not-ready-ancestor-anomalies
+    summary: "ticket show surfaces ancestor_closed, ancestor_missing, and ancestor_cycle in reasons_not_ready for open tickets under closed, deleted, or cyclic ancestors."
+    illustrates:
+      - NP-READINESS-003
+      - NP-HIERARCHY-001
+      - NP-HIERARCHY-002
+      - NP-CMD-TICKET-003
+      - NP-WRITES-002
+    observation_note: >
+      This fixture represents a post-merge workspace state across two replicas (rep-1 and
+      rep-2): FOO-aaaaaa was closed on rep-1 (emitting state_set and an ordinary comment_add
+      with matching wall_time_ms per NP-CMD-STATE-007 and NP-WRITES-002) concurrently with
+      FOO-bbbbbb being attached on rep-2; FOO-zzzzzz was deleted concurrently with
+      FOO-cccccc attaching to it; and FOO-dddddd/FOO-eeeeee formed a post-merge parent cycle.
+    given:
+      cwd: "/work/repo"
+      workspace:
+        prefix: "FOO"
+        operations:
+          - { op_id: "op-1", causal_parent: null, replica_id: "rep-fixture-000000000001", hlc: { physical_ms: 1700000000000, logical_counter: 0 }, wall_time_ms: 1700000000000, author: "alice", ticket_id: "FOO-aaaaaa", op_type: "ticket_create", payload: { title: "Closed parent", description: "", acceptance_criteria: "", priority: "P2", state: "open", parent: null } }
+          - { op_id: "op-2", causal_parent: null, replica_id: "rep-fixture-000000000002", hlc: { physical_ms: 1700000000001, logical_counter: 0 }, wall_time_ms: 1700000000001, author: "bob", ticket_id: "FOO-bbbbbb", op_type: "ticket_create", payload: { title: "Under closed", description: "", acceptance_criteria: "", priority: "P2", state: "open", parent: "FOO-aaaaaa" } }
+          - { op_id: "op-3", causal_parent: "op-1", replica_id: "rep-fixture-000000000001", hlc: { physical_ms: 1700000000002, logical_counter: 0 }, wall_time_ms: 1700000000002, author: "alice", ticket_id: "FOO-aaaaaa", op_type: "state_set", payload: { state: "closed" } }
+          - { op_id: "op-4", causal_parent: "op-1", replica_id: "rep-fixture-000000000001", hlc: { physical_ms: 1700000000002, logical_counter: 1 }, wall_time_ms: 1700000000002, author: "alice", ticket_id: "FOO-aaaaaa", op_type: "comment_add", payload: { comment_id: "FOO-aaaaaa-c111111", body: "Closed", observed_slot_ops: ["op-3"] } }
+          - { op_id: "op-5", causal_parent: null, replica_id: "rep-fixture-000000000001", hlc: { physical_ms: 1700000000004, logical_counter: 0 }, wall_time_ms: 1700000000004, author: "alice", ticket_id: "FOO-zzzzzz", op_type: "ticket_create", payload: { title: "Soon deleted", description: "", acceptance_criteria: "", priority: "P2", state: "open", parent: null } }
+          - { op_id: "op-6", causal_parent: null, replica_id: "rep-fixture-000000000001", hlc: { physical_ms: 1700000000005, logical_counter: 0 }, wall_time_ms: 1700000000005, author: "alice", ticket_id: "FOO-cccccc", op_type: "ticket_create", payload: { title: "Under deleted", description: "", acceptance_criteria: "", priority: "P2", state: "open", parent: "FOO-zzzzzz" } }
+          - { op_id: "op-7", causal_parent: "op-5", replica_id: "rep-fixture-000000000002", hlc: { physical_ms: 1700000000006, logical_counter: 0 }, wall_time_ms: 1700000000006, author: "bob", ticket_id: "FOO-zzzzzz", op_type: "ticket_delete", payload: { observed_leaf_ops: ["op-5"] } }
+          - { op_id: "op-8", causal_parent: null, replica_id: "rep-fixture-000000000001", hlc: { physical_ms: 1700000000007, logical_counter: 0 }, wall_time_ms: 1700000000007, author: "alice", ticket_id: "FOO-dddddd", op_type: "ticket_create", payload: { title: "Cycle D", description: "", acceptance_criteria: "", priority: "P2", state: "open", parent: null } }
+          - { op_id: "op-9", causal_parent: null, replica_id: "rep-fixture-000000000001", hlc: { physical_ms: 1700000000008, logical_counter: 0 }, wall_time_ms: 1700000000008, author: "alice", ticket_id: "FOO-eeeeee", op_type: "ticket_create", payload: { title: "Cycle E", description: "", acceptance_criteria: "", priority: "P2", state: "open", parent: null } }
+          - { op_id: "op-10", causal_parent: "op-8", replica_id: "rep-fixture-000000000001", hlc: { physical_ms: 1700000000009, logical_counter: 0 }, wall_time_ms: 1700000000009, author: "alice", ticket_id: "FOO-dddddd", op_type: "field_update", payload: { field: "parent", value: "FOO-eeeeee" } }
+          - { op_id: "op-11", causal_parent: "op-9", replica_id: "rep-fixture-000000000002", hlc: { physical_ms: 1700000000010, logical_counter: 0 }, wall_time_ms: 1700000000010, author: "bob", ticket_id: "FOO-eeeeee", op_type: "field_update", payload: { field: "parent", value: "FOO-dddddd" } }
+          - { op_id: "op-12", causal_parent: null, replica_id: "rep-fixture-000000000001", hlc: { physical_ms: 1700000000011, logical_counter: 0 }, wall_time_ms: 1700000000011, author: "alice", ticket_id: "FOO-ffffff", op_type: "ticket_create", payload: { title: "Leaf under cycle", description: "", acceptance_criteria: "", priority: "P2", state: "open", parent: "FOO-dddddd" } }
+    when:
+      invocations:
+        - { cli: nit, argv: [ticket, show, FOO-bbbbbb] }
+        - { cli: nit, argv: [ticket, show, FOO-cccccc] }
+        - { cli: nit, argv: [ticket, show, FOO-ffffff] }
+    then:
+      outcomes:
+        - exit_status: 0
+          stderr_empty: true
+          stdout_json:
+            subset_object:
+              ticket_id: "FOO-bbbbbb"
+              ready: false
+              reasons_not_ready: ["ancestor_closed"]
+        - exit_status: 0
+          stderr_empty: true
+          stdout_json:
+            subset_object:
+              ticket_id: "FOO-cccccc"
+              ready: false
+              reasons_not_ready: ["ancestor_missing"]
+        - exit_status: 0
+          stderr_empty: true
+          stdout_json:
+            subset_object:
+              ticket_id: "FOO-ffffff"
+              ready: false
+              reasons_not_ready: ["ancestor_cycle"]
+    because: >
+      Under NP-READINESS-003, walking upward from FOO-bbbbbb stops at closed FOO-aaaaaa
+      (ancestor_closed), walking upward from FOO-cccccc hits deleted FOO-zzzzzz
+      (ancestor_missing), and walking upward from leaf FOO-ffffff enters the
+      FOO-dddddd <-> FOO-eeeeee parent cycle (ancestor_cycle).

@@ -1,0 +1,69 @@
+# Diagram 6: Alternatives (Undismissed Losing Ends) and Branch Dismissal
+scale = 0.84
+fontscale = 0.90
+arrowht = 0.085
+arrowwid = 0.06
+
+# ===== LEFT PANEL: Alternatives After a Merge =====
+H1: text "A. After the Merge: One Value, Two Alternatives" bold at (0in, 0in)
+
+C1: box "ticket_create" bold "PRJ-a1b2c3" small fit rad 7px \
+    fill 0xf3f4f6 color 0x4b5563 thick at (0in, -0.70in)
+
+P1: box "label_set  env:prod" bold "stamp 10  ★ WINNING END" small "(current value)" small fit rad 7px \
+    fill 0xeaf4ff color 0x1d4ed8 thick at (C1.x - 1.35in, C1.y - 1.30in)
+S1: box "label_set  env:staging" bold "stamp 5  (loses the fork)" small "not an end: it has children" small fit rad 7px \
+    fill 0xf3f4f6 color 0x6b7280 dashed at (C1.x + 1.35in, C1.y - 1.30in)
+
+Q1: box "label_set  env:qa" bold "stamp 20" small "LOSING END: alternative" small fit rad 7px \
+    fill 0xfff4e0 color 0xb45309 thick at (S1.x - 1.05in, S1.y - 1.35in)
+D1: box "label_set  env:dev" bold "stamp 30" small "LOSING END: alternative" small fit rad 7px \
+    fill 0xfff4e0 color 0xb45309 thick at (S1.x + 1.05in, S1.y - 1.35in)
+
+arrow from P1.n up 0.28in then right until even with C1.sw then to C1.sw color 0x1d4ed8
+arrow from S1.n up 0.28in then left until even with C1.se then to C1.se color 0x6b7280
+arrow from Q1.n up 0.28in then right until even with S1.sw then to S1.sw color 0xb45309
+arrow from D1.n up 0.28in then left until even with S1.se then to S1.se color 0xb45309
+
+Sum1: box "env slot is IN CONFLICT." bold \
+    "Value: prod.  Alternatives: qa, dev." small \
+    "staging was superseded on its own branch, so it is history." small \
+    fit rad 6px fill 0xfefce8 color 0xa16207 dashed \
+    at (0.35in, Q1.y - 2.10in)
+
+# Vertical divider
+line from (3.75in, 0.2in) to (3.75in, Sum1.s.y) color 0x9ca3af dotted
+
+# ===== RIGHT PANEL: After Review =====
+H2: text "B. After Review: Every Losing End Dismissed" bold at (7.15in, 0in)
+
+C2: box "ticket_create" bold "PRJ-a1b2c3" small fit rad 7px \
+    fill 0xf3f4f6 color 0x4b5563 thick at (H2.x, -0.70in)
+
+P2: box "label_set  env:prod" bold "stamp 10  ★ WINNING END" small "(current value)" small fit rad 7px \
+    fill 0xeaf4ff color 0x1d4ed8 thick at (C2.x - 1.35in, C2.y - 1.30in)
+S2: box "label_set  env:staging" bold "stamp 5  (loses the fork)" small fit rad 7px \
+    fill 0xf3f4f6 color 0x6b7280 dashed at (C2.x + 1.35in, C2.y - 1.30in)
+
+Q2: box "label_set  env:qa" bold "stamp 20" small "dismissed end" small fit rad 7px \
+    fill 0xf3f4f6 color 0x6b7280 dashed at (S2.x - 1.05in, S2.y - 1.35in)
+D2: box "label_set  env:dev" bold "stamp 30" small "dismissed end" small fit rad 7px \
+    fill 0xf3f4f6 color 0x6b7280 dashed at (S2.x + 1.05in, S2.y - 1.35in)
+
+MQ: box "branch_dismiss" bold "author: alice" small fit rad 7px \
+    fill 0xf1ecff color 0x6d28d9 thick at (Q2.x, Q2.y - 1.15in)
+MD: box "branch_dismiss" bold "author: alice" small fit rad 7px \
+    fill 0xf1ecff color 0x6d28d9 thick at (D2.x, D2.y - 1.15in)
+
+arrow from P2.n up 0.28in then right until even with C2.sw then to C2.sw color 0x1d4ed8
+arrow from S2.n up 0.28in then left until even with C2.se then to C2.se color 0x6b7280
+arrow from Q2.n up 0.28in then right until even with S2.sw then to S2.sw color 0x6b7280
+arrow from D2.n up 0.28in then left until even with S2.se then to S2.se color 0x6b7280
+arrow from MQ.n to Q2.s color 0x6d28d9
+arrow from MD.n to D2.s color 0x6d28d9
+
+Sum2: box "env slot is SETTLED." bold \
+    "Value: prod (unchanged).  Alternatives: none." small \
+    "branch_dismiss never competes and never changes a value." small \
+    fit rad 6px fill 0xe6f7ed color 0x15803d \
+    at (H2.x + 0.35in, Sum1.y)

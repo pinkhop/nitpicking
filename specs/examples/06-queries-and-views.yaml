@@ -1,0 +1,312 @@
+metadata:
+  version: "1.0.0"
+  version_date: "2026-12-13"
+  status: "Approved"
+  specification:
+    title: "Nitpicking CLI (`nitpicking` and `nit`) — Specification"
+    locations:
+      - "specs/cli/SPEC.md"
+    version: "1.0.0"
+    version_date: "2026-12-13"
+
+examples:
+  - id: ready-default-order-and-label-and
+    summary: "ready lists ready leaf tickets in default ticket order (priority P0..P4 then ticket_id ascending) matching all --label filters under AND semantics."
+    illustrates:
+      - NP-CMD-READY-001
+      - NP-ORDERING-001
+      - NP-TYPES-012
+    given:
+      cwd: "/work/repo"
+      workspace:
+        prefix: "FOO"
+        state:
+          tickets:
+            - { ticket_id: "FOO-cccccc", title: "P2 leaf", priority: "P2", labels: { area: "api", team: "core" } }
+            - { ticket_id: "FOO-bbbbbb", title: "P1 leaf", priority: "P1", labels: { area: "api", team: "core" } }
+            - { ticket_id: "FOO-aaaaaa", title: "P1 missing team", priority: "P1", labels: { area: "api" } }
+    when:
+      cli: nit
+      argv: [ready, --label, "area:api", --label, "team:*"]
+    then:
+      exit_status: 0
+      stderr_empty: true
+      stdout_json:
+        ordered_items:
+          - { ticket_id: "FOO-bbbbbb", title: "P1 leaf", priority: "P1", state: "open", ready: true, claimed: false }
+          - { ticket_id: "FOO-cccccc", title: "P2 leaf", priority: "P2", state: "open", ready: true, claimed: false }
+    because: >
+      Under NP-CMD-READY-001 and NP-ORDERING-001, FOO-bbbbbb (P1) precedes FOO-cccccc (P2), while
+      FOO-aaaaaa fails the team:* wildcard filter.
+
+  - id: query-list-root-excludes-dangling-and-parent-deleted-not-found
+    summary: "query list --root excludes tickets with dangling parents, and --parent targeting a deleted same-prefix ticket fails with not_found (exit 3)."
+    illustrates:
+      - NP-CMD-QUERY-001
+      - NP-HIERARCHY-001
+      - NP-NIT-005
+      - NP-NIT-006
+    given:
+      cwd: "/work/repo"
+      workspace:
+        prefix: "FOO"
+        operations:
+          - { op_id: "op-1", causal_parent: null, replica_id: "rep-fixture-000000000001", hlc: { physical_ms: 1700000000000, logical_counter: 0 }, wall_time_ms: 1700000000000, author: "alice", ticket_id: "FOO-aaaaaa", op_type: "ticket_create", payload: { title: "Deleted parent", description: "", acceptance_criteria: "", priority: "P2", state: "open", parent: null } }
+          - { op_id: "op-2", causal_parent: null, replica_id: "rep-fixture-000000000001", hlc: { physical_ms: 1700000000001, logical_counter: 0 }, wall_time_ms: 1700000000001, author: "alice", ticket_id: "FOO-bbbbbb", op_type: "ticket_create", payload: { title: "Dangling child", description: "", acceptance_criteria: "", priority: "P2", state: "open", parent: "FOO-aaaaaa" } }
+          - { op_id: "op-3", causal_parent: "op-1", replica_id: "rep-fixture-000000000001", hlc: { physical_ms: 1700000000002, logical_counter: 0 }, wall_time_ms: 1700000000002, author: "alice", ticket_id: "FOO-aaaaaa", op_type: "ticket_delete", payload: { observed_leaf_ops: ["op-1"] } }
+          - { op_id: "op-4", causal_parent: null, replica_id: "rep-fixture-000000000001", hlc: { physical_ms: 1700000000003, logical_counter: 0 }, wall_time_ms: 1700000000003, author: "alice", ticket_id: "FOO-cccccc", op_type: "ticket_create", payload: { title: "True root", description: "", acceptance_criteria: "", priority: "P2", state: "open", parent: null } }
+    when:
+      invocations:
+        - { cli: nit, argv: [query, list, --root] }
+        - { cli: nit, argv: [query, list, --parent, FOO-aaaaaa] }
+    then:
+      outcomes:
+        - exit_status: 0
+          stdout_json:
+            ordered_items:
+              - { ticket_id: "FOO-cccccc", title: "True root", priority: "P2", state: "open", ready: true, claimed: false }
+        - exit_status: 3
+          stdout_empty: true
+          stderr_json:
+            category: "not_found"
+            exit_code: 3
+            context:
+              ticket_id: "FOO-aaaaaa"
+    because: >
+      Under NP-CMD-QUERY-001 item 4, FOO-bbbbbb retains a dangling parent so it is not a root,
+      and --parent FOO-aaaaaa fails with not_found (exit 3) when targeting a deleted ticket.
+
+  - id: query-blocked-direct-and-inherited-dedup
+    summary: "query blocked separates direct_blocker_ids and inherited_blocker_ids, excluding closed blockers and deduplicating overlapping IDs."
+    illustrates:
+      - NP-CMD-QUERY-002
+      - NP-READINESS-003
+      - NP-READINESS-005
+    given:
+      cwd: "/work/repo"
+      workspace:
+        prefix: "FOO"
+        state:
+          tickets:
+            - { ticket_id: "FOO-aaaaaa", title: "Open parent", blocked_by: ["FOO-cccccc", "FOO-dddddd", "FOO-eeeeee"] }
+            - { ticket_id: "FOO-bbbbbb", title: "Open child", parent: "FOO-aaaaaa", blocked_by: ["FOO-cccccc", "FOO-dddddd"] }
+            - { ticket_id: "FOO-cccccc", title: "Blocker 1", state: "open" }
+            - { ticket_id: "FOO-dddddd", title: "Closed blocker", state: "closed" }
+            - { ticket_id: "FOO-eeeeee", title: "Blocker 2", state: "deferred" }
+            - { ticket_id: "FOO-ffffff", title: "Only closed blocker", state: "open", blocked_by: ["FOO-dddddd"] }
+    when:
+      cli: nit
+      argv: [query, blocked]
+    then:
+      exit_status: 0
+      stdout_json:
+        ordered_items:
+          - { ticket_id: "FOO-aaaaaa", title: "Open parent", priority: "P2", claimed: false, direct_blocker_ids: ["FOO-cccccc", "FOO-eeeeee"], inherited_blocker_ids: [] }
+          - { ticket_id: "FOO-bbbbbb", title: "Open child", priority: "P2", claimed: false, direct_blocker_ids: ["FOO-cccccc"], inherited_blocker_ids: ["FOO-eeeeee"] }
+    because: >
+      Under NP-CMD-QUERY-002 and NP-READINESS-005, closed blocker FOO-dddddd is excluded from both
+      direct_blocker_ids and inherited_blocker_ids (so FOO-ffffff is not blocked and omitted
+      from query blocked). On FOO-bbbbbb, open blocker FOO-cccccc already appears in
+      direct_blocker_ids so it is deduplicated out of inherited_blocker_ids, leaving deferred
+      blocker FOO-eeeeee in inherited_blocker_ids.
+
+  - id: query-closable-filters-and-includes-claimed-parents
+    summary: "query closable returns open parents with descendants_closed (including claimed parents) while excluding open leaves."
+    illustrates:
+      - NP-CMD-QUERY-003
+      - NP-READINESS-003
+      - NP-NIT-009
+    given:
+      cwd: "/work/repo"
+      workspace:
+        prefix: "FOO"
+        state:
+          tickets:
+            - { ticket_id: "FOO-aaaaaa", title: "Unclaimed closable", state: "open", labels: { area: "api" } }
+            - { ticket_id: "FOO-bbbbbb", title: "Closed child A", state: "closed", parent: "FOO-aaaaaa" }
+            - { ticket_id: "FOO-cccccc", title: "Claimed closable", state: "open", labels: { area: "api" } }
+            - { ticket_id: "FOO-dddddd", title: "Closed child C", state: "closed", parent: "FOO-cccccc" }
+            - { ticket_id: "FOO-eeeeee", title: "Open leaf", state: "open", labels: { area: "api" } }
+        claims:
+          "FOO-cccccc": { claim_author: "alice", claimed_at: "2026-12-01T09:00:00.000Z" }
+    when:
+      cli: nit
+      argv: [query, closable, --label, "area:api"]
+    then:
+      exit_status: 0
+      stderr_empty: true
+      stdout_json:
+        ordered_items:
+          - { ticket_id: "FOO-aaaaaa", title: "Unclaimed closable", priority: "P2", state: "open", ready: false, claimed: false }
+          - { ticket_id: "FOO-cccccc", title: "Claimed closable", priority: "P2", state: "open", ready: false, claimed: true }
+    because: >
+      Under NP-CMD-QUERY-003, query closable matches both FOO-aaaaaa and claimed FOO-cccccc
+      because their reasons_not_ready include descendants_closed, while excluding open leaf
+      FOO-eeeeee.
+
+  - id: query-search-include-comments-and-implementation-defined-matching
+    summary: "query search defaults --include-comments to false (excluding comment-only matches), includes comment content when --include-comments is set, and returns standard <TicketSummary> objects with implementation-defined text matching and ranking."
+    illustrates:
+      - NP-CMD-QUERY-004
+      - NP-NIT-009
+    given:
+      cwd: "/work/repo"
+      workspace:
+        prefix: "FOO"
+        state:
+          tickets:
+            - ticket_id: "FOO-aaaaaa"
+              title: "OAuth token check"
+            - ticket_id: "FOO-bbbbbb"
+              title: "Other work"
+              comments:
+                - { comment_id: "FOO-bbbbbb-c111111", author: "alice", body: "Mentioned OAUTH here", wall_time_ms: 1700000001000 }
+    when:
+      invocations:
+        - { cli: nit, argv: [query, search, oauth] }
+        - { cli: nit, argv: [query, search, oauth, --include-comments] }
+    then:
+      outcomes:
+        - exit_status: 0
+          stdout_json:
+            items_include:
+              - { ticket_id: "FOO-aaaaaa", title: "OAuth token check", priority: "P2", state: "open", ready: true, claimed: false }
+            excludes_ticket_ids: ["FOO-bbbbbb"]
+        - exit_status: 0
+          stdout_json:
+            includes_ticket_ids: ["FOO-aaaaaa", "FOO-bbbbbb"]
+    because: >
+      Under NP-CMD-QUERY-004 and NP-NIT-009, query search returns standard <TicketSummary> objects
+      and defaults --include-comments to false so comment-only match FOO-bbbbbb is excluded until
+      --include-comments is passed; exact text matching and relevance ranking depend on the
+      implementation's search algorithm.
+
+  - id: query-search-structural-filters-and-ticket-summary
+    summary: "query search combines --state and --label structural filters under AND semantics, searches ticket text fields including creating author, and emits standard <TicketSummary> objects."
+    illustrates:
+      - NP-CMD-QUERY-004
+      - NP-TYPES-012
+      - NP-NIT-009
+    given:
+      cwd: "/work/repo"
+      workspace:
+        prefix: "FOO"
+        state:
+          tickets:
+            - { ticket_id: "FOO-aaaaaa", title: "Cache cleanup", author: "agent-alpha", state: "open", labels: { area: "api" } }
+            - { ticket_id: "FOO-bbbbbb", title: "Alpha release checklist", author: "bob", state: "open", labels: { area: "api" } }
+            - { ticket_id: "FOO-cccccc", title: "Alpha rollout", author: "agent-alpha", state: "open", labels: { area: "ui" } }
+            - { ticket_id: "FOO-dddddd", title: "Alpha closed follow-up", author: "agent-alpha", state: "closed", labels: { area: "api" } }
+    when:
+      cli: nit
+      argv: [query, search, alpha, --state, open, --label, "area:api"]
+    then:
+      exit_status: 0
+      stderr_empty: true
+      stdout_json:
+        items_include:
+          - { ticket_id: "FOO-aaaaaa", title: "Cache cleanup", priority: "P2", state: "open", ready: true, claimed: false }
+          - { ticket_id: "FOO-bbbbbb", title: "Alpha release checklist", priority: "P2", state: "open", ready: true, claimed: false }
+        excludes_ticket_ids: ["FOO-cccccc", "FOO-dddddd"]
+    because: >
+      Under NP-CMD-QUERY-004, NP-TYPES-012, and NP-NIT-009, query search applies --state open and
+      --label area:api under AND semantics (excluding FOO-cccccc for label mismatch and FOO-dddddd
+      for closed state) and returns standard <TicketSummary> objects; exact text matching across
+      title, description, acceptance_criteria, and creating author, as well as relevance ranking,
+      depend on the implementation's search algorithm.
+
+  - id: query-list-order-by-multi-field-nulls-last-and-validation
+    summary: "query list supports repeatable --order-by with default :asc, NULLS LAST on claim fields, implicit ticket_id tie-breaking, and validation_error on duplicate fields."
+    illustrates:
+      - NP-CMD-QUERY-001
+      - NP-TYPES-013
+      - NP-ORDERING-002
+    given:
+      cwd: "/work/repo"
+      workspace:
+        prefix: "FOO"
+        state:
+          tickets:
+            - { ticket_id: "FOO-cccccc", title: "Open P1", priority: "P1", state: "open" }
+            - { ticket_id: "FOO-aaaaaa", title: "Open P2", priority: "P2", state: "open" }
+            - { ticket_id: "FOO-bbbbbb", title: "Open P2 tie", priority: "P2", state: "open" }
+            - { ticket_id: "FOO-dddddd", title: "Deferred P0", priority: "P0", state: "deferred" }
+        claims:
+          "FOO-aaaaaa": { claim_author: "bob", claimed_at: "2026-12-01T08:00:00.000Z" }
+          "FOO-dddddd": { claim_author: "alice", claimed_at: "2026-12-01T09:00:00.000Z" }
+    when:
+      invocations:
+        - { cli: nit, argv: [query, list, --order-by, state, --order-by, "priority:desc"] }
+        - { cli: nit, argv: [query, list, --order-by, "claimed_at:desc"] }
+        - { cli: nit, argv: [query, list, --order-by, "priority:asc", --order-by, "priority:desc"] }
+    then:
+      outcomes:
+        - exit_status: 0
+          stderr_empty: true
+          stdout_json:
+            ordered_items:
+              - { ticket_id: "FOO-aaaaaa", title: "Open P2", priority: "P2", state: "open", ready: false, claimed: true }
+              - { ticket_id: "FOO-bbbbbb", title: "Open P2 tie", priority: "P2", state: "open", ready: true, claimed: false }
+              - { ticket_id: "FOO-cccccc", title: "Open P1", priority: "P1", state: "open", ready: true, claimed: false }
+              - { ticket_id: "FOO-dddddd", title: "Deferred P0", priority: "P0", state: "deferred", ready: false, claimed: true }
+        - exit_status: 0
+          stderr_empty: true
+          stdout_json:
+            ordered_items:
+              - { ticket_id: "FOO-dddddd", title: "Deferred P0", priority: "P0", state: "deferred", ready: false, claimed: true }
+              - { ticket_id: "FOO-aaaaaa", title: "Open P2", priority: "P2", state: "open", ready: false, claimed: true }
+              - { ticket_id: "FOO-bbbbbb", title: "Open P2 tie", priority: "P2", state: "open", ready: true, claimed: false }
+              - { ticket_id: "FOO-cccccc", title: "Open P1", priority: "P1", state: "open", ready: true, claimed: false }
+        - exit_status: 2
+          stdout_empty: true
+          stderr_json: { category: "validation_error", exit_code: 2 }
+    because: >
+      Under NP-TYPES-013 and NP-ORDERING-002, state defaults to asc (open before deferred),
+      priority:desc orders P2 before P1 with canonical ticket_id ascending breaking the
+      FOO-aaaaaa vs FOO-bbbbbb tie, claimed_at:desc sorts null unclaimed tickets last, and
+      repeating priority fails with validation_error (exit 2).
+
+  - id: query-tally-claimed-vs-open-claimed-and-all-tokens
+    summary: "query tally distinguishes total claimed across all states from reasons_not_ready.claimed (open claimed tickets only)."
+    illustrates:
+      - NP-CMD-QUERY-005
+      - NP-READINESS-002
+      - NP-READINESS-003
+    given:
+      cwd: "/work/repo"
+      workspace:
+        prefix: "FOO"
+        state:
+          tickets:
+            - { ticket_id: "FOO-aaaaaa", title: "Open claimed", state: "open" }
+            - { ticket_id: "FOO-bbbbbb", title: "Closed claimed", state: "closed" }
+        claims:
+          "FOO-aaaaaa": { claim_author: "alice", claimed_at: "2026-12-01T09:00:00.000Z" }
+          "FOO-bbbbbb": { claim_author: "bob", claimed_at: "2026-12-01T09:05:00.000Z" }
+    when:
+      cli: nit
+      argv: [query, tally]
+    then:
+      exit_status: 0
+      stdout_json:
+        subset_object:
+          total: 2
+          by_state: { open: 1, deferred: 0, closed: 1 }
+          ready: 0
+          claimed: 2
+          reasons_not_ready:
+            claimed: 1
+            blocked: 0
+            ancestor_blocked: 0
+            ancestor_closed: 0
+            ancestor_deferred: 0
+            ancestor_missing: 0
+            ancestor_cycle: 0
+            descendants_open: 0
+            descendants_deferred: 0
+            descendants_closed: 0
+            deferred: 0
+            closed: 1
+    because: >
+      Under NP-CMD-QUERY-005, top-level claimed counts both FOO-aaaaaa and FOO-bbbbbb (2), whereas
+      reasons_not_ready.claimed counts only the open claimed ticket FOO-aaaaaa (1).

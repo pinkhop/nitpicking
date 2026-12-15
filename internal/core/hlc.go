@@ -14,6 +14,12 @@ func AdvanceLocal(cur crdt.HLC, nowMS int64) (crdt.HLC, error) {
 			Message: fmt.Sprintf("local wall clock %d ms is outside supported range 0..%d", nowMS, MaxSupportedTimestampMS),
 		})
 	}
+	if cur.PhysicalMS > uint64(MaxSupportedTimestampMS) {
+		return crdt.HLC{}, TranslateStorageError(&StorageError{
+			Kind:    StorageIOError,
+			Message: fmt.Sprintf("workspace HLC physical_ms %d exceeds supported ceiling %d", cur.PhysicalMS, MaxSupportedTimestampMS),
+		})
+	}
 	nowU := uint64(nowMS)
 	if nowU > cur.PhysicalMS {
 		return crdt.HLC{PhysicalMS: nowU, LogicalCounter: 0}, nil
@@ -51,6 +57,10 @@ func ValidateAndAdvanceRemote(cur crdt.HLC, nowMS int64, incoming []crdt.Operati
 	nowU := uint64(nowMS)
 	if nowU > maxHLC.PhysicalMS {
 		return crdt.HLC{PhysicalMS: nowU, LogicalCounter: 0}, nil
+	}
+	if maxHLC.PhysicalMS > uint64(MaxSupportedTimestampMS) {
+		return cur, NewError(CategoryValidationError, "timestamp_out_of_range", "Timestamp exceeds supported ceiling",
+			fmt.Sprintf("workspace HLC physical_ms %d exceeds supported ceiling %d", maxHLC.PhysicalMS, MaxSupportedTimestampMS))
 	}
 	if maxHLC.LogicalCounter >= crdt.MaxSafeUint {
 		return cur, NewError(CategoryValidationError, "hlc_overflow", "HLC logical_counter overflow",

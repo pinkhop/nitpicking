@@ -660,3 +660,368 @@ func TestService_PrivilegedOperation_FromNitpicking_Succeeds(t *testing.T) {
 		})
 	}
 }
+
+func TestService_BundleCompare_WorkspaceVsBundle_ComparesWithoutModifyingWorkspace(t *testing.T) {
+	t.Parallel()
+
+	// Given: workspace has claimed ticket A (common), ticket B (workspace-only).
+	// Bundle has A's create (common), remoteDelete of A (bundle-only, ahead of
+	// workspace HLC), and ticket C (bundle-only).
+	svc, store := newSeededWorkspace(
+		t,
+		seedTicket{ID: "APP-aaaaaa", ClaimToken: "token-a"},
+		seedTicket{ID: "APP-bbbbbb"},
+	)
+	before := takeSnapshot(t, store)
+
+	commonCreateA := before.Operations[0]
+	delA := remoteDelete("APP-aaaaaa", 10)
+	delA.HLC.PhysicalMS = nowMS + 10_000
+	delA.WallTimeMS = seedStartMS + 200
+	createC := seedOperations(seedTicket{ID: "APP-cccccc"})[0]
+	createC.HLC.PhysicalMS = seedStartMS + 50
+	createC.WallTimeMS = seedStartMS + 500
+	writeBundleAt(t, store, "/repo/incoming.npb", "APP", commonCreateA, delA, createC)
+
+	shared := human()
+	shared.Author = "invalid\nauthor" // NP-CMD-BUNDLE-007 skips author validation.
+
+	// When
+	result, err := svc.BundleCompare(t.Context(), shared, "incoming.npb", "", false)
+	// Then
+	if err != nil {
+		t.Fatalf("BundleCompare: %v", err)
+	}
+	want := core.BundleCompareResult{
+		FirstLabel:  workspacePath,
+		FirstIsWS:   true,
+		SecondLabel: "/repo/incoming.npb",
+		Result: core.CompareResult{
+			Prefix:          "APP",
+			CommonCount:     1,
+			CommonLatestMS:  new(int64(commonCreateA.WallTimeMS)),
+			FirstOnlyCount:  1,
+			FirstLatestMS:   new(int64(before.Operations[1].WallTimeMS)),
+			SecondOnlyCount: 2,
+			SecondLatestMS:  new(int64(createC.WallTimeMS)),
+		},
+	}
+	requireSame(t, "BundleCompareResult", want, result)
+	requireSame(t, "workspace after compare", before, takeSnapshot(t, store))
+}
+
+func TestService_BundleCompare_WorkspaceVsBundle_DoesNotInferPrefixFromBundle(t *testing.T) {
+	t.Parallel()
+
+	// Given: an outer OTHER workspace and an inner APP workspace, with CWD in inner.
+	store := memory.NewStore()
+	store.SeedDir("/outer")
+	store.SeedDir("/outer/inner")
+	if _, err := store.InitWorkspace(t.Context(), "/outer", "OTHER", "rep-outer", []byte("salt-o")); err != nil {
+		t.Fatalf("precondition failed: init outer: %v", err)
+	}
+	if _, err := store.InitWorkspace(t.Context(), "/outer/inner", "APP", "rep-inner", []byte("salt-i")); err != nil {
+		t.Fatalf("precondition failed: init inner: %v", err)
+	}
+	writeBundleAt(t, store, "/outer/inner/other.npb", "OTHER", seedOperations(seedTicket{ID: "OTHER-aaaaaa"})...)
+	svc := newTestService(store)
+	shared := core.SharedOptions{Mode: core.ModeNitpicking, CWD: "/outer/inner"}
+
+	// When
+	_, err := svc.BundleCompare(t.Context(), shared, "other.npb", "", false)
+
+	// Then: discovery opened the inner APP workspace rather than inferring OTHER from the bundle.
+	refusal := asRefusal(t, err)
+	if refusal.Category != core.CategoryPrefixMismatch {
+		t.Fatalf("expected prefix_mismatch, got %v", refusal)
+	}
+	requireSame(t, "error context", &core.ErrorContext{ExpectedPrefix: "APP", ActualPrefix: "OTHER"}, refusal.Context)
+}
+
+func TestService_BundleCompare_BundleVsBundle_WorksWithoutWorkspaceAndWithInvalidSharedOptions(t *testing.T) {
+	t.Parallel()
+
+	// Given: no workspace initialized, ForceBusy set, and invalid shared options.
+	store := memory.NewStore()
+	store.SeedDir("/scratch")
+	store.ForceBusy = true
+	svc := newTestService(store)
+
+	common1 := seedOperations(seedTicket{ID: "APP-aaaaaa"})[0]
+	common1.WallTimeMS = 1_100
+	common2 := seedOperations(seedTicket{ID: "APP-bbbbbb"})[0]
+	common2.WallTimeMS = 1_200
+
+	firstOnly := seedOperations(seedTicket{ID: "APP-cccccc"})[0]
+	firstOnly.WallTimeMS = 2_100
+
+	// In second-only, secondA has higher HLC but lower WallTimeMS than secondB.
+	secondA := seedOperations(seedTicket{ID: "APP-dddddd"})[0]
+	secondA.HLC.PhysicalMS = seedStartMS + 9_000
+	secondA.WallTimeMS = 1_500
+	secondB := seedOperations(seedTicket{ID: "APP-eeeeee"})[0]
+	secondB.HLC.PhysicalMS = seedStartMS + 2_000
+	secondB.WallTimeMS = 3_500
+
+	writeBundleAt(t, store, "/scratch/first.npb", "APP", common1, common2, firstOnly)
+	writeBundleAt(t, store, "/scratch/second.npb", "APP", common1, common2, secondA, secondB)
+
+	shared := core.SharedOptions{
+		Mode:              core.ModeNitpicking,
+		CWD:               "/scratch",
+		WorkspaceSet:      true,
+		ExplicitWorkspace: "",
+		ExplicitPrefix:    "not-a-valid-prefix",
+		Author:            "invalid\nauthor",
+	}
+
+	// When
+	result, err := svc.BundleCompare(t.Context(), shared, "first.npb", "second.npb", true)
+	// Then
+	if err != nil {
+		t.Fatalf("BundleCompare: %v", err)
+	}
+	want := core.BundleCompareResult{
+		FirstLabel:  "/scratch/first.npb",
+		FirstIsWS:   false,
+		SecondLabel: "/scratch/second.npb",
+		Result: core.CompareResult{
+			Prefix:          "APP",
+			CommonCount:     2,
+			CommonLatestMS:  new(int64(1_200)),
+			FirstOnlyCount:  1,
+			FirstLatestMS:   new(int64(2_100)),
+			SecondOnlyCount: 2,
+			SecondLatestMS:  new(int64(3_500)),
+		},
+	}
+	requireSame(t, "BundleCompareResult", want, result)
+}
+
+func TestService_BundleCompare_WorkspaceVsBundle_Refusals_LeaveWorkspaceUnchanged(t *testing.T) {
+	t.Parallel()
+
+	const ticket = "APP-aaaaaa"
+
+	cases := []struct {
+		name     string
+		path     func(t *testing.T, store *memory.Store) string
+		wantCat  core.Category
+		wantCtx  *core.ErrorContext
+		checkCtx bool
+	}{
+		{
+			name:    "empty input path",
+			path:    func(*testing.T, *memory.Store) string { return "" },
+			wantCat: core.CategoryValidationError,
+		},
+		{
+			name:    "missing file",
+			path:    func(*testing.T, *memory.Store) string { return "/repo/missing.npb" },
+			wantCat: core.CategoryNotFound,
+		},
+		{
+			name: "differing prefixes",
+			path: func(t *testing.T, store *memory.Store) string {
+				return writeBundleAt(t, store, "/repo/other.npb", "OTHER", seedOperations(seedTicket{ID: "OTHER-aaaaaa"})...)
+			},
+			wantCat:  core.CategoryPrefixMismatch,
+			wantCtx:  &core.ErrorContext{ExpectedPrefix: "APP", ActualPrefix: "OTHER"},
+			checkCtx: true,
+		},
+		{
+			name: "conflicting duplicate op_id across workspace and bundle",
+			path: func(t *testing.T, store *memory.Store) string {
+				ops := seedOperations(seedTicket{ID: ticket})
+				ops[0].Payload.Title = "Conflicting title"
+				return writeBundleAt(t, store, "/repo/conflict-op.npb", "APP", ops...)
+			},
+			wantCat:  core.CategoryValidationError,
+			wantCtx:  &core.ErrorContext{OpID: opID("create", ticket)},
+			checkCtx: true,
+		},
+		{
+			name: "ticket ID collision across workspace and bundle",
+			path: func(t *testing.T, store *memory.Store) string {
+				ops := seedOperations(seedTicket{ID: ticket})
+				ops[0].OpID = "remote-create-collision"
+				return writeBundleAt(t, store, "/repo/collision.npb", "APP", ops...)
+			},
+			wantCat:  core.CategoryValidationError,
+			wantCtx:  &core.ErrorContext{TicketIDs: []string{ticket}},
+			checkCtx: true,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			// Given
+			svc, store := newSeededWorkspace(t, seedTicket{ID: ticket, ClaimToken: "token-a"})
+			path := tc.path(t, store)
+			before := takeSnapshot(t, store)
+
+			// When
+			_, err := svc.BundleCompare(t.Context(), human(), path, "", false)
+
+			// Then
+			requireRefused(t, err, tc.wantCat, before, takeSnapshot(t, store))
+			if tc.checkCtx {
+				requireSame(t, "error context", tc.wantCtx, asRefusal(t, err).Context)
+			}
+		})
+	}
+}
+
+func TestService_BundleCompare_BundleVsBundle_Refusals(t *testing.T) {
+	t.Parallel()
+
+	const ticket = "APP-aaaaaa"
+
+	cases := []struct {
+		name     string
+		setup    func(t *testing.T, store *memory.Store) (inPath, toPath string)
+		wantCat  core.Category
+		wantCtx  *core.ErrorContext
+		checkCtx bool
+	}{
+		{
+			name: "empty input path",
+			setup: func(t *testing.T, store *memory.Store) (string, string) {
+				b := writeBundleAt(t, store, "/scratch/second.npb", "APP", seedOperations(seedTicket{ID: ticket})...)
+				return "", b
+			},
+			wantCat: core.CategoryValidationError,
+		},
+		{
+			name: "empty to-bundle path",
+			setup: func(t *testing.T, store *memory.Store) (string, string) {
+				a := writeBundleAt(t, store, "/scratch/first.npb", "APP", seedOperations(seedTicket{ID: ticket})...)
+				return a, ""
+			},
+			wantCat: core.CategoryValidationError,
+		},
+		{
+			name: "missing input file",
+			setup: func(t *testing.T, store *memory.Store) (string, string) {
+				b := writeBundleAt(t, store, "/scratch/second.npb", "APP", seedOperations(seedTicket{ID: ticket})...)
+				return "/scratch/missing.npb", b
+			},
+			wantCat: core.CategoryNotFound,
+		},
+		{
+			name: "missing to-bundle file",
+			setup: func(t *testing.T, store *memory.Store) (string, string) {
+				a := writeBundleAt(t, store, "/scratch/first.npb", "APP", seedOperations(seedTicket{ID: ticket})...)
+				return a, "/scratch/missing.npb"
+			},
+			wantCat: core.CategoryNotFound,
+		},
+		{
+			name: "differing prefixes",
+			setup: func(t *testing.T, store *memory.Store) (string, string) {
+				a := writeBundleAt(t, store, "/scratch/first.npb", "APP", seedOperations(seedTicket{ID: ticket})...)
+				b := writeBundleAt(t, store, "/scratch/second.npb", "OTHER", seedOperations(seedTicket{ID: "OTHER-aaaaaa"})...)
+				return a, b
+			},
+			wantCat:  core.CategoryPrefixMismatch,
+			wantCtx:  &core.ErrorContext{ExpectedPrefix: "APP", ActualPrefix: "OTHER"},
+			checkCtx: true,
+		},
+		{
+			name: "conflicting duplicate op_id across bundles",
+			setup: func(t *testing.T, store *memory.Store) (string, string) {
+				ops1 := seedOperations(seedTicket{ID: ticket})
+				ops2 := seedOperations(seedTicket{ID: ticket})
+				ops2[0].Payload.Title = "Different title"
+				a := writeBundleAt(t, store, "/scratch/first.npb", "APP", ops1...)
+				b := writeBundleAt(t, store, "/scratch/second.npb", "APP", ops2...)
+				return a, b
+			},
+			wantCat:  core.CategoryValidationError,
+			wantCtx:  &core.ErrorContext{OpID: opID("create", ticket)},
+			checkCtx: true,
+		},
+		{
+			name: "ticket ID collision across bundles",
+			setup: func(t *testing.T, store *memory.Store) (string, string) {
+				ops1 := seedOperations(seedTicket{ID: ticket})
+				ops2 := seedOperations(seedTicket{ID: ticket})
+				ops2[0].OpID = "second-create-collision"
+				a := writeBundleAt(t, store, "/scratch/first.npb", "APP", ops1...)
+				b := writeBundleAt(t, store, "/scratch/second.npb", "APP", ops2...)
+				return a, b
+			},
+			wantCat:  core.CategoryValidationError,
+			wantCtx:  &core.ErrorContext{TicketIDs: []string{ticket}},
+			checkCtx: true,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			// Given
+			store := memory.NewStore()
+			store.SeedDir("/scratch")
+			svc := newTestService(store)
+			inPath, toPath := tc.setup(t, store)
+			shared := core.SharedOptions{Mode: core.ModeNitpicking, CWD: "/scratch"}
+
+			// When
+			_, err := svc.BundleCompare(t.Context(), shared, inPath, toPath, true)
+
+			// Then
+			refusal := asRefusal(t, err)
+			if refusal.Category != tc.wantCat {
+				t.Fatalf("expected category %s, got %v", tc.wantCat, refusal)
+			}
+			if tc.checkCtx {
+				requireSame(t, "error context", tc.wantCtx, refusal.Context)
+			}
+		})
+	}
+}
+
+func TestService_BundleCompare_ModeNit_IsRefused(t *testing.T) {
+	t.Parallel()
+
+	t.Run("workspace vs bundle", func(t *testing.T) {
+		t.Parallel()
+
+		// Given
+		svc, store := newSeededWorkspace(t, seedTicket{ID: "APP-aaaaaa"})
+		path := writeBundleAt(t, store, "/repo/incoming.npb", "APP", seedOperations(seedTicket{ID: "APP-bbbbbb"})...)
+		before := takeSnapshot(t, store)
+		shared := human()
+		shared.Mode = core.ModeNit
+
+		// When
+		_, err := svc.BundleCompare(t.Context(), shared, path, "", false)
+
+		// Then
+		requireRefused(t, err, core.CategoryValidationError, before, takeSnapshot(t, store))
+	})
+
+	t.Run("bundle vs bundle", func(t *testing.T) {
+		t.Parallel()
+
+		// Given
+		store := memory.NewStore()
+		store.SeedDir("/scratch")
+		svc := newTestService(store)
+		a := writeBundleAt(t, store, "/scratch/first.npb", "APP", seedOperations(seedTicket{ID: "APP-aaaaaa"})...)
+		b := writeBundleAt(t, store, "/scratch/second.npb", "APP", seedOperations(seedTicket{ID: "APP-bbbbbb"})...)
+		shared := core.SharedOptions{Mode: core.ModeNit, CWD: "/scratch"}
+
+		// When
+		_, err := svc.BundleCompare(t.Context(), shared, a, b, true)
+
+		// Then
+		if refusal := asRefusal(t, err); refusal.Category != core.CategoryValidationError {
+			t.Fatalf("expected validation_error, got %v", refusal)
+		}
+	})
+}

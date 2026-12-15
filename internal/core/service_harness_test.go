@@ -167,12 +167,20 @@ func writeBundle(t *testing.T, store *memory.Store, ops ...crdt.Operation) strin
 
 func writeBundleWithPrefix(t *testing.T, store *memory.Store, prefix string, ops ...crdt.Operation) string {
 	t.Helper()
+	return writeBundleAt(t, store, projectDir+"/incoming.npb", prefix, ops...)
+}
+
+func writeBundleAt(t *testing.T, store *memory.Store, path, prefix string, ops ...crdt.Operation) string {
+	t.Helper()
 	sorted := slices.SortedFunc(slices.Values(ops), crdt.CompareStamp)
 	raw, err := bundle.Encode(crdt.Bundle{Version: 1, Prefix: prefix, Operations: sorted})
 	if err != nil {
 		t.Fatalf("precondition failed: encode bundle: %v", err)
 	}
-	return writeFile(t, store, raw)
+	if err := store.WriteFileAtomic(path, raw); err != nil {
+		t.Fatalf("precondition failed: write bundle file: %v", err)
+	}
+	return path
 }
 
 func writeFile(t *testing.T, store *memory.Store, raw []byte) string {

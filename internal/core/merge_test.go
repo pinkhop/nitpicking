@@ -1238,3 +1238,245 @@ func TestBuildCombineReport_ThreeInputs(t *testing.T) {
 		})
 	}
 }
+
+func TestCompareOperationSets_SetRelationships_ReportsCountsAndLatestTimestamps(t *testing.T) {
+	t.Parallel()
+
+	const ticketC = "FOO-cccccc"
+
+	withWall := func(op crdt.Operation, wallMS uint64) crdt.Operation {
+		op.WallTimeMS = wallMS
+		return op
+	}
+
+	opA := withWall(createTicket("op-a", ticketA, 100), 1_000)
+	opAEdit := withWall(setTitle(ticketA, "op-a1", "op-a", "alice", 200, "Updated A"), 2_000)
+	opB := withWall(createTicket("op-b", ticketB, 300), 3_000)
+	opC1 := withWall(createTicket("op-c1", ticketC, 400), 4_000)
+	opC2 := withWall(setTitle(ticketC, "op-c2", "op-c1", "bob", 500, "Updated C"), 5_000)
+	opEpoch := withWall(createTicket("op-epoch", "FOO-dddddd", 10), 0)
+
+	cases := []struct {
+		name   string
+		first  []crdt.Operation
+		second []crdt.Operation
+		want   CompareResult
+	}{
+		{
+			name:   "empty",
+			first:  nil,
+			second: nil,
+			want:   CompareResult{Prefix: "FOO"},
+		},
+		{
+			name:   "equal",
+			first:  []crdt.Operation{opA, opAEdit},
+			second: []crdt.Operation{opA, opAEdit},
+			want: CompareResult{
+				Prefix:         "FOO",
+				CommonCount:    2,
+				CommonLatestMS: new(int64(2_000)),
+			},
+		},
+		{
+			name:   "subset",
+			first:  []crdt.Operation{opA},
+			second: []crdt.Operation{opA, opB, opC1},
+			want: CompareResult{
+				Prefix:          "FOO",
+				CommonCount:     1,
+				CommonLatestMS:  new(int64(1_000)),
+				SecondOnlyCount: 2,
+				SecondLatestMS:  new(int64(4_000)),
+			},
+		},
+		{
+			name:   "subset with empty first",
+			first:  nil,
+			second: []crdt.Operation{opA, opB},
+			want: CompareResult{
+				Prefix:          "FOO",
+				SecondOnlyCount: 2,
+				SecondLatestMS:  new(int64(3_000)),
+			},
+		},
+		{
+			name:   "superset",
+			first:  []crdt.Operation{opA, opB, opC1},
+			second: []crdt.Operation{opA},
+			want: CompareResult{
+				Prefix:         "FOO",
+				CommonCount:    1,
+				CommonLatestMS: new(int64(1_000)),
+				FirstOnlyCount: 2,
+				FirstLatestMS:  new(int64(4_000)),
+			},
+		},
+		{
+			name:   "superset with empty second",
+			first:  []crdt.Operation{opA, opB},
+			second: nil,
+			want: CompareResult{
+				Prefix:         "FOO",
+				FirstOnlyCount: 2,
+				FirstLatestMS:  new(int64(3_000)),
+			},
+		},
+		{
+			name:   "diverged",
+			first:  []crdt.Operation{opA, opAEdit, opB},
+			second: []crdt.Operation{opA, opAEdit, opC1, opC2},
+			want: CompareResult{
+				Prefix:          "FOO",
+				CommonCount:     2,
+				CommonLatestMS:  new(int64(2_000)),
+				FirstOnlyCount:  1,
+				FirstLatestMS:   new(int64(3_000)),
+				SecondOnlyCount: 2,
+				SecondLatestMS:  new(int64(5_000)),
+			},
+		},
+		{
+			name:   "disjoint",
+			first:  []crdt.Operation{opB},
+			second: []crdt.Operation{opC1, opC2},
+			want: CompareResult{
+				Prefix:          "FOO",
+				FirstOnlyCount:  1,
+				FirstLatestMS:   new(int64(3_000)),
+				SecondOnlyCount: 2,
+				SecondLatestMS:  new(int64(5_000)),
+			},
+		},
+		{
+			name:   "epoch wall time zero is reported rather than omitted",
+			first:  []crdt.Operation{opEpoch},
+			second: []crdt.Operation{opEpoch, withWall(setTitle("FOO-dddddd", "op-epoch-2", "op-epoch", "bob", 20, "Later"), 0)},
+			want: CompareResult{
+				Prefix:          "FOO",
+				CommonCount:     1,
+				CommonLatestMS:  new(int64(0)),
+				SecondOnlyCount: 1,
+				SecondLatestMS:  new(int64(0)),
+			},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			// Given
+			requireValidUnion(t, tc.first, tc.second)
+
+			// When
+			got := CompareOperationSets("FOO", tc.first, tc.second)
+
+			// Then
+			if diff := cmp.Diff(tc.want, got); diff != "" {
+				t.Fatalf("CompareResult mismatch (-want +got):\n%s", diff)
+			}
+		})
+	}
+}
+
+func TestCompareOperationSets_DuplicateOperationsWithinOneSide_CountedOnce(t *testing.T) {
+	t.Parallel()
+
+	// Given
+	common := createTicket("op-common", ticketA, 100)
+	common.WallTimeMS = 1_500
+	firstOnly := createTicket("op-first", ticketB, 200)
+	firstOnly.WallTimeMS = 2_500
+	secondOnly := createTicket("op-second", "FOO-cccccc", 300)
+	secondOnly.WallTimeMS = 3_500
+
+	first := []crdt.Operation{common, firstOnly, common, firstOnly, common}
+	second := []crdt.Operation{common, secondOnly, secondOnly, common}
+
+	// When
+	got := CompareOperationSets("FOO", first, second)
+
+	// Then
+	want := CompareResult{
+		Prefix:          "FOO",
+		CommonCount:     1,
+		CommonLatestMS:  new(int64(1_500)),
+		FirstOnlyCount:  1,
+		FirstLatestMS:   new(int64(2_500)),
+		SecondOnlyCount: 1,
+		SecondLatestMS:  new(int64(3_500)),
+	}
+	if diff := cmp.Diff(want, got); diff != "" {
+		t.Fatalf("CompareResult mismatch (-want +got):\n%s", diff)
+	}
+}
+
+func TestCompareOperationSets_LatestTimestamps_UseWallTimeNotHLCRegardlessOfOrder(t *testing.T) {
+	t.Parallel()
+
+	// In each group, one operation has a higher HLC and lower WallTimeMS, while
+	// the other has a lower HLC and higher WallTimeMS.
+	makeOp := func(opID, ticketID string, hlcMS, hlcLogical uint64, wallMS uint64) crdt.Operation {
+		op := createTicket(opID, ticketID, hlcMS)
+		op.HLC.LogicalCounter = hlcLogical
+		op.WallTimeMS = wallMS
+		return op
+	}
+
+	commonHighHLC := makeOp("c-high-hlc", "FOO-aaaaaa", 9_000, 5, 1_500)
+	commonHighWall := makeOp("c-high-wall", "FOO-bbbbbb", 2_000, 0, 4_500)
+	firstHighHLC := makeOp("f-high-hlc", "FOO-cccccc", 9_500, 3, 2_100)
+	firstHighWall := makeOp("f-high-wall", "FOO-dddddd", 1_000, 0, 5_100)
+	secondHighHLC := makeOp("s-high-hlc", "FOO-eeeeee", 9_900, 9, 2_700)
+	secondHighWall := makeOp("s-high-wall", "FOO-ffffff", 1_500, 0, 6_700)
+
+	orders := []struct {
+		name   string
+		first  []crdt.Operation
+		second []crdt.Operation
+	}{
+		{
+			name:   "ascending wall time",
+			first:  []crdt.Operation{commonHighHLC, commonHighWall, firstHighHLC, firstHighWall},
+			second: []crdt.Operation{commonHighHLC, commonHighWall, secondHighHLC, secondHighWall},
+		},
+		{
+			name:   "descending wall time",
+			first:  []crdt.Operation{firstHighWall, firstHighHLC, commonHighWall, commonHighHLC},
+			second: []crdt.Operation{secondHighWall, secondHighHLC, commonHighWall, commonHighHLC},
+		},
+	}
+
+	want := CompareResult{
+		Prefix:          "FOO",
+		CommonCount:     2,
+		CommonLatestMS:  new(int64(4_500)),
+		FirstOnlyCount:  2,
+		FirstLatestMS:   new(int64(5_100)),
+		SecondOnlyCount: 2,
+		SecondLatestMS:  new(int64(6_700)),
+	}
+
+	for _, tc := range orders {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			// Given
+			requireValidUnion(t, tc.first, tc.second)
+
+			// When
+			results := make([]CompareResult, 0, repeatedRuns)
+			for range repeatedRuns {
+				results = append(results, CompareOperationSets("FOO", tc.first, tc.second))
+			}
+
+			// Then
+			for run, got := range results {
+				if diff := cmp.Diff(want, got); diff != "" {
+					t.Fatalf("run %d: CompareResult mismatch (-want +got):\n%s", run, diff)
+				}
+			}
+		})
+	}
+}

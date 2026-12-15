@@ -1,0 +1,23 @@
+APP-111111  Wire CLI commands
+────────────────────────────────────────────────────────────────────────────────
+State:    open                 Priority: P1
+Ready:    no (claimed, blocked)
+Created:  by alice · 2026-12-13 12:00:00Z (2d ago)
+Claimed:  ● by agent-1 · 2026-12-15 11:30:00Z (30m ago)
+Labels:   cli:both  type:test
+
+Description ────────────────────────────────────────────────────────────────────
+  Check flags and exit codes.
+
+Acceptance Criteria ────────────────────────────────────────────────────────────
+  - All commands covered
+
+Relationships ──────────────────────────────────────────────────────────────────
+  parent:      APP-000000
+  children:    0
+  blocked_by:  APP-999999
+
+Comments (1) ───────────────────────────────────────────────────────────────────
+  APP-111111-c000001  alice · 2026-12-15 11:30:00Z
+  possibly diverged: title
+  Initial note.

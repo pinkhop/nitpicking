@@ -182,6 +182,7 @@ func decodeOp(r *reader) (crdt.Operation, error) {
 	var ticketID string
 	var endpoints [2]string
 	hasKey6 := mapLen == 9
+	key6IsArray := false
 	if hasKey6 {
 		if err := r.expectMapKey(6); err != nil {
 			return crdt.Operation{}, err
@@ -191,6 +192,7 @@ func decodeOp(r *reader) (crdt.Operation, error) {
 			return crdt.Operation{}, err
 		}
 		if pm == majorArray {
+			key6IsArray = true
 			if err := r.readArrayHeader(2); err != nil {
 				return crdt.Operation{}, err
 			}
@@ -224,18 +226,15 @@ func decodeOp(r *reader) (crdt.Operation, error) {
 	// Enforce exact key 6 shape and causal_parent nullability per op_type.
 	switch opType {
 	case crdt.OpTicketCreate:
-		if !hasKey6 || ticketID == "" && endpoints != [2]string{} {
+		if !hasKey6 || key6IsArray {
 			return crdt.Operation{}, fmt.Errorf("ticket_create requires tstr target")
-		}
-		if endpoints != [2]string{} {
-			return crdt.Operation{}, fmt.Errorf("ticket_create cannot use endpoints")
 		}
 		if op.CausalParent != nil {
 			return crdt.Operation{}, fmt.Errorf("ticket_create must have null causal_parent")
 		}
 		op.TicketID = ticketID
 	case crdt.OpBlockingSet, crdt.OpRelatedSet:
-		if !hasKey6 || ticketID != "" {
+		if !hasKey6 || !key6IsArray {
 			return crdt.Operation{}, fmt.Errorf("%s requires 2-element endpoints array", opType)
 		}
 		op.Endpoints = endpoints
@@ -247,7 +246,7 @@ func decodeOp(r *reader) (crdt.Operation, error) {
 			return crdt.Operation{}, fmt.Errorf("branch_dismiss requires non-null causal_parent")
 		}
 	default:
-		if !hasKey6 || endpoints != [2]string{} {
+		if !hasKey6 || key6IsArray {
 			return crdt.Operation{}, fmt.Errorf("%s requires tstr target", opType)
 		}
 		if op.CausalParent == nil {

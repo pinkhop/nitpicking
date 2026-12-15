@@ -1,0 +1,1378 @@
+package nitpicking_test
+
+import (
+	"bytes"
+	"context"
+	"crypto/rand"
+	"errors"
+	"io"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/google/go-cmp/cmp"
+
+	"github.com/pinkhop/nitpicking/internal/core"
+	"github.com/pinkhop/nitpicking/internal/crdt"
+	"github.com/pinkhop/nitpicking/internal/driving/nitpicking"
+	"github.com/pinkhop/nitpicking/internal/driving/shared"
+)
+
+type fixedClock struct{ t time.Time }
+
+func (f fixedClock) NowUTC() time.Time { return f.t }
+
+type cryptoRNG struct{}
+
+func (cryptoRNG) Read(p []byte) error {
+	_, err := io.ReadFull(rand.Reader, p)
+	return err
+}
+
+type failWriter struct{}
+
+func (failWriter) Write([]byte) (int, error) {
+	return 0, errors.New("broken pipe")
+}
+
+type stubService struct {
+	calledMethod string
+	shared       core.SharedOptions
+	labels       []string
+	orderBy      []string
+	rawID        string
+	expandMode   core.ExpandMode
+	includeBool  bool
+	dryRun       bool
+	checkID      string
+	token        core.OptionalToken
+	labelArg     string
+	bodyArg      string
+	posPrefix    string
+	outputPath   string
+	outputSet    bool
+	overwrite    bool
+	inputPath    string
+	inputs       []string
+	toBundlePath string
+	toBundleSet  bool
+	toleranceSec int64
+
+	ticketCreateReq        core.TicketCreateRequest
+	ticketUpdateReq        core.TicketUpdateRequest
+	ticketDeleteReq        core.TicketDeleteRequest
+	stateCloseReq          core.StateCloseRequest
+	stateCloseCompletedReq core.StateCloseCompletedRequest
+	stateDeferReq          core.StateDeferRequest
+	stateUndeferReq        core.StateUndeferRequest
+	claimListReq           core.ClaimListRequest
+	claimAcquireReq        core.ClaimAcquireRequest
+	claimNextReq           core.ClaimNextRequest
+	queryListReq           core.QueryListRequest
+	querySearchReq         core.QuerySearchRequest
+	relMutateReq           core.RelMutateRequest
+	commentSearchReq       core.CommentSearchRequest
+
+	err                    error
+	ticketViews            []*core.TicketView
+	ticketView             *core.TicketView
+	ticketCreateRes        core.TicketCreateResult
+	ticketUpdateRes        core.TicketUpdateResult
+	ticketDeleteRes        core.TicketDeleteResult
+	historyEntries         []crdt.HistoryEntry
+	progressRes            core.TicketProgressResult
+	stateRes               core.StateTransitionResult
+	stateCloseCompletedRes core.StateCloseCompletedResult
+	claimReceipt           core.ClaimReceipt
+	claimReleaseID         string
+	claimBreakRes          core.ClaimBreakResult
+	querySearchHits        []core.QuerySearchHit
+	tallyRes               core.TallyResult
+	relMutateRes           core.RelMutateResult
+	relSummaryRes          core.RelSummaryResult
+	relGraphRes            core.RelGraphResult
+	relTreeRes             core.RelTreeResult
+	labelPropagateRes      core.LabelPropagateResult
+	labelGroups            []core.LabelListGroup
+	commentAddRes          core.CommentAddResult
+	commentMatch           core.CommentMatch
+	commentMatches         []core.CommentMatch
+	workspaceInfo          core.WorkspaceInfo
+	doctorReport           core.DoctorReport
+	fixResult              core.FixResult
+	bundleCreateRes        core.BundleCreateResult
+	bundleRestoreRes       core.BundleRestoreResult
+	bundleMergeRes         core.BundleMergeResult
+	bundleCombineRes       core.BundleCombineResult
+	bundleCompareRes       core.BundleCompareResult
+}
+
+func (s *stubService) Ready(_ context.Context, sh core.SharedOptions, labels, orderBy []string) ([]*core.TicketView, error) {
+	s.calledMethod, s.shared, s.labels, s.orderBy = "Ready", sh, labels, orderBy
+	return s.ticketViews, s.err
+}
+
+func (s *stubService) TicketCreate(_ context.Context, req core.TicketCreateRequest) (core.TicketCreateResult, error) {
+	s.calledMethod, s.shared, s.ticketCreateReq = "TicketCreate", req.Shared, req
+	return s.ticketCreateRes, s.err
+}
+
+func (s *stubService) TicketShow(_ context.Context, sh core.SharedOptions, rawTicketID string) (*core.TicketView, error) {
+	s.calledMethod, s.shared, s.rawID = "TicketShow", sh, rawTicketID
+	return s.ticketView, s.err
+}
+
+func (s *stubService) TicketUpdate(_ context.Context, req core.TicketUpdateRequest) (core.TicketUpdateResult, error) {
+	s.calledMethod, s.shared, s.ticketUpdateReq = "TicketUpdate", req.Shared, req
+	return s.ticketUpdateRes, s.err
+}
+
+func (s *stubService) TicketDelete(_ context.Context, req core.TicketDeleteRequest) (core.TicketDeleteResult, error) {
+	s.calledMethod, s.shared, s.ticketDeleteReq = "TicketDelete", req.Shared, req
+	return s.ticketDeleteRes, s.err
+}
+
+func (s *stubService) TicketHistory(_ context.Context, sh core.SharedOptions, rawTicketID string) ([]crdt.HistoryEntry, error) {
+	s.calledMethod, s.shared, s.rawID = "TicketHistory", sh, rawTicketID
+	return s.historyEntries, s.err
+}
+
+func (s *stubService) TicketProgress(_ context.Context, sh core.SharedOptions, rawTicketID string) (core.TicketProgressResult, error) {
+	s.calledMethod, s.shared, s.rawID = "TicketProgress", sh, rawTicketID
+	return s.progressRes, s.err
+}
+
+func (s *stubService) StateClose(_ context.Context, req core.StateCloseRequest) (core.StateTransitionResult, error) {
+	s.calledMethod, s.shared, s.stateCloseReq = "StateClose", req.Shared, req
+	return s.stateRes, s.err
+}
+
+func (s *stubService) StateCloseCompleted(_ context.Context, req core.StateCloseCompletedRequest) (core.StateCloseCompletedResult, error) {
+	s.calledMethod, s.shared, s.stateCloseCompletedReq = "StateCloseCompleted", req.Shared, req
+	return s.stateCloseCompletedRes, s.err
+}
+
+func (s *stubService) StateDefer(_ context.Context, req core.StateDeferRequest) (core.StateTransitionResult, error) {
+	s.calledMethod, s.shared, s.stateDeferReq = "StateDefer", req.Shared, req
+	return s.stateRes, s.err
+}
+
+func (s *stubService) StateUndefer(_ context.Context, req core.StateUndeferRequest) (core.StateTransitionResult, error) {
+	s.calledMethod, s.shared, s.stateUndeferReq = "StateUndefer", req.Shared, req
+	return s.stateRes, s.err
+}
+
+func (s *stubService) ClaimList(_ context.Context, req core.ClaimListRequest) ([]*core.TicketView, error) {
+	s.calledMethod, s.shared, s.claimListReq = "ClaimList", req.Shared, req
+	return s.ticketViews, s.err
+}
+
+func (s *stubService) ClaimAcquire(_ context.Context, req core.ClaimAcquireRequest) (core.ClaimReceipt, error) {
+	s.calledMethod, s.shared, s.claimAcquireReq = "ClaimAcquire", req.Shared, req
+	return s.claimReceipt, s.err
+}
+
+func (s *stubService) ClaimNext(_ context.Context, req core.ClaimNextRequest) (core.ClaimReceipt, error) {
+	s.calledMethod, s.shared, s.claimNextReq = "ClaimNext", req.Shared, req
+	return s.claimReceipt, s.err
+}
+
+func (s *stubService) ClaimRelease(_ context.Context, sh core.SharedOptions, rawTicketID string, token core.OptionalToken) (string, error) {
+	s.calledMethod, s.shared, s.rawID, s.token = "ClaimRelease", sh, rawTicketID, token
+	return s.claimReleaseID, s.err
+}
+
+func (s *stubService) ClaimBreak(_ context.Context, sh core.SharedOptions, rawTicketID string) (core.ClaimBreakResult, error) {
+	s.calledMethod, s.shared, s.rawID = "ClaimBreak", sh, rawTicketID
+	return s.claimBreakRes, s.err
+}
+
+func (s *stubService) QueryList(_ context.Context, req core.QueryListRequest) ([]*core.TicketView, error) {
+	s.calledMethod, s.shared, s.queryListReq = "QueryList", req.Shared, req
+	return s.ticketViews, s.err
+}
+
+func (s *stubService) QueryBlocked(_ context.Context, sh core.SharedOptions, labels, orderBy []string) ([]*core.TicketView, error) {
+	s.calledMethod, s.shared, s.labels, s.orderBy = "QueryBlocked", sh, labels, orderBy
+	return s.ticketViews, s.err
+}
+
+func (s *stubService) QueryClosable(_ context.Context, sh core.SharedOptions, labels, orderBy []string) ([]*core.TicketView, error) {
+	s.calledMethod, s.shared, s.labels, s.orderBy = "QueryClosable", sh, labels, orderBy
+	return s.ticketViews, s.err
+}
+
+func (s *stubService) QuerySearch(_ context.Context, req core.QuerySearchRequest) ([]core.QuerySearchHit, error) {
+	s.calledMethod, s.shared, s.querySearchReq = "QuerySearch", req.Shared, req
+	return s.querySearchHits, s.err
+}
+
+func (s *stubService) QueryTally(_ context.Context, sh core.SharedOptions) (core.TallyResult, error) {
+	s.calledMethod, s.shared = "QueryTally", sh
+	return s.tallyRes, s.err
+}
+
+func (s *stubService) RelAdd(_ context.Context, req core.RelMutateRequest) (core.RelMutateResult, error) {
+	s.calledMethod, s.shared, s.relMutateReq = "RelAdd", req.Shared, req
+	return s.relMutateRes, s.err
+}
+
+func (s *stubService) RelRemove(_ context.Context, req core.RelMutateRequest) (core.RelMutateResult, error) {
+	s.calledMethod, s.shared, s.relMutateReq = "RelRemove", req.Shared, req
+	return s.relMutateRes, s.err
+}
+
+func (s *stubService) RelSummary(_ context.Context, sh core.SharedOptions, includeClosed bool) (core.RelSummaryResult, error) {
+	s.calledMethod, s.shared, s.includeBool = "RelSummary", sh, includeClosed
+	return s.relSummaryRes, s.err
+}
+
+func (s *stubService) RelGraph(_ context.Context, sh core.SharedOptions, includeClosed bool) (core.RelGraphResult, error) {
+	s.calledMethod, s.shared, s.includeBool = "RelGraph", sh, includeClosed
+	return s.relGraphRes, s.err
+}
+
+func (s *stubService) RelTree(_ context.Context, sh core.SharedOptions, rawTicketID string, expand core.ExpandMode) (core.RelTreeResult, error) {
+	s.calledMethod, s.shared, s.rawID, s.expandMode = "RelTree", sh, rawTicketID, expand
+	return s.relTreeRes, s.err
+}
+
+func (s *stubService) LabelSet(_ context.Context, sh core.SharedOptions, rawLabel, rawTicketID string) (string, string, string, error) {
+	s.calledMethod, s.shared, s.labelArg, s.rawID = "LabelSet", sh, rawLabel, rawTicketID
+	return rawTicketID, "k", "v", s.err
+}
+
+func (s *stubService) LabelRemove(_ context.Context, sh core.SharedOptions, rawKey, rawTicketID string) (string, string, error) {
+	s.calledMethod, s.shared, s.labelArg, s.rawID = "LabelRemove", sh, rawKey, rawTicketID
+	return rawTicketID, rawKey, s.err
+}
+
+func (s *stubService) LabelPropagate(_ context.Context, sh core.SharedOptions, rawKey, rawTicketID string) (core.LabelPropagateResult, error) {
+	s.calledMethod, s.shared, s.labelArg, s.rawID = "LabelPropagate", sh, rawKey, rawTicketID
+	return s.labelPropagateRes, s.err
+}
+
+func (s *stubService) LabelList(_ context.Context, sh core.SharedOptions) ([]core.LabelListGroup, error) {
+	s.calledMethod, s.shared = "LabelList", sh
+	return s.labelGroups, s.err
+}
+
+func (s *stubService) CommentAdd(_ context.Context, sh core.SharedOptions, rawTicketID, body string) (core.CommentAddResult, error) {
+	s.calledMethod, s.shared, s.rawID, s.bodyArg = "CommentAdd", sh, rawTicketID, body
+	return s.commentAddRes, s.err
+}
+
+func (s *stubService) CommentShow(_ context.Context, sh core.SharedOptions, rawCommentID string) (core.CommentMatch, error) {
+	s.calledMethod, s.shared, s.rawID = "CommentShow", sh, rawCommentID
+	return s.commentMatch, s.err
+}
+
+func (s *stubService) CommentSearch(_ context.Context, req core.CommentSearchRequest) ([]core.CommentMatch, error) {
+	s.calledMethod, s.shared, s.commentSearchReq = "CommentSearch", req.Shared, req
+	return s.commentMatches, s.err
+}
+
+func (s *stubService) WorkspaceInit(_ context.Context, sh core.SharedOptions, posPrefix string) (core.WorkspaceInfo, error) {
+	s.calledMethod, s.shared, s.posPrefix = "WorkspaceInit", sh, posPrefix
+	return s.workspaceInfo, s.err
+}
+
+func (s *stubService) WorkspaceInfo(_ context.Context, sh core.SharedOptions) (core.WorkspaceInfo, error) {
+	s.calledMethod, s.shared = "WorkspaceInfo", sh
+	return s.workspaceInfo, s.err
+}
+
+func (s *stubService) WorkspaceDoctor(_ context.Context, sh core.SharedOptions) (core.DoctorReport, error) {
+	s.calledMethod, s.shared = "WorkspaceDoctor", sh
+	return s.doctorReport, s.err
+}
+
+func (s *stubService) WorkspaceFix(_ context.Context, sh core.SharedOptions, checkID string, dryRun bool) (core.FixResult, error) {
+	s.calledMethod, s.shared, s.checkID, s.dryRun = "WorkspaceFix", sh, checkID, dryRun
+	return s.fixResult, s.err
+}
+
+func (s *stubService) WorkspaceReset(_ context.Context, sh core.SharedOptions) (core.WorkspaceInfo, error) {
+	s.calledMethod, s.shared = "WorkspaceReset", sh
+	return s.workspaceInfo, s.err
+}
+
+func (s *stubService) BundleCreate(_ context.Context, sh core.SharedOptions, outputPath string, outputSet, overwrite bool) (core.BundleCreateResult, error) {
+	s.calledMethod, s.shared, s.outputPath, s.outputSet, s.overwrite = "BundleCreate", sh, outputPath, outputSet, overwrite
+	return s.bundleCreateRes, s.err
+}
+
+func (s *stubService) BundleRestore(_ context.Context, sh core.SharedOptions, inputPath string, toleranceSeconds int64) (core.BundleRestoreResult, error) {
+	s.calledMethod, s.shared, s.inputPath, s.toleranceSec = "BundleRestore", sh, inputPath, toleranceSeconds
+	return s.bundleRestoreRes, s.err
+}
+
+func (s *stubService) BundleMerge(_ context.Context, sh core.SharedOptions, inputPath string, dryRun bool, toleranceSeconds int64) (core.BundleMergeResult, error) {
+	s.calledMethod, s.shared, s.inputPath, s.dryRun, s.toleranceSec = "BundleMerge", sh, inputPath, dryRun, toleranceSeconds
+	return s.bundleMergeRes, s.err
+}
+
+func (s *stubService) BundleCombine(_ context.Context, sh core.SharedOptions, inputs []string, outputPath string, overwrite bool) (core.BundleCombineResult, error) {
+	s.calledMethod, s.shared, s.inputs, s.outputPath, s.overwrite = "BundleCombine", sh, inputs, outputPath, overwrite
+	return s.bundleCombineRes, s.err
+}
+
+func (s *stubService) BundleCompare(_ context.Context, sh core.SharedOptions, inputPath, toBundlePath string, toBundleSet bool) (core.BundleCompareResult, error) {
+	s.calledMethod, s.shared, s.inputPath, s.toBundlePath, s.toBundleSet = "BundleCompare", sh, inputPath, toBundlePath, toBundleSet
+	return s.bundleCompareRes, s.err
+}
+
+func runNP(t *testing.T, svc nitpicking.Service, env shared.EnvLookup, args ...string) (int, string, string) {
+	t.Helper()
+	if env == nil {
+		env = func(k string) string {
+			if k == "NO_COLOR" {
+				return "1"
+			}
+			return ""
+		}
+	}
+	var outBuf, errBuf bytes.Buffer
+	streams := shared.IOStreams{
+		Stdin:  strings.NewReader(""),
+		Stdout: &outBuf,
+		Stderr: &errBuf,
+	}
+	now := fixedClock{time.Date(2026, 12, 15, 12, 0, 0, 0, time.UTC)}
+	code := nitpicking.Run(t.Context(), svc, now, cryptoRNG{}, streams, env, "/work", append([]string{"nitpicking"}, args...))
+	return code, outBuf.String(), errBuf.String()
+}
+
+func sampleTicket() *core.TicketView {
+	ts := time.Date(2026, 12, 15, 11, 0, 0, 0, time.UTC).UnixMilli()
+	return &core.TicketView{
+		TicketID:    "APP-aaaaaa",
+		Title:       "Sample ticket",
+		Priority:    crdt.PriorityP1,
+		State:       crdt.StateOpen,
+		Author:      "alice",
+		Labels:      map[string]string{"env": "prod"},
+		CreatedAtMS: ts,
+		Ready:       true,
+		Claimed:     true,
+		ClaimAuthor: new("alice"),
+		ClaimedAtMS: new(ts),
+	}
+}
+
+func TestNitpicking_All45LeafCommands_Wiring(t *testing.T) {
+	t.Parallel()
+
+	ts := time.Date(2026, 12, 15, 11, 0, 0, 0, time.UTC).UnixMilli()
+	npShared := func(author string) core.SharedOptions {
+		return core.SharedOptions{Mode: core.ModeNitpicking, Author: author, CWD: "/work"}
+	}
+
+	t.Run("ready", func(t *testing.T) {
+		t.Parallel()
+
+		// Given
+		stub := &stubService{ticketViews: []*core.TicketView{sampleTicket()}}
+
+		// When
+		code, out, errOut := runNP(t, stub, nil, "ready", "--label", "env:prod", "--order-by", "priority:asc", "--no-trunc")
+
+		// Then
+		if code != 0 || errOut != "" || stub.calledMethod != "Ready" || !strings.Contains(out, "APP-aaaaaa") {
+			t.Fatalf("code=%d err=%q out=%q", code, errOut, out)
+		}
+		if diff := cmp.Diff([]string{"env:prod"}, stub.labels); diff != "" {
+			t.Fatalf("labels mismatch:\n%s", diff)
+		}
+		if diff := cmp.Diff([]string{"priority:asc"}, stub.orderBy); diff != "" {
+			t.Fatalf("orderBy mismatch:\n%s", diff)
+		}
+	})
+
+	t.Run("ticket create", func(t *testing.T) {
+		t.Parallel()
+
+		// Given
+		stub := &stubService{ticketCreateRes: core.TicketCreateResult{
+			TicketID: "APP-111111", CreatedAtMS: ts, Claimed: true, ClaimToken: "npt_tok", ClaimAuthor: "alice", ClaimedAtMS: ts,
+		}}
+
+		// When
+		code, out, errOut := runNP(t, stub, nil, "ticket", "create",
+			"--title", "T", "--description", "D", "--acceptance-criteria", "AC",
+			"--priority", "P1", "--state", "deferred", "--parent", "APP-000000",
+			"--label", "env:prod", "--claim", "--author", "alice")
+
+		// Then
+		if code != 0 || errOut != "" || stub.calledMethod != "TicketCreate" || !strings.Contains(out, "npt_tok") {
+			t.Fatalf("code=%d err=%q out=%q", code, errOut, out)
+		}
+		want := core.TicketCreateRequest{
+			Shared:             npShared("alice"),
+			Title:              "T",
+			Description:        "D",
+			AcceptanceCriteria: "AC",
+			Priority:           crdt.PriorityP1,
+			State:              crdt.StateDeferred,
+			Parent:             new("APP-000000"),
+			Labels:             []core.LabelPair{{Key: "env", Value: "prod"}},
+			Claim:              true,
+		}
+		if diff := cmp.Diff(want, stub.ticketCreateReq); diff != "" {
+			t.Fatalf("TicketCreateRequest mismatch:\n%s", diff)
+		}
+	})
+
+	t.Run("ticket show", func(t *testing.T) {
+		t.Parallel()
+
+		// Given
+		stub := &stubService{ticketView: sampleTicket()}
+
+		// When
+		code, out, errOut := runNP(t, stub, nil, "ticket", "show", "APP-aaaaaa", "--include-comments")
+
+		// Then
+		if code != 0 || errOut != "" || stub.calledMethod != "TicketShow" || stub.rawID != "APP-aaaaaa" || !strings.Contains(out, "APP-aaaaaa") {
+			t.Fatalf("code=%d err=%q id=%q", code, errOut, stub.rawID)
+		}
+	})
+
+	t.Run("ticket update setters", func(t *testing.T) {
+		t.Parallel()
+
+		// Given
+		stub := &stubService{ticketUpdateRes: core.TicketUpdateResult{TicketID: "APP-aaaaaa"}}
+
+		// When
+		code, _, errOut := runNP(t, stub, nil, "ticket", "update", "APP-aaaaaa",
+			"--title", "New", "--description", "D2", "--acceptance-criteria", "AC2", "--priority", "P0", "--parent", "APP-000000", "--author", "alice")
+
+		// Then
+		if code != 0 || errOut != "" || stub.calledMethod != "TicketUpdate" {
+			t.Fatalf("code=%d err=%q", code, errOut)
+		}
+		want := core.TicketUpdateRequest{
+			Shared:             npShared("alice"),
+			TicketID:           "APP-aaaaaa",
+			Title:              new("New"),
+			Description:        new("D2"),
+			AcceptanceCriteria: new("AC2"),
+			Priority:           new(crdt.PriorityP0),
+			ParentSet:          true,
+			Parent:             new("APP-000000"),
+		}
+		if diff := cmp.Diff(want, stub.ticketUpdateReq); diff != "" {
+			t.Fatalf("TicketUpdateRequest mismatch:\n%s", diff)
+		}
+	})
+
+	t.Run("ticket update clear flags", func(t *testing.T) {
+		t.Parallel()
+
+		// Given
+		stub := &stubService{ticketUpdateRes: core.TicketUpdateResult{TicketID: "APP-aaaaaa"}}
+
+		// When
+		code, _, errOut := runNP(t, stub, nil, "ticket", "update", "APP-aaaaaa",
+			"--clear-description", "--clear-acceptance-criteria", "--clear-parent", "--author", "alice")
+
+		// Then
+		if code != 0 || errOut != "" || stub.calledMethod != "TicketUpdate" {
+			t.Fatalf("code=%d err=%q", code, errOut)
+		}
+		want := core.TicketUpdateRequest{
+			Shared:             npShared("alice"),
+			TicketID:           "APP-aaaaaa",
+			Description:        new(""),
+			AcceptanceCriteria: new(""),
+			ParentSet:          true,
+			Parent:             nil,
+		}
+		if diff := cmp.Diff(want, stub.ticketUpdateReq); diff != "" {
+			t.Fatalf("TicketUpdateRequest mismatch:\n%s", diff)
+		}
+	})
+
+	t.Run("ticket delete", func(t *testing.T) {
+		t.Parallel()
+
+		// Given
+		stub := &stubService{ticketDeleteRes: core.TicketDeleteResult{
+			TicketID: "APP-aaaaaa", HadChildren: true, ChildrenMode: core.ChildrenDetach, DeletedCount: 1, DetachedCount: 1,
+			TicketOutcomes: []core.TicketDeleteOutcome{{TicketID: "APP-aaaaaa", Outcome: "deleted"}},
+		}}
+
+		// When
+		code, out, errOut := runNP(t, stub, nil, "ticket", "delete", "APP-aaaaaa", "--children", "detach", "--claim-token", "tok", "--author", "alice")
+
+		// Then
+		if code != 0 || errOut != "" || stub.calledMethod != "TicketDelete" || !strings.Contains(out, "APP-aaaaaa") {
+			t.Fatalf("code=%d err=%q", code, errOut)
+		}
+		want := core.TicketDeleteRequest{
+			Shared:   npShared("alice"),
+			TicketID: "APP-aaaaaa",
+			Children: core.ChildrenDetach,
+			Token:    core.OptionalToken{Present: true, Value: "tok"},
+		}
+		if diff := cmp.Diff(want, stub.ticketDeleteReq); diff != "" {
+			t.Fatalf("TicketDeleteRequest mismatch:\n%s", diff)
+		}
+	})
+
+	t.Run("ticket history", func(t *testing.T) {
+		t.Parallel()
+
+		// Given
+		stub := &stubService{historyEntries: []crdt.HistoryEntry{{OpID: "1", OpType: crdt.OpTicketCreate, Author: "alice", WallTimeMS: uint64(ts), Payload: crdt.HistoryPayload{Title: "Sample", Priority: crdt.PriorityP2, State: crdt.StateOpen}}}} // #nosec G115 -- fixed test timestamp
+
+		// When
+		code, out, errOut := runNP(t, stub, nil, "ticket", "history", "APP-aaaaaa", "--oneline")
+
+		// Then
+		if code != 0 || errOut != "" || stub.calledMethod != "TicketHistory" || stub.rawID != "APP-aaaaaa" || !strings.Contains(out, "ticket_create") {
+			t.Fatalf("code=%d err=%q", code, errOut)
+		}
+	})
+
+	t.Run("ticket progress", func(t *testing.T) {
+		t.Parallel()
+
+		// Given
+		stub := &stubService{progressRes: core.TicketProgressResult{TicketID: "APP-aaaaaa", Closed: 1, Total: 1, DescendantsClosed: true}}
+
+		// When
+		code, out, errOut := runNP(t, stub, nil, "ticket", "progress", "APP-aaaaaa")
+
+		// Then
+		if code != 0 || errOut != "" || stub.calledMethod != "TicketProgress" || stub.rawID != "APP-aaaaaa" || !strings.Contains(out, "APP-aaaaaa") {
+			t.Fatalf("code=%d err=%q", code, errOut)
+		}
+	})
+
+	t.Run("state close", func(t *testing.T) {
+		t.Parallel()
+
+		// Given
+		stub := &stubService{stateRes: core.StateTransitionResult{TransitionedIDs: []string{"APP-aaaaaa"}}}
+
+		// When
+		code, _, errOut := runNP(t, stub, nil, "state", "close", "APP-aaaaaa", "--reason", "Done", "--claim-token", "tok", "--retain-claim", "--cascade", "--author", "alice")
+
+		// Then
+		if code != 0 || errOut != "" || stub.calledMethod != "StateClose" {
+			t.Fatalf("code=%d err=%q", code, errOut)
+		}
+		want := core.StateCloseRequest{
+			Shared:        npShared("alice"),
+			TicketID:      "APP-aaaaaa",
+			ClosingReason: "Done",
+			Token:         core.OptionalToken{Present: true, Value: "tok"},
+			RetainClaim:   true,
+			Cascade:       true,
+		}
+		if diff := cmp.Diff(want, stub.stateCloseReq); diff != "" {
+			t.Fatalf("StateCloseRequest mismatch:\n%s", diff)
+		}
+	})
+
+	t.Run("state close-completed", func(t *testing.T) {
+		t.Parallel()
+
+		// Given
+		stub := &stubService{stateCloseCompletedRes: core.StateCloseCompletedResult{DryRun: true, Entries: []core.CloseCompletedEntry{{TicketID: "APP-000000", Outcome: "would_close"}}}}
+
+		// When
+		code, out, errOut := runNP(t, stub, nil, "state", "close-completed", "--reason", "All done", "--label", "env:prod", "--on-claimed", "skip", "--dry-run", "--author", "alice")
+
+		// Then
+		if code != 0 || errOut != "" || stub.calledMethod != "StateCloseCompleted" || !strings.Contains(out, "APP-000000") {
+			t.Fatalf("code=%d err=%q out=%q", code, errOut, out)
+		}
+		want := core.StateCloseCompletedRequest{
+			Shared:        npShared("alice"),
+			ClosingReason: "All done",
+			Labels:        []string{"env:prod"},
+			OnClaimed:     core.OnClaimedSkip,
+			DryRun:        true,
+		}
+		if diff := cmp.Diff(want, stub.stateCloseCompletedReq); diff != "" {
+			t.Fatalf("StateCloseCompletedRequest mismatch:\n%s", diff)
+		}
+	})
+
+	t.Run("state defer", func(t *testing.T) {
+		t.Parallel()
+
+		// Given
+		stub := &stubService{stateRes: core.StateTransitionResult{TransitionedIDs: []string{"APP-aaaaaa"}}}
+
+		// When
+		code, _, errOut := runNP(t, stub, nil, "state", "defer", "APP-aaaaaa", "--claim-token", "tok", "--retain-claim", "--cascade", "--on-claimed", "skip", "--author", "alice")
+
+		// Then
+		if code != 0 || errOut != "" || stub.calledMethod != "StateDefer" {
+			t.Fatalf("code=%d err=%q", code, errOut)
+		}
+		want := core.StateDeferRequest{
+			Shared:       npShared("alice"),
+			TicketID:     "APP-aaaaaa",
+			Token:        core.OptionalToken{Present: true, Value: "tok"},
+			RetainClaim:  true,
+			Cascade:      true,
+			OnClaimed:    core.OnClaimedSkip,
+			OnClaimedSet: true,
+		}
+		if diff := cmp.Diff(want, stub.stateDeferReq); diff != "" {
+			t.Fatalf("StateDeferRequest mismatch:\n%s", diff)
+		}
+	})
+
+	t.Run("state undefer", func(t *testing.T) {
+		t.Parallel()
+
+		// Given
+		stub := &stubService{stateRes: core.StateTransitionResult{TransitionedIDs: []string{"APP-aaaaaa"}}}
+
+		// When
+		code, _, errOut := runNP(t, stub, nil, "state", "undefer", "--label", "env:prod", "--cascade", "--on-claimed", "skip", "--author", "alice")
+
+		// Then
+		if code != 0 || errOut != "" || stub.calledMethod != "StateUndefer" {
+			t.Fatalf("code=%d err=%q", code, errOut)
+		}
+		want := core.StateUndeferRequest{
+			Shared:       npShared("alice"),
+			Labels:       []string{"env:prod"},
+			Cascade:      true,
+			OnClaimed:    core.OnClaimedSkip,
+			OnClaimedSet: true,
+		}
+		if diff := cmp.Diff(want, stub.stateUndeferReq); diff != "" {
+			t.Fatalf("StateUndeferRequest mismatch:\n%s", diff)
+		}
+	})
+
+	t.Run("claim list", func(t *testing.T) {
+		t.Parallel()
+
+		// Given
+		stub := &stubService{ticketViews: []*core.TicketView{sampleTicket()}}
+
+		// When
+		code, _, errOut := runNP(t, stub, nil, "claim", "list", "--state", "open", "--label", "k:v", "--priority", "P1", "--order-by", "priority:asc")
+
+		// Then
+		if code != 0 || errOut != "" || stub.calledMethod != "ClaimList" {
+			t.Fatalf("code=%d err=%q", code, errOut)
+		}
+		want := core.ClaimListRequest{
+			Shared:     npShared(""),
+			States:     []string{"open"},
+			Labels:     []string{"k:v"},
+			Priorities: []string{"P1"},
+			OrderBy:    []string{"priority:asc"},
+		}
+		if diff := cmp.Diff(want, stub.claimListReq); diff != "" {
+			t.Fatalf("ClaimListRequest mismatch:\n%s", diff)
+		}
+	})
+
+	t.Run("claim acquire", func(t *testing.T) {
+		t.Parallel()
+
+		// Given
+		stub := &stubService{claimReceipt: core.ClaimReceipt{TicketID: "APP-aaaaaa", ClaimToken: "npt_tok", ClaimAuthor: "alice", ClaimedAtMS: ts}}
+
+		// When
+		code, out, errOut := runNP(t, stub, nil, "claim", "acquire", "APP-aaaaaa", "--label", "k:v", "--author", "alice")
+
+		// Then
+		if code != 0 || errOut != "" || stub.calledMethod != "ClaimAcquire" || !strings.Contains(out, "npt_tok") {
+			t.Fatalf("code=%d err=%q", code, errOut)
+		}
+		want := core.ClaimAcquireRequest{Shared: npShared("alice"), TicketID: "APP-aaaaaa", Labels: []string{"k:v"}}
+		if diff := cmp.Diff(want, stub.claimAcquireReq); diff != "" {
+			t.Fatalf("ClaimAcquireRequest mismatch:\n%s", diff)
+		}
+	})
+
+	t.Run("claim next", func(t *testing.T) {
+		t.Parallel()
+
+		// Given
+		stub := &stubService{claimReceipt: core.ClaimReceipt{TicketID: "APP-aaaaaa", ClaimToken: "npt_tok", ClaimAuthor: "alice", ClaimedAtMS: ts}}
+
+		// When
+		code, out, errOut := runNP(t, stub, nil, "claim", "next", "--label", "k:v", "--author", "alice")
+
+		// Then
+		if code != 0 || errOut != "" || stub.calledMethod != "ClaimNext" || !strings.Contains(out, "npt_tok") {
+			t.Fatalf("code=%d err=%q", code, errOut)
+		}
+		want := core.ClaimNextRequest{Shared: npShared("alice"), Labels: []string{"k:v"}}
+		if diff := cmp.Diff(want, stub.claimNextReq); diff != "" {
+			t.Fatalf("ClaimNextRequest mismatch:\n%s", diff)
+		}
+	})
+
+	t.Run("claim release", func(t *testing.T) {
+		t.Parallel()
+
+		// Given
+		stub := &stubService{claimReleaseID: "APP-aaaaaa"}
+
+		// When
+		code, out, errOut := runNP(t, stub, nil, "claim", "release", "APP-aaaaaa", "--claim-token", "npt_tok")
+
+		// Then
+		if code != 0 || errOut != "" || stub.calledMethod != "ClaimRelease" || stub.rawID != "APP-aaaaaa" || !stub.token.Present || stub.token.Value != "npt_tok" || !strings.Contains(out, "APP-aaaaaa") {
+			t.Fatalf("code=%d err=%q", code, errOut)
+		}
+	})
+
+	t.Run("claim break claimed and unclaimed", func(t *testing.T) {
+		t.Parallel()
+
+		// Given
+		stubClaimed := &stubService{claimBreakRes: core.ClaimBreakResult{TicketID: "APP-aaaaaa", WasClaimed: true, ClaimAuthor: "bob", ClaimedAtMS: ts}}
+		stubUnclaimed := &stubService{claimBreakRes: core.ClaimBreakResult{TicketID: "APP-aaaaaa", WasClaimed: false}}
+
+		// When
+		code1, out1, err1 := runNP(t, stubClaimed, nil, "claim", "break", "APP-aaaaaa")
+		code2, out2, err2 := runNP(t, stubUnclaimed, nil, "claim", "break", "APP-aaaaaa")
+
+		// Then
+		if code1 != 0 || err1 != "" || !strings.Contains(out1, "Claim broken") {
+			t.Fatalf("claimed break: code=%d err=%q out=%q", code1, err1, out1)
+		}
+		if code2 != 0 || err2 != "" || !strings.Contains(out2, "No active claim") {
+			t.Fatalf("unclaimed break: code=%d err=%q out=%q", code2, err2, out2)
+		}
+	})
+
+	t.Run("query list", func(t *testing.T) {
+		t.Parallel()
+
+		// Given
+		stub := &stubService{ticketViews: []*core.TicketView{sampleTicket()}}
+
+		// When
+		code, _, errOut := runNP(t, stub, nil, "query", "list", "--state", "open", "--label", "k:v", "--priority", "P1", "--parent", "APP-000000", "--root", "--claimed", "--unclaimed", "--ready", "--not-ready", "--created-by", "alice", "--order-by", "priority:asc", "--no-trunc")
+
+		// Then
+		if code != 0 || errOut != "" || stub.calledMethod != "QueryList" {
+			t.Fatalf("code=%d err=%q", code, errOut)
+		}
+		want := core.QueryListRequest{
+			Shared:     npShared(""),
+			States:     []string{"open"},
+			Labels:     []string{"k:v"},
+			Priorities: []string{"P1"},
+			Parent:     "APP-000000",
+			Root:       true,
+			Claimed:    true,
+			Unclaimed:  true,
+			Ready:      true,
+			NotReady:   true,
+			CreatedBy:  "alice",
+			OrderBy:    []string{"priority:asc"},
+		}
+		if diff := cmp.Diff(want, stub.queryListReq); diff != "" {
+			t.Fatalf("QueryListRequest mismatch:\n%s", diff)
+		}
+	})
+
+	t.Run("query blocked", func(t *testing.T) {
+		t.Parallel()
+
+		// Given
+		stub := &stubService{ticketViews: []*core.TicketView{sampleTicket()}}
+
+		// When
+		code, _, errOut := runNP(t, stub, nil, "query", "blocked", "--label", "k:v", "--order-by", "priority:asc", "--no-trunc")
+
+		// Then
+		if code != 0 || errOut != "" || stub.calledMethod != "QueryBlocked" || !cmp.Equal(stub.labels, []string{"k:v"}) || !cmp.Equal(stub.orderBy, []string{"priority:asc"}) {
+			t.Fatalf("code=%d err=%q", code, errOut)
+		}
+	})
+
+	t.Run("query closable", func(t *testing.T) {
+		t.Parallel()
+
+		// Given
+		stub := &stubService{ticketViews: []*core.TicketView{sampleTicket()}}
+
+		// When
+		code, _, errOut := runNP(t, stub, nil, "query", "closable", "--label", "k:v", "--order-by", "priority:asc", "--no-trunc")
+
+		// Then
+		if code != 0 || errOut != "" || stub.calledMethod != "QueryClosable" || !cmp.Equal(stub.labels, []string{"k:v"}) || !cmp.Equal(stub.orderBy, []string{"priority:asc"}) {
+			t.Fatalf("code=%d err=%q", code, errOut)
+		}
+	})
+
+	t.Run("query search", func(t *testing.T) {
+		t.Parallel()
+
+		// Given
+		stub := &stubService{querySearchHits: []core.QuerySearchHit{{Ticket: sampleTicket()}}}
+
+		// When
+		code, _, errOut := runNP(t, stub, nil, "query", "search", "needle", "--include-comments", "--state", "open", "--label", "k:v")
+
+		// Then
+		if code != 0 || errOut != "" || stub.calledMethod != "QuerySearch" {
+			t.Fatalf("code=%d err=%q", code, errOut)
+		}
+		want := core.QuerySearchRequest{Shared: npShared(""), Query: "needle", IncludeComments: true, States: []string{"open"}, Labels: []string{"k:v"}}
+		if diff := cmp.Diff(want, stub.querySearchReq); diff != "" {
+			t.Fatalf("QuerySearchRequest mismatch:\n%s", diff)
+		}
+	})
+
+	t.Run("query tally", func(t *testing.T) {
+		t.Parallel()
+
+		// Given
+		stub := &stubService{tallyRes: core.TallyResult{Total: 1, Open: 1, Ready: 1, ReasonsNotReady: map[string]int{}}}
+
+		// When
+		code, out, errOut := runNP(t, stub, nil, "query", "tally")
+
+		// Then
+		if code != 0 || errOut != "" || stub.calledMethod != "QueryTally" || !strings.Contains(out, "Workspace Tally") {
+			t.Fatalf("code=%d err=%q", code, errOut)
+		}
+	})
+
+	t.Run("rel add", func(t *testing.T) {
+		t.Parallel()
+
+		// Given
+		stub := &stubService{}
+
+		// When
+		code, _, errOut := runNP(t, stub, nil, "rel", "add", "--source", "APP-aaaaaa", "--type", "blocks", "--target", "APP-bbbbbb", "--author", "alice")
+
+		// Then
+		if code != 0 || errOut != "" || stub.calledMethod != "RelAdd" {
+			t.Fatalf("code=%d err=%q", code, errOut)
+		}
+		want := core.RelMutateRequest{Shared: npShared("alice"), Source: "APP-aaaaaa", Type: core.RelBlocks, Target: "APP-bbbbbb"}
+		if diff := cmp.Diff(want, stub.relMutateReq); diff != "" {
+			t.Fatalf("RelMutateRequest mismatch:\n%s", diff)
+		}
+	})
+
+	t.Run("rel remove", func(t *testing.T) {
+		t.Parallel()
+
+		// Given
+		stub := &stubService{}
+
+		// When
+		code, _, errOut := runNP(t, stub, nil, "rel", "remove", "--source", "APP-aaaaaa", "--type", "blocks", "--target", "APP-bbbbbb", "--author", "alice")
+
+		// Then
+		if code != 0 || errOut != "" || stub.calledMethod != "RelRemove" {
+			t.Fatalf("code=%d err=%q", code, errOut)
+		}
+		want := core.RelMutateRequest{Shared: npShared("alice"), Source: "APP-aaaaaa", Type: core.RelBlocks, Target: "APP-bbbbbb"}
+		if diff := cmp.Diff(want, stub.relMutateReq); diff != "" {
+			t.Fatalf("RelMutateRequest mismatch:\n%s", diff)
+		}
+	})
+
+	t.Run("rel summary", func(t *testing.T) {
+		t.Parallel()
+
+		// Given
+		stub := &stubService{}
+
+		// When
+		code, _, errOut := runNP(t, stub, nil, "rel", "summary", "--include-closed")
+
+		// Then
+		if code != 0 || errOut != "" || stub.calledMethod != "RelSummary" || !stub.includeBool {
+			t.Fatalf("code=%d err=%q", code, errOut)
+		}
+	})
+
+	t.Run("rel graph", func(t *testing.T) {
+		t.Parallel()
+
+		// Given
+		stub := &stubService{}
+
+		// When
+		code, _, errOut := runNP(t, stub, nil, "rel", "graph", "--include-closed", "--no-trunc")
+
+		// Then
+		if code != 0 || errOut != "" || stub.calledMethod != "RelGraph" || !stub.includeBool {
+			t.Fatalf("code=%d err=%q", code, errOut)
+		}
+	})
+
+	t.Run("rel tree", func(t *testing.T) {
+		t.Parallel()
+
+		// Given
+		stub := &stubService{relTreeRes: core.RelTreeResult{Root: &core.TreeNode{TicketID: "APP-aaaaaa", Priority: crdt.PriorityP1, State: crdt.StateOpen}, FocusedID: "APP-aaaaaa", Expand: core.ExpandSiblings}}
+
+		// When
+		code, _, errOut := runNP(t, stub, nil, "rel", "tree", "--ticket", "APP-aaaaaa", "--expand", "siblings", "--no-trunc")
+
+		// Then
+		if code != 0 || errOut != "" || stub.calledMethod != "RelTree" || stub.rawID != "APP-aaaaaa" || stub.expandMode != core.ExpandSiblings {
+			t.Fatalf("code=%d err=%q", code, errOut)
+		}
+	})
+
+	t.Run("label set", func(t *testing.T) {
+		t.Parallel()
+
+		// Given
+		stub := &stubService{}
+
+		// When
+		code, _, errOut := runNP(t, stub, nil, "label", "set", "env:prod", "--ticket", "APP-aaaaaa", "--author", "alice")
+
+		// Then
+		if code != 0 || errOut != "" || stub.calledMethod != "LabelSet" || stub.labelArg != "env:prod" || stub.rawID != "APP-aaaaaa" {
+			t.Fatalf("code=%d err=%q", code, errOut)
+		}
+	})
+
+	t.Run("label remove", func(t *testing.T) {
+		t.Parallel()
+
+		// Given
+		stub := &stubService{}
+
+		// When
+		code, _, errOut := runNP(t, stub, nil, "label", "remove", "env", "--ticket", "APP-aaaaaa", "--author", "alice")
+
+		// Then
+		if code != 0 || errOut != "" || stub.calledMethod != "LabelRemove" || stub.labelArg != "env" || stub.rawID != "APP-aaaaaa" {
+			t.Fatalf("code=%d err=%q", code, errOut)
+		}
+	})
+
+	t.Run("label propagate", func(t *testing.T) {
+		t.Parallel()
+
+		// Given
+		stub := &stubService{labelPropagateRes: core.LabelPropagateResult{Key: "env", Value: "prod", UpdatedIDs: []string{"APP-bbbbbb"}}}
+
+		// When
+		code, _, errOut := runNP(t, stub, nil, "label", "propagate", "env", "--ticket", "APP-aaaaaa", "--author", "alice")
+
+		// Then
+		if code != 0 || errOut != "" || stub.calledMethod != "LabelPropagate" || stub.labelArg != "env" || stub.rawID != "APP-aaaaaa" {
+			t.Fatalf("code=%d err=%q", code, errOut)
+		}
+	})
+
+	t.Run("label list", func(t *testing.T) {
+		t.Parallel()
+
+		// Given
+		stub := &stubService{labelGroups: []core.LabelListGroup{{Key: "env", Values: []core.LabelValueStat{{Value: "prod", Total: 1, Open: 1}}}}}
+
+		// When
+		code, _, errOut := runNP(t, stub, nil, "label", "list", "--no-trunc")
+
+		// Then
+		if code != 0 || errOut != "" || stub.calledMethod != "LabelList" {
+			t.Fatalf("code=%d err=%q", code, errOut)
+		}
+	})
+
+	t.Run("comment add", func(t *testing.T) {
+		t.Parallel()
+
+		// Given
+		stub := &stubService{commentAddRes: core.CommentAddResult{CommentID: "APP-aaaaaa-c000001", CreatedAtMS: ts}}
+
+		// When
+		code, _, errOut := runNP(t, stub, nil, "comment", "add", "--ticket", "APP-aaaaaa", "--body", "hi", "--author", "alice")
+
+		// Then
+		if code != 0 || errOut != "" || stub.calledMethod != "CommentAdd" || stub.rawID != "APP-aaaaaa" || stub.bodyArg != "hi" {
+			t.Fatalf("code=%d err=%q", code, errOut)
+		}
+	})
+
+	t.Run("comment show", func(t *testing.T) {
+		t.Parallel()
+
+		// Given
+		stub := &stubService{commentMatch: core.CommentMatch{TicketID: "APP-aaaaaa", Comment: core.CommentView{CommentID: "APP-aaaaaa-c000001", Author: "alice", Body: "hi", CreatedAtMS: ts}}}
+
+		// When
+		code, _, errOut := runNP(t, stub, nil, "comment", "show", "APP-aaaaaa-c000001")
+
+		// Then
+		if code != 0 || errOut != "" || stub.calledMethod != "CommentShow" || stub.rawID != "APP-aaaaaa-c000001" {
+			t.Fatalf("code=%d err=%q", code, errOut)
+		}
+	})
+
+	t.Run("comment search", func(t *testing.T) {
+		t.Parallel()
+
+		// Given
+		stub := &stubService{commentMatches: []core.CommentMatch{{TicketID: "APP-aaaaaa", Comment: core.CommentView{CommentID: "APP-aaaaaa-c000001", Author: "alice", Body: "hi", CreatedAtMS: ts}}}}
+
+		// When
+		code, _, errOut := runNP(t, stub, nil, "comment", "search", "hi", "--ticket", "APP-aaaaaa", "--comment-author", "alice", "--label", "k:v", "--parent", "APP-000000", "--tree", "APP-000000", "--related-to", "APP-bbbbbb")
+
+		// Then
+		if code != 0 || errOut != "" || stub.calledMethod != "CommentSearch" {
+			t.Fatalf("code=%d err=%q", code, errOut)
+		}
+		want := core.CommentSearchRequest{
+			Shared:        npShared(""),
+			Query:         "hi",
+			TicketID:      "APP-aaaaaa",
+			CommentAuthor: "alice",
+			Labels:        []string{"k:v"},
+			Parent:        "APP-000000",
+			Tree:          "APP-000000",
+			RelatedTo:     "APP-bbbbbb",
+		}
+		if diff := cmp.Diff(want, stub.commentSearchReq); diff != "" {
+			t.Fatalf("CommentSearchRequest mismatch:\n%s", diff)
+		}
+	})
+
+	t.Run("workspace init with and without positional prefix", func(t *testing.T) {
+		t.Parallel()
+
+		// Given
+		stubPos := &stubService{workspaceInfo: core.WorkspaceInfo{Path: "/work/.np", Prefix: "APP", ReplicaID: "rep-1"}}
+		stubFlag := &stubService{workspaceInfo: core.WorkspaceInfo{Path: "/work/.np", Prefix: "FLAG", ReplicaID: "rep-1"}}
+
+		// When
+		code1, _, err1 := runNP(t, stubPos, nil, "workspace", "init", "APP")
+		code2, _, err2 := runNP(t, stubFlag, nil, "workspace", "init", "--prefix", "FLAG")
+
+		// Then
+		if code1 != 0 || err1 != "" || stubPos.posPrefix != "APP" {
+			t.Fatalf("positional init: code=%d err=%q pos=%q", code1, err1, stubPos.posPrefix)
+		}
+		if code2 != 0 || err2 != "" || stubFlag.posPrefix != "" || stubFlag.shared.ExplicitPrefix != "FLAG" {
+			t.Fatalf("flag init: code=%d err=%q pos=%q pref=%q", code2, err2, stubFlag.posPrefix, stubFlag.shared.ExplicitPrefix)
+		}
+	})
+
+	t.Run("workspace info", func(t *testing.T) {
+		t.Parallel()
+
+		// Given
+		stub := &stubService{workspaceInfo: core.WorkspaceInfo{Path: "/work/.np", Prefix: "APP", ReplicaID: "rep-1"}}
+
+		// When
+		code, _, errOut := runNP(t, stub, nil, "workspace", "info")
+
+		// Then
+		if code != 0 || errOut != "" || stub.calledMethod != "WorkspaceInfo" {
+			t.Fatalf("code=%d err=%q", code, errOut)
+		}
+	})
+
+	t.Run("workspace doctor", func(t *testing.T) {
+		t.Parallel()
+
+		// Given
+		stub := &stubService{doctorReport: core.DoctorReport{WorkspacePath: "/work/.np", Healthy: true}}
+
+		// When
+		code, _, errOut := runNP(t, stub, nil, "workspace", "doctor")
+
+		// Then
+		if code != 0 || errOut != "" || stub.calledMethod != "WorkspaceDoctor" {
+			t.Fatalf("code=%d err=%q", code, errOut)
+		}
+	})
+
+	t.Run("workspace fix", func(t *testing.T) {
+		t.Parallel()
+
+		// Given
+		stub := &stubService{fixResult: core.FixResult{CheckID: "search_index", DryRun: true, IndexRebuilt: true}}
+
+		// When
+		code, out, errOut := runNP(t, stub, nil, "workspace", "fix", "search_index", "--dry-run", "--author", "alice")
+
+		// Then
+		if code != 0 || errOut != "" || stub.calledMethod != "WorkspaceFix" || stub.checkID != "search_index" || !stub.dryRun || !strings.Contains(out, "DRY RUN") {
+			t.Fatalf("code=%d err=%q out=%q", code, errOut, out)
+		}
+	})
+
+	t.Run("workspace reset", func(t *testing.T) {
+		t.Parallel()
+
+		// Given
+		stub := &stubService{workspaceInfo: core.WorkspaceInfo{Path: "/work/.np", Prefix: "APP", ReplicaID: "rep-2"}}
+
+		// When
+		code, _, errOut := runNP(t, stub, nil, "workspace", "reset")
+
+		// Then
+		if code != 0 || errOut != "" || stub.calledMethod != "WorkspaceReset" {
+			t.Fatalf("code=%d err=%q", code, errOut)
+		}
+	})
+
+	t.Run("bundle create with and without output path", func(t *testing.T) {
+		t.Parallel()
+
+		// Given
+		stubWith := &stubService{bundleCreateRes: core.BundleCreateResult{OutputPath: "out.npb", Prefix: "APP", BundleVersion: 1}}
+		stubDefault := &stubService{bundleCreateRes: core.BundleCreateResult{OutputPath: "APP.npb", Prefix: "APP", BundleVersion: 1}}
+
+		// When
+		code1, _, err1 := runNP(t, stubWith, nil, "bundle", "create", "out.npb", "--overwrite")
+		code2, _, err2 := runNP(t, stubDefault, nil, "bundle", "create")
+
+		// Then
+		if code1 != 0 || err1 != "" || !stubWith.outputSet || stubWith.outputPath != "out.npb" || !stubWith.overwrite {
+			t.Fatalf("with path: code=%d err=%q set=%v path=%q ow=%v", code1, err1, stubWith.outputSet, stubWith.outputPath, stubWith.overwrite)
+		}
+		if code2 != 0 || err2 != "" || stubDefault.outputSet || stubDefault.outputPath != "" || stubDefault.overwrite {
+			t.Fatalf("default path: code=%d err=%q set=%v path=%q ow=%v", code2, err2, stubDefault.outputSet, stubDefault.outputPath, stubDefault.overwrite)
+		}
+	})
+
+	t.Run("bundle restore", func(t *testing.T) {
+		t.Parallel()
+
+		// Given
+		stub := &stubService{bundleRestoreRes: core.BundleRestoreResult{WorkspacePath: "/work/.np", Prefix: "APP"}}
+
+		// When
+		code, _, errOut := runNP(t, stub, nil, "bundle", "restore", "in.npb", "--tolerance-seconds", "120")
+
+		// Then
+		if code != 0 || errOut != "" || stub.calledMethod != "BundleRestore" || stub.inputPath != "in.npb" || stub.toleranceSec != 120 {
+			t.Fatalf("code=%d err=%q", code, errOut)
+		}
+	})
+
+	t.Run("bundle merge", func(t *testing.T) {
+		t.Parallel()
+
+		// Given
+		stub := &stubService{bundleMergeRes: core.BundleMergeResult{InputPath: "in.npb", WorkspacePath: "/work/.np", DryRun: true}}
+
+		// When
+		code, _, errOut := runNP(t, stub, nil, "bundle", "merge", "in.npb", "--dry-run", "--tolerance-seconds", "90")
+
+		// Then
+		if code != 0 || errOut != "" || stub.calledMethod != "BundleMerge" || stub.inputPath != "in.npb" || !stub.dryRun || stub.toleranceSec != 90 {
+			t.Fatalf("code=%d err=%q", code, errOut)
+		}
+	})
+
+	t.Run("bundle combine", func(t *testing.T) {
+		t.Parallel()
+
+		// Given
+		stub := &stubService{bundleCombineRes: core.BundleCombineResult{OutputPath: "comb.npb", FirstInput: "a.npb", Prefix: "APP", BundleVersion: 1}}
+
+		// When
+		code, _, errOut := runNP(t, stub, nil, "bundle", "combine", "--input", "a.npb", "--input", "b.npb", "--output", "comb.npb", "--overwrite")
+
+		// Then
+		if code != 0 || errOut != "" || stub.calledMethod != "BundleCombine" || !cmp.Equal(stub.inputs, []string{"a.npb", "b.npb"}) || stub.outputPath != "comb.npb" || !stub.overwrite {
+			t.Fatalf("code=%d err=%q inputs=%v", code, errOut, stub.inputs)
+		}
+	})
+
+	t.Run("bundle compare workspace and --to-bundle modes", func(t *testing.T) {
+		t.Parallel()
+
+		// Given
+		stubWS := &stubService{bundleCompareRes: core.BundleCompareResult{FirstLabel: ".np", SecondLabel: "a.npb", FirstIsWS: true, Result: core.CompareResult{Prefix: "APP"}}}
+		stubTwo := &stubService{bundleCompareRes: core.BundleCompareResult{FirstLabel: "a.npb", SecondLabel: "b.npb", Result: core.CompareResult{Prefix: "APP"}}}
+
+		// When
+		code1, _, err1 := runNP(t, stubWS, nil, "bundle", "compare", "a.npb")
+		code2, _, err2 := runNP(t, stubTwo, nil, "bundle", "compare", "a.npb", "--to-bundle", "b.npb")
+
+		// Then
+		if code1 != 0 || err1 != "" || stubWS.inputPath != "a.npb" || stubWS.toBundleSet {
+			t.Fatalf("ws compare: code=%d err=%q toBundleSet=%v", code1, err1, stubWS.toBundleSet)
+		}
+		if code2 != 0 || err2 != "" || stubTwo.inputPath != "a.npb" || !stubTwo.toBundleSet || stubTwo.toBundlePath != "b.npb" {
+			t.Fatalf("two-bundle compare: code=%d err=%q toBundleSet=%v path=%q", code2, err2, stubTwo.toBundleSet, stubTwo.toBundlePath)
+		}
+	})
+
+	t.Run("author", func(t *testing.T) {
+		t.Parallel()
+
+		// Given
+		stub := &stubService{}
+
+		// When
+		code, out, errOut := runNP(t, stub, nil, "author", "--seed", "s1")
+
+		// Then
+		if code != 0 || errOut != "" || strings.TrimSpace(out) == "" {
+			t.Fatalf("code=%d err=%q out=%q", code, errOut, out)
+		}
+	})
+
+	t.Run("version", func(t *testing.T) {
+		t.Parallel()
+
+		// Given
+		stub := &stubService{}
+
+		// When
+		code, out, errOut := runNP(t, stub, nil, "version")
+
+		// Then
+		if code != 0 || errOut != "" || !strings.Contains(out, "nitpicking") {
+			t.Fatalf("code=%d err=%q out=%q", code, errOut, out)
+		}
+	})
+}
+
+func TestNitpicking_OrientationHelpFlagConflictsAndExitCodes(t *testing.T) {
+	t.Parallel()
+
+	t.Run("bare orientation, --help, and all 9 group bare invocations", func(t *testing.T) {
+		t.Parallel()
+
+		// Given
+		stub := &stubService{}
+		invocations := [][]string{
+			{},
+			{"--help"},
+			{"ticket"},
+			{"state"},
+			{"claim"},
+			{"query"},
+			{"rel"},
+			{"label"},
+			{"comment"},
+			{"workspace"},
+			{"bundle"},
+		}
+
+		// When / Then
+		for _, argv := range invocations {
+			code, out, errOut := runNP(t, stub, nil, argv...)
+			if code != 0 || errOut != "" || out == "" {
+				t.Fatalf("nitpicking %v: code=%d err=%q out=%q", argv, code, errOut, out)
+			}
+		}
+	})
+
+	t.Run("rejects conflicting flags and invalid flag values with exit 2", func(t *testing.T) {
+		t.Parallel()
+
+		cases := []struct {
+			name string
+			args []string
+		}{
+			{name: "create empty parent", args: []string{"ticket", "create", "--title", "T", "--parent", "", "--author", "alice"}},
+			{name: "create invalid priority", args: []string{"ticket", "create", "--title", "T", "--priority", "P9", "--author", "alice"}},
+			{name: "create invalid label", args: []string{"ticket", "create", "--title", "T", "--label", "badlabel", "--author", "alice"}},
+			{name: "update description + clear-description", args: []string{"ticket", "update", "APP-aaaaaa", "--description", "d", "--clear-description", "--author", "alice"}},
+			{name: "update acceptance-criteria + clear", args: []string{"ticket", "update", "APP-aaaaaa", "--acceptance-criteria", "a", "--clear-acceptance-criteria", "--author", "alice"}},
+			{name: "update parent + clear-parent", args: []string{"ticket", "update", "APP-aaaaaa", "--parent", "APP-000000", "--clear-parent", "--author", "alice"}},
+			{name: "update invalid priority", args: []string{"ticket", "update", "APP-aaaaaa", "--priority", "P9", "--author", "alice"}},
+			{name: "claim + no-claim", args: []string{"ticket", "create", "--title", "T", "--claim", "--no-claim", "--author", "alice"}},
+			{name: "missing positional arg", args: []string{"ticket", "show"}},
+			{name: "extra positional arg", args: []string{"ready", "extra"}},
+		}
+
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				t.Parallel()
+
+				// Given
+				stub := &stubService{}
+
+				// When
+				code, out, errOut := runNP(t, stub, nil, tc.args...)
+
+				// Then
+				if code != 2 || out != "" || !strings.Contains(errOut, "error[validation_error]:") {
+					t.Fatalf("expected exit 2 validation_error, got code=%d out=%q err=%q", code, out, errOut)
+				}
+			})
+		}
+	})
+
+	t.Run("maps all specified error categories to exit codes 1..7", func(t *testing.T) {
+		t.Parallel()
+
+		cases := []struct {
+			name     string
+			cat      core.Category
+			wantCode int
+		}{
+			{name: "storage_error", cat: core.CategoryStorageError, wantCode: 1},
+			{name: "validation_error", cat: core.CategoryValidationError, wantCode: 2},
+			{name: "not_found", cat: core.CategoryNotFound, wantCode: 3},
+			{name: "claim_conflict", cat: core.CategoryClaimConflict, wantCode: 4},
+			{name: "prefix_mismatch", cat: core.CategoryPrefixMismatch, wantCode: 5},
+			{name: "no_ready_ticket", cat: core.CategoryNoReadyTicket, wantCode: 6},
+			{name: "already_exists", cat: core.CategoryAlreadyExists, wantCode: 7},
+		}
+
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				t.Parallel()
+
+				// Given
+				stub := &stubService{err: &core.Error{
+					Category: tc.cat,
+					Reason:   "test_reason",
+					Title:    "Test",
+					Detail:   "detail",
+					Context:  &core.ErrorContext{ExpectedPrefix: "APP", ActualPrefix: "OTHER", TicketIDs: []string{"APP-aaaaaa"}},
+				}}
+
+				// When
+				code, out, errOut := runNP(t, stub, nil, "workspace", "init", "APP")
+
+				// Then
+				if code != tc.wantCode || out != "" || !strings.Contains(errOut, "error["+tc.cat.String()+"]:") {
+					t.Fatalf("expected exit %d %s, got code=%d out=%q err=%q", tc.wantCode, tc.cat, code, out, errOut)
+				}
+			})
+		}
+	})
+
+	t.Run("broken stdout pipe after ticket create --claim reports TicketID without claim_token", func(t *testing.T) {
+		t.Parallel()
+
+		// Given
+		ts := time.Date(2026, 12, 15, 11, 0, 0, 0, time.UTC).UnixMilli()
+		stub := &stubService{
+			ticketCreateRes: core.TicketCreateResult{TicketID: "APP-aaaaaa", CreatedAtMS: ts, Claimed: true, ClaimToken: "npt_secret", ClaimAuthor: "alice", ClaimedAtMS: ts},
+		}
+		var errBuf bytes.Buffer
+		streams := shared.IOStreams{Stdin: strings.NewReader(""), Stdout: failWriter{}, Stderr: &errBuf}
+		now := fixedClock{time.Date(2026, 12, 15, 12, 0, 0, 0, time.UTC)}
+
+		// When
+		code := nitpicking.Run(t.Context(), stub, now, cryptoRNG{}, streams, func(string) string { return "1" }, "/work",
+			[]string{"nitpicking", "ticket", "create", "--title", "T", "--claim", "--author", "alice"})
+
+		// Then
+		if code != 1 || !strings.Contains(errBuf.String(), "APP-aaaaaa") || strings.Contains(errBuf.String(), "npt_secret") {
+			t.Fatalf("expected exit 1 with TicketID and no claim_token, got code=%d err=%q", code, errBuf.String())
+		}
+	})
+}

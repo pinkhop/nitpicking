@@ -1,0 +1,12 @@
+First:      .np  (workspace)
+Second:     peer.npb  (bundle)
+Prefix:     APP
+
+OPERATIONS        COUNT  LATEST OPERATION
+────────────────────────────────────────────────────────────────────
+common               10  2026-12-13 12:00:00Z (2d ago)
+only in first         1  2026-12-15 11:30:00Z (30m ago)
+only in second        2  2026-12-15 11:30:00Z (30m ago)
+────────────────────────────────────────────────────────────────────
+Relation:   diverged — both sides have operations absent from the other
+Hint: Run nitpicking bundle merge peer.npb --dry-run to preview integrating new operations.

@@ -17,26 +17,30 @@ func Encode(b crdt.Bundle) ([]byte, error) {
 		return nil, fmt.Errorf("invalid prefix: %w", err)
 	}
 
-	ops, err := crdt.Deduplicate(b.Operations)
-	if err != nil {
-		return nil, err
+	// Validate wire-level invariants on every operation before emitting bytes.
+	rawOps := slices.Clone(b.Operations)
+	for i := range rawOps {
+		if err := validateWireOp(rawOps[i]); err != nil {
+			return nil, fmt.Errorf("op %d (%s): %w", i, rawOps[i].OpID, err)
+		}
+	}
+
+	// Deduplicate semantically identical operations and reject distinct operations
+	// sharing an identical 4-tuple stamp, keeping cross-stamp op_id conflict checks
+	// in the operation-set validation layer (NPB1-OP-003, NPB1-CONF-001).
+	slices.SortFunc(rawOps, crdt.CompareStamp)
+	ops := make([]crdt.Operation, 0, len(rawOps))
+	for _, op := range rawOps {
+		if len(ops) > 0 && crdt.CompareStamp(ops[len(ops)-1], op) == 0 {
+			if !crdt.EqualOperation(ops[len(ops)-1], op) {
+				return nil, fmt.Errorf("distinct operations share identical 4-tuple stamp (%s)", op.OpID)
+			}
+			continue
+		}
+		ops = append(ops, op)
 	}
 	if uint64(len(ops)) > crdt.MaxSafeUint {
 		return nil, fmt.Errorf("operation count %d exceeds safe uint limit", len(ops))
-	}
-
-	// Validate wire-level invariants on every operation before emitting bytes.
-	for i := range ops {
-		if err := validateWireOp(ops[i]); err != nil {
-			return nil, fmt.Errorf("op %d (%s): %w", i, ops[i].OpID, err)
-		}
-	}
-
-	slices.SortFunc(ops, crdt.CompareStamp)
-	for i := 1; i < len(ops); i++ {
-		if crdt.CompareStamp(ops[i-1], ops[i]) == 0 {
-			return nil, fmt.Errorf("distinct operations share identical 4-tuple stamp (%s and %s)", ops[i-1].OpID, ops[i].OpID)
-		}
 	}
 
 	// Item 0: Tag 55799 wrapping 4-entry map.

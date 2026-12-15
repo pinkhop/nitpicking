@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"maps"
 	"slices"
-	"strings"
 
 	"github.com/pinkhop/nitpicking/internal/crdt"
 )
@@ -106,7 +105,7 @@ func BuildMergeReport(preOps, incomingOps []crdt.Operation) MergeReport {
 	postReduced := crdt.Reduce(combined)
 
 	changed := countTicketsChanged(preReduced, postReduced)
-	conflicts := detectMergeConflicts(preOps, preByID, newOpsByID, preReduced, postReduced)
+	conflicts := detectMergeConflicts(preByID, newOpsByID, preReduced, postReduced)
 	diverged := detectMergeDivergedComments(preReduced, postReduced)
 	anomalies := collectStructuralAnomalies(postReduced)
 
@@ -170,7 +169,7 @@ func BuildCombineReport(bundles []crdt.Bundle, combinedOps []crdt.Operation) Mer
 		inputReduced[i] = crdt.Reduce(b.Operations)
 	}
 
-	conflicts := detectCombineConflicts(bundles, inputOpSets, postReduced)
+	conflicts := detectCombineConflicts(inputOpSets, postReduced)
 	diverged := detectCombineDivergedComments(inputOpSets, inputReduced, postReduced)
 	anomalies := collectStructuralAnomalies(postReduced)
 
@@ -377,12 +376,32 @@ func makeConflictOpInfo(side string, op crdt.Operation) ConflictOpInfo {
 	}
 }
 
+// operationsInStampOrder returns the operations of a set in ascending stamp
+// order, so that reports never depend on map iteration order.
+func operationsInStampOrder(opsByID map[string]crdt.Operation) []crdt.Operation {
+	return slices.SortedFunc(maps.Values(opsByID), crdt.CompareStamp)
+}
+
+// sortedSlotPairs returns every distinct ticket pair that has a slot in any of
+// slotMaps, in ascending order.
+func sortedSlotPairs(slotMaps ...map[[2]string]crdt.SlotOutcome) [][2]string {
+	var pairs [][2]string
+	for _, slots := range slotMaps {
+		pairs = slices.AppendSeq(pairs, maps.Keys(slots))
+	}
+	slices.SortFunc(pairs, func(a, b [2]string) int {
+		return slices.Compare(a[:], b[:])
+	})
+	return slices.Compact(pairs)
+}
+
 func detectMergeConflicts(
-	preOps []crdt.Operation,
 	preByID, newOpsByID map[string]crdt.Operation,
 	preReduced, postReduced crdt.ReducedState,
 ) []ConflictRecord {
 	var conflicts []ConflictRecord
+	localOps := operationsInStampOrder(preByID)
+	incomingOps := operationsInStampOrder(newOpsByID)
 
 	// 1. superseded_by_delete (NP-MERGE-003).
 	deletedIDs := make([]string, 0, len(postReduced.DeletedTickets))
@@ -400,14 +419,21 @@ func detectMergeConflicts(
 		var losers []ConflictOpInfo
 		if !preReduced.DeletedTickets[tid] {
 			// Case (a): pre-merge had affecting ops not observed by incoming delete.
-			for _, op := range preOps {
+			for _, op := range localOps {
 				if opAffectsTicketForDelete(op, tid) && !obs[op.OpID] {
 					losers = append(losers, makeConflictOpInfo("local", op))
 				}
 			}
 		} else {
 			// Case (b): pre-merge already deleted, incoming has affecting ops not observed.
-			for _, op := range newOpsByID {
+			// The incoming writes collided with the delete already here, so name that
+			// one even when the bundle carries a later delete of its own.
+			for _, del := range deletes {
+				if _, isLocal := preByID[del.OpID]; isLocal {
+					winDel = del
+				}
+			}
+			for _, op := range incomingOps {
 				if opAffectsTicketForDelete(op, tid) && !obs[op.OpID] {
 					losers = append(losers, makeConflictOpInfo("incoming", op))
 				}
@@ -442,42 +468,39 @@ func detectMergeConflicts(
 			if preT.State != crdt.StateClosed {
 				// Case (a)
 				var newCloses []crdt.Operation
-				for _, op := range newOpsByID {
+				for _, op := range incomingOps {
 					if op.OpType == crdt.OpStateSet && op.TicketID == tid && op.Payload.State == crdt.StateClosed {
 						newCloses = append(newCloses, op)
 					}
 				}
-				if len(newCloses) > 0 && preT.StateSlot.WinningEnd != nil && preT.StateSlot.WinningEnd.OpType == crdt.OpStateSet {
+				if preT.StateSlot.WinningEnd != nil {
+					// One close that missed the local write is a conflict, even when
+					// another incoming close observed it.
 					wLocal := *preT.StateSlot.WinningEnd
-					slices.SortFunc(newCloses, crdt.CompareStamp)
-					covered := false
-					for _, nc := range newCloses {
-						if isOpAncestorOrSelf(wLocal.OpID, nc.OpID, postReduced.OpsByID) {
-							covered = true
-							break
+					for _, newClose := range newCloses {
+						if isOpAncestorOrSelf(wLocal.OpID, newClose.OpID, postReduced.OpsByID) {
+							continue
 						}
-					}
-					if !covered {
 						conflicts = append(conflicts, ConflictRecord{
 							Category:   "superseded_by_close",
 							TicketID:   tid,
 							FieldOrKey: "state",
-							Winner:     makeConflictOpInfo("incoming", newCloses[0]),
+							Winner:     makeConflictOpInfo("incoming", newClose),
 							Losers:     []ConflictOpInfo{makeConflictOpInfo("local", wLocal)},
 						})
+						break
 					}
 				}
 			} else {
 				// Case (b): pre-merge was already closed; incoming has non-closed state_set not ancestor of any pre-merge close.
 				var preCloses []crdt.Operation
-				for _, op := range preOps {
+				for _, op := range localOps {
 					if op.OpType == crdt.OpStateSet && op.TicketID == tid && op.Payload.State == crdt.StateClosed {
 						preCloses = append(preCloses, op)
 					}
 				}
-				slices.SortFunc(preCloses, crdt.CompareStamp)
 				var losers []ConflictOpInfo
-				for _, op := range newOpsByID {
+				for _, op := range incomingOps {
 					if op.OpType == crdt.OpStateSet && op.TicketID == tid && op.Payload.State != crdt.StateClosed {
 						ancestorOfPre := false
 						for _, pc := range preCloses {
@@ -548,30 +571,7 @@ func detectMergeConflicts(
 	}
 
 	// 3. Pair-scoped relationship merge forks (NP-MERGE-005).
-	pairSet := make(map[[2]string]bool)
-	for p := range preReduced.BlockingSlots {
-		pairSet[p] = true
-	}
-	for p := range postReduced.BlockingSlots {
-		pairSet[p] = true
-	}
-	for p := range preReduced.RelatedSlots {
-		pairSet[p] = true
-	}
-	for p := range postReduced.RelatedSlots {
-		pairSet[p] = true
-	}
-	pairs := make([][2]string, 0, len(pairSet))
-	for p := range pairSet {
-		pairs = append(pairs, p)
-	}
-	slices.SortFunc(pairs, func(a, b [2]string) int {
-		if c := strings.Compare(a[0], b[0]); c != 0 {
-			return c
-		}
-		return strings.Compare(a[1], b[1])
-	})
-
+	pairs := sortedSlotPairs(preReduced.BlockingSlots, postReduced.BlockingSlots, preReduced.RelatedSlots, postReduced.RelatedSlots)
 	for _, pair := range pairs {
 		if postReduced.DeletedTickets[pair[0]] || postReduced.DeletedTickets[pair[1]] {
 			continue
@@ -593,72 +593,82 @@ func detectMergeConflicts(
 	return conflicts
 }
 
+// competingChildrenByParent groups the operations that write one slot by their
+// causal parent ("" for a relationship slot's implicit root). Each group is in
+// ascending stamp order, so its last element is the one the winning path follows
+// (NPB1-MODEL-004).
+func competingChildrenByParent(opsByID map[string]crdt.Operation, matchesSlot func(crdt.Operation) bool) map[string][]crdt.Operation {
+	children := make(map[string][]crdt.Operation)
+	for _, op := range opsByID {
+		if !matchesSlot(op) {
+			continue
+		}
+		parentID := ""
+		if op.CausalParent != nil {
+			parentID = *op.CausalParent
+		}
+		children[parentID] = append(children[parentID], op)
+	}
+	for _, siblings := range children {
+		slices.SortFunc(siblings, crdt.CompareStamp)
+	}
+	return children
+}
+
+// checkSlotMergeFork applies the Merge Fork test to one slot (NP-MERGE-005) and
+// reports at most one conflict, however many forks the slot has.
+//
+// It follows the pre-merge winning path down from the slot's root. Each fork on
+// the way adds its losing children to the report, and the last fork reached
+// supplies the winner. The walk ends at the first fork an incoming write wins:
+// from there the merged winning path leaves the pre-merge one, so any deeper
+// fork sits on a losing branch and decided nothing.
 func checkSlotMergeFork(
 	category, tid string, pair [2]string, fieldOrKey string,
 	preSlot crdt.SlotOutcome,
 	preByID, newOpsByID map[string]crdt.Operation,
 	matchesSlot func(crdt.Operation) bool,
 ) (ConflictRecord, bool) {
-	// Pre-merge winning path nodes (including root).
-	pathNodes := map[string]bool{preSlot.RootOpID: true}
-	for id := range preSlot.WinningPathIDs {
-		pathNodes[id] = true
+	localChildren := competingChildrenByParent(preByID, matchesSlot)
+	incomingChildren := competingChildrenByParent(newOpsByID, matchesSlot)
+
+	var winner crdt.Operation
+	var losers []ConflictOpInfo
+	parentID := preSlot.RootOpID
+	for len(localChildren[parentID]) > 0 {
+		localSiblings := localChildren[parentID]
+		localWinner := localSiblings[len(localSiblings)-1]
+
+		if incomingSiblings := incomingChildren[parentID]; len(incomingSiblings) > 0 {
+			siblings := slices.Concat(localSiblings, incomingSiblings)
+			slices.SortFunc(siblings, crdt.CompareStamp)
+			winner = siblings[len(siblings)-1]
+			for _, loser := range siblings[:len(siblings)-1] {
+				losers = append(losers, makeConflictOpInfo(sideLabel(loser.OpID, preByID), loser))
+			}
+			if winner.OpID != localWinner.OpID {
+				break
+			}
+		}
+		parentID = localWinner.OpID
 	}
 
-	// Group pre-merge and new-merge competing children by parent node on the pre-merge winning path.
-	preChildren := make(map[string][]crdt.Operation)
-	newChildren := make(map[string][]crdt.Operation)
-	for _, op := range preByID {
-		if !matchesSlot(op) {
-			continue
-		}
-		p := ""
-		if op.CausalParent != nil {
-			p = *op.CausalParent
-		}
-		if pathNodes[p] {
-			preChildren[p] = append(preChildren[p], op)
-		}
+	if len(losers) == 0 {
+		return ConflictRecord{}, false
 	}
-	for _, op := range newOpsByID {
-		if !matchesSlot(op) {
-			continue
-		}
-		p := ""
-		if op.CausalParent != nil {
-			p = *op.CausalParent
-		}
-		if pathNodes[p] {
-			newChildren[p] = append(newChildren[p], op)
-		}
-	}
-
-	for parentID, nKids := range newChildren {
-		pKids := preChildren[parentID]
-		if len(pKids) == 0 || len(nKids) == 0 {
-			continue
-		}
-		allKids := append(slices.Clone(pKids), nKids...)
-		slices.SortFunc(allKids, crdt.CompareStamp)
-		winner := allKids[len(allKids)-1]
-		losers := make([]ConflictOpInfo, 0, len(allKids)-1)
-		for _, k := range allKids[:len(allKids)-1] {
-			losers = append(losers, makeConflictOpInfo(sideLabel(k.OpID, preByID), k))
-		}
-		return ConflictRecord{
-			Category:   category,
-			TicketID:   tid,
-			Pair:       pair,
-			FieldOrKey: fieldOrKey,
-			Winner:     makeConflictOpInfo(sideLabel(winner.OpID, preByID), winner),
-			Losers:     losers,
-		}, true
-	}
-	return ConflictRecord{}, false
+	return ConflictRecord{
+		Category:   category,
+		TicketID:   tid,
+		Pair:       pair,
+		FieldOrKey: fieldOrKey,
+		Winner:     makeConflictOpInfo(sideLabel(winner.OpID, preByID), winner),
+		Losers:     losers,
+	}, true
 }
 
-func detectCombineConflicts(bundles []crdt.Bundle, inputOpSets []map[string]bool, postReduced crdt.ReducedState) []ConflictRecord {
+func detectCombineConflicts(inputOpSets []map[string]bool, postReduced crdt.ReducedState) []ConflictRecord {
 	var conflicts []ConflictRecord
+	combinedOps := operationsInStampOrder(postReduced.OpsByID)
 
 	// superseded_by_delete
 	var deletedIDs []string
@@ -673,7 +683,7 @@ func detectCombineConflicts(bundles []crdt.Bundle, inputOpSets []map[string]bool
 		}
 		winDel := deletes[len(deletes)-1]
 		var losers []ConflictOpInfo
-		for _, op := range postReduced.OpsByID {
+		for _, op := range combinedOps {
 			if opAffectsTicketForDelete(op, tid) && !obs[op.OpID] {
 				losers = append(losers, makeConflictOpInfo("input", op))
 			}
@@ -700,7 +710,7 @@ func detectCombineConflicts(bundles []crdt.Bundle, inputOpSets []map[string]bool
 		if mt.State == crdt.StateClosed {
 			var closes []crdt.Operation
 			var nonCloses []crdt.Operation
-			for _, op := range postReduced.OpsByID {
+			for _, op := range combinedOps {
 				if op.OpType == crdt.OpStateSet && op.TicketID == tid {
 					if op.Payload.State == crdt.StateClosed {
 						closes = append(closes, op)
@@ -709,7 +719,6 @@ func detectCombineConflicts(bundles []crdt.Bundle, inputOpSets []map[string]bool
 					}
 				}
 			}
-			slices.SortFunc(closes, crdt.CompareStamp)
 			var losers []ConflictOpInfo
 			for _, nc := range nonCloses {
 				covered := false
@@ -767,32 +776,30 @@ func detectCombineConflicts(bundles []crdt.Bundle, inputOpSets []map[string]bool
 	}
 
 	// Pair-scoped checks
-	for pair, slot := range postReduced.BlockingSlots {
+	for _, pair := range sortedSlotPairs(postReduced.BlockingSlots, postReduced.RelatedSlots) {
 		if postReduced.DeletedTickets[pair[0]] || postReduced.DeletedTickets[pair[1]] {
 			continue
 		}
 		if c, ok := checkCombineSlotFork("concurrent_relationship_write", pair[0], pair, "blocking",
-			slot, postReduced.OpsByID, inputOpSets, func(op crdt.Operation) bool {
+			postReduced.BlockingSlots[pair], postReduced.OpsByID, inputOpSets, func(op crdt.Operation) bool {
 				return op.OpType == crdt.OpBlockingSet && op.Endpoints == pair
 			}); ok {
 			conflicts = append(conflicts, c)
 		}
-	}
-	for pair, slot := range postReduced.RelatedSlots {
-		if postReduced.DeletedTickets[pair[0]] || postReduced.DeletedTickets[pair[1]] {
-			continue
-		}
 		if c, ok := checkCombineSlotFork("concurrent_relationship_write", pair[0], pair, "related_to",
-			slot, postReduced.OpsByID, inputOpSets, func(op crdt.Operation) bool {
+			postReduced.RelatedSlots[pair], postReduced.OpsByID, inputOpSets, func(op crdt.Operation) bool {
 				return op.OpType == crdt.OpRelatedSet && op.Endpoints == pair
 			}); ok {
 			conflicts = append(conflicts, c)
 		}
 	}
-	_ = bundles
 	return conflicts
 }
 
+// checkCombineSlotFork reports a conflict when the slot's combined winning path
+// has a fork whose winning and losing children never appear together in one input
+// (NP-MERGE-006, combine item 1). The winner is the slot's winning end, which
+// holds the final value and may lie below the fork.
 func checkCombineSlotFork(
 	category, tid string, pair [2]string, fieldOrKey string,
 	postSlot crdt.SlotOutcome,
@@ -800,54 +807,35 @@ func checkCombineSlotFork(
 	inputOpSets []map[string]bool,
 	matchesSlot func(crdt.Operation) bool,
 ) (ConflictRecord, bool) {
-	pathNodes := map[string]bool{postSlot.RootOpID: true}
-	for id := range postSlot.WinningPathIDs {
-		pathNodes[id] = true
-	}
-	children := make(map[string][]crdt.Operation)
-	for _, op := range opsByID {
-		if !matchesSlot(op) {
-			continue
-		}
-		p := ""
-		if op.CausalParent != nil {
-			p = *op.CausalParent
-		}
-		if pathNodes[p] {
-			children[p] = append(children[p], op)
-		}
-	}
-	for _, kids := range children {
-		if len(kids) < 2 {
-			continue
-		}
-		slices.SortFunc(kids, crdt.CompareStamp)
-		winner := kids[len(kids)-1]
-		var crossLosers []ConflictOpInfo
-		for _, loser := range kids[:len(kids)-1] {
-			sameBundle := false
-			for _, set := range inputOpSets {
-				if set[winner.OpID] && set[loser.OpID] {
-					sameBundle = true
-					break
-				}
-			}
-			if !sameBundle {
-				crossLosers = append(crossLosers, makeConflictOpInfo("input", loser))
+	children := competingChildrenByParent(opsByID, matchesSlot)
+
+	var losers []ConflictOpInfo
+	parentID := postSlot.RootOpID
+	for len(children[parentID]) > 0 {
+		siblings := children[parentID]
+		pathChild := siblings[len(siblings)-1]
+		for _, loser := range siblings[:len(siblings)-1] {
+			sameInput := slices.ContainsFunc(inputOpSets, func(opIDs map[string]bool) bool {
+				return opIDs[pathChild.OpID] && opIDs[loser.OpID]
+			})
+			if !sameInput {
+				losers = append(losers, makeConflictOpInfo("input", loser))
 			}
 		}
-		if len(crossLosers) > 0 {
-			return ConflictRecord{
-				Category:   category,
-				TicketID:   tid,
-				Pair:       pair,
-				FieldOrKey: fieldOrKey,
-				Winner:     makeConflictOpInfo("input", winner),
-				Losers:     crossLosers,
-			}, true
-		}
+		parentID = pathChild.OpID
 	}
-	return ConflictRecord{}, false
+
+	if len(losers) == 0 {
+		return ConflictRecord{}, false
+	}
+	return ConflictRecord{
+		Category:   category,
+		TicketID:   tid,
+		Pair:       pair,
+		FieldOrKey: fieldOrKey,
+		Winner:     makeConflictOpInfo("input", *postSlot.WinningEnd),
+		Losers:     losers,
+	}, true
 }
 
 func detectMergeDivergedComments(pre, post crdt.ReducedState) []DivergedCommentRecord {

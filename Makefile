@@ -48,8 +48,8 @@ build-linux:
 		echo "built $(BUILD_DIR)/$$app.linux-$(HOST_ARCH)"; \
 	done
 
-## ci: run the pull-request gate — lint, security, unit tests, Linux build
-ci: $(CI_EXTRA_CHECKS) lint security test-units build-linux
+## ci: run the pull-request gate — lint, security, all tests, Linux build
+ci: $(CI_EXTRA_CHECKS) lint security test-all build-linux
 
 ## clean: remove build artifacts and the test cache
 clean:

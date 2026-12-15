@@ -45,7 +45,7 @@ make build
 # Run unit, boundary, and compiled-binary blackbox test suites
 make test-all
 
-# Run the full pull-request gate (lint, security, unit tests, Linux cross-build)
+# Run the full pull-request gate (lint, security, all tests, Linux cross-build)
 make ci
 ```
 

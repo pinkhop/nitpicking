@@ -625,6 +625,11 @@ func (s *Service) BundleMerge(ctx context.Context, shared SharedOptions, inputPa
 		if err != nil {
 			return err
 		}
+		// The tolerance covers the whole bundle, including operations that are
+		// already present (NP-CMD-BUNDLE-005). Only new operations advance the HLC.
+		if err := validateRemoteTimestamps(nowMS, validIncoming, toleranceSeconds); err != nil {
+			return err
+		}
 
 		report := BuildMergeReport(preOps, validIncoming)
 		if !dryRun && len(newlyAdded) > 0 {

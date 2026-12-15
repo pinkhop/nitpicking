@@ -29,7 +29,8 @@ var seedStartMS = uint64(time.Date(2026, 12, 10, 11, 0, 0, 0, time.UTC).UnixMill
 type seedTicket struct {
 	ID         string
 	Parent     string
-	State      crdt.State // Open when empty.
+	Priority   crdt.Priority // P2 when empty.
+	State      crdt.State    // Open when empty.
 	Labels     map[string]string
 	ClaimToken string // The ticket is claimed when this is not empty.
 	Deleted    bool
@@ -73,7 +74,11 @@ func seedOperations(tickets ...seedTicket) []crdt.Operation {
 	}
 
 	for _, ticket := range tickets {
-		created := crdt.Payload{Title: "Ticket " + ticket.ID, Priority: crdt.PriorityP2, State: crdt.StateOpen}
+		pri := ticket.Priority
+		if pri == "" {
+			pri = crdt.PriorityP2
+		}
+		created := crdt.Payload{Title: "Ticket " + ticket.ID, Priority: pri, State: crdt.StateOpen}
 		if ticket.Parent != "" {
 			created.Parent = &ticket.Parent
 		}

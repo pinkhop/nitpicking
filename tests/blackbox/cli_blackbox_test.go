@@ -361,3 +361,323 @@ func TestBlackbox_BrokenStdoutPipePostCommit(t *testing.T) {
 		t.Fatalf("expected context.ticket_id without claim_token, got %v", errEnv["context"])
 	}
 }
+
+func assertBlackboxNitError(t *testing.T, code int, stdout, stderr string, wantCode int, wantCat string) {
+	t.Helper()
+	if code != wantCode || stdout != "" {
+		t.Fatalf("expected exit %d and empty stdout, got code=%d stdout=%q stderr=%q", wantCode, code, stdout, stderr)
+	}
+	var env map[string]any
+	if err := json.Unmarshal([]byte(stderr), &env); err != nil {
+		t.Fatalf("stderr not valid JSON (%v): %q", err, stderr)
+	}
+	if env["category"] != wantCat {
+		t.Fatalf("expected category %q, got %v", wantCat, env["category"])
+	}
+	ec, ok := env["exit_code"].(float64)
+	if !ok || int(ec) != wantCode {
+		t.Fatalf("expected exit_code %d, got %v", wantCode, env["exit_code"])
+	}
+	lower := strings.ToLower(stderr)
+	for _, forbidden := range []string{"nitpicking", "close-completed", "claim break", "ticket delete", "workspace init", "workspace reset"} {
+		if strings.Contains(lower, forbidden) {
+			t.Fatalf("NP-NIT-011 violation in nit stderr (%q): %s", forbidden, stderr)
+		}
+	}
+}
+
+func TestBlackbox_ExitCodes_AllSpecifiedCodes(t *testing.T) {
+	nitpickingBin := binPath(t, "nitpicking")
+	nitBin := binPath(t, "nit")
+
+	dir := t.TempDir()
+
+	// Exit 0 & Exit 7 (already_exists) on nitpicking workspace init
+	if code, _, errOut := runCLI(t, nitpickingBin, dir, "", "workspace", "init", "APP"); code != 0 {
+		t.Fatalf("init: code=%d err=%q", code, errOut)
+	}
+	if code, out, errOut := runCLI(t, nitpickingBin, dir, "", "workspace", "init", "APP"); code != 7 || out != "" || errOut == "" {
+		t.Fatalf("expected exit 7, got code=%d out=%q err=%q", code, out, errOut)
+	}
+
+	// Exit 6 (no_ready_ticket)
+	code, out, errOut := runCLI(t, nitBin, dir, "", "claim", "next", "--author", "agent-1")
+	assertBlackboxNitError(t, code, out, errOut, 6, "no_ready_ticket")
+	code, out, errOut = runCLI(t, nitpickingBin, dir, "", "claim", "next", "--author", "alice")
+	if code != 6 || out != "" || errOut == "" {
+		t.Fatalf("nitpicking exit 6: code=%d out=%q err=%q", code, out, errOut)
+	}
+
+	// Exit 5 (prefix_mismatch)
+	code, out, errOut = runCLI(t, nitBin, dir, "", "ready", "--workspace", dir, "--prefix", "OTHER")
+	assertBlackboxNitError(t, code, out, errOut, 5, "prefix_mismatch")
+	code, out, errOut = runCLI(t, nitpickingBin, dir, "", "ready", "--workspace", dir, "--prefix", "OTHER")
+	if code != 5 || out != "" || !strings.Contains(errOut, "OTHER") {
+		t.Fatalf("nitpicking exit 5: code=%d out=%q err=%q", code, out, errOut)
+	}
+
+	// Exit 3 (not_found)
+	code, out, errOut = runCLI(t, nitBin, dir, "", "ticket", "show", "APP-000000")
+	assertBlackboxNitError(t, code, out, errOut, 3, "not_found")
+	code, out, errOut = runCLI(t, nitpickingBin, dir, "", "ticket", "show", "APP-000000")
+	if code != 3 || out != "" || errOut == "" {
+		t.Fatalf("nitpicking exit 3: code=%d out=%q err=%q", code, out, errOut)
+	}
+
+	// Exit 2 (validation_error)
+	code, out, errOut = runCLI(t, nitBin, dir, "   ", "ticket", "create", "--author", "agent-1")
+	assertBlackboxNitError(t, code, out, errOut, 2, "validation_error")
+	code, out, errOut = runCLI(t, nitpickingBin, dir, "", "ticket", "delete", "APP-000000", "--children", "bogus", "--author", "alice")
+	if code != 2 || out != "" || errOut == "" {
+		t.Fatalf("nitpicking exit 2: code=%d out=%q err=%q", code, out, errOut)
+	}
+
+	// Exit 4 (claim_conflict)
+	code, out, errOut = runCLI(t, nitBin, dir, `{"title":"Contend"}`, "ticket", "create", "--author", "agent-1", "--claim")
+	if code != 0 {
+		t.Fatalf("create: code=%d err=%q", code, errOut)
+	}
+	var created map[string]any
+	if err := json.Unmarshal([]byte(out), &created); err != nil {
+		t.Fatalf("unmarshal create: %v", err)
+	}
+	tid, ok := created["ticket_id"].(string)
+	if !ok {
+		t.Fatalf("missing ticket_id in %v", created)
+	}
+	code, out, errOut = runCLI(t, nitBin, dir, "", "claim", "acquire", tid, "--author", "agent-2")
+	assertBlackboxNitError(t, code, out, errOut, 4, "claim_conflict")
+	code, out, errOut = runCLI(t, nitpickingBin, dir, "", "claim", "acquire", tid, "--author", "bob")
+	if code != 4 || out != "" || errOut == "" {
+		t.Fatalf("nitpicking exit 4: code=%d out=%q err=%q", code, out, errOut)
+	}
+
+	// Exit 1 (storage_error) via corrupted replica.npdb
+	corruptDir := t.TempDir()
+	if code, _, errOut := runCLI(t, nitpickingBin, corruptDir, "", "workspace", "init", "APP"); code != 0 {
+		t.Fatalf("init corruptDir: %d %s", code, errOut)
+	}
+	if err := os.WriteFile(filepath.Join(corruptDir, ".np", "replica.npdb"), []byte("not-sqlite"), 0o600); err != nil {
+		t.Fatalf("corrupt db: %v", err)
+	}
+	code, out, errOut = runCLI(t, nitBin, corruptDir, "", "ready")
+	assertBlackboxNitError(t, code, out, errOut, 1, "storage_error")
+	code, out, errOut = runCLI(t, nitpickingBin, corruptDir, "", "ready")
+	if code != 1 || out != "" || errOut == "" {
+		t.Fatalf("nitpicking exit 1: code=%d out=%q err=%q", code, out, errOut)
+	}
+}
+
+func TestBlackbox_Nit_StdinAndCommandWiring(t *testing.T) {
+	nitpickingBin := binPath(t, "nitpicking")
+	nitBin := binPath(t, "nit")
+	dir := t.TempDir()
+
+	if code, _, errOut := runCLI(t, nitpickingBin, dir, "", "workspace", "init", "APP"); code != 0 {
+		t.Fatalf("init: %d %s", code, errOut)
+	}
+
+	// Create parent + child via nit
+	code, out, errOut := runCLI(t, nitBin, dir, `{"title":"Parent","description":"Keep me","acceptance_criteria":"Clear me"}`, "ticket", "create", "--author", "agent-1")
+	if code != 0 {
+		t.Fatalf("create parent: %d %s", code, errOut)
+	}
+	var pMap map[string]any
+	if err := json.Unmarshal([]byte(out), &pMap); err != nil {
+		t.Fatalf("unmarshal parent: %v", err)
+	}
+	parentID, ok := pMap["ticket_id"].(string)
+	if !ok || parentID == "" {
+		t.Fatalf("missing parent ticket_id in %v", pMap)
+	}
+
+	code, out, errOut = runCLI(t, nitBin, dir, `{"title":"Child","parent":"`+parentID+`"}`, "ticket", "create", "--author", "agent-1")
+	if code != 0 {
+		t.Fatalf("create child: %d %s", code, errOut)
+	}
+	var cMap map[string]any
+	if err := json.Unmarshal([]byte(out), &cMap); err != nil {
+		t.Fatalf("unmarshal child: %v", err)
+	}
+	childID, ok := cMap["ticket_id"].(string)
+	if !ok || childID == "" {
+		t.Fatalf("missing child ticket_id in %v", cMap)
+	}
+
+	// ticket update: absent description keeps "Keep me", null acceptance_criteria clears it, null parent detaches
+	if code, _, errOut := runCLI(t, nitBin, dir, `{"acceptance_criteria":null}`, "ticket", "update", parentID, "--author", "agent-1"); code != 0 {
+		t.Fatalf("update parent: %d %s", code, errOut)
+	}
+	code, out, errOut = runCLI(t, nitBin, dir, "", "ticket", "show", parentID)
+	if code != 0 {
+		t.Fatalf("show parent: %d %s", code, errOut)
+	}
+	var shown map[string]any
+	if err := json.Unmarshal([]byte(out), &shown); err != nil {
+		t.Fatalf("unmarshal show: %v", err)
+	}
+	if shown["description"] != "Keep me" || shown["acceptance_criteria"] != "" {
+		t.Fatalf("unexpected description/AC after partial update: %v", shown)
+	}
+
+	// ticket update rejects unknown key and null title
+	code, out, errOut = runCLI(t, nitBin, dir, `{"unknown":1}`, "ticket", "update", parentID, "--author", "agent-1")
+	assertBlackboxNitError(t, code, out, errOut, 2, "validation_error")
+	code, out, errOut = runCLI(t, nitBin, dir, `{"title":null}`, "ticket", "update", parentID, "--author", "agent-1")
+	assertBlackboxNitError(t, code, out, errOut, 2, "validation_error")
+
+	// comment add, show, search + ticket history & progress
+	code, out, errOut = runCLI(t, nitBin, dir, `{"body":"Investigating"}`, "comment", "add", "--ticket", childID, "--author", "agent-1")
+	if code != 0 {
+		t.Fatalf("comment add: %d %s", code, errOut)
+	}
+	var cmMap map[string]any
+	if err := json.Unmarshal([]byte(out), &cmMap); err != nil {
+		t.Fatalf("unmarshal comment: %v", err)
+	}
+	commentID, ok := cmMap["comment_id"].(string)
+	if !ok || commentID == "" {
+		t.Fatalf("missing comment_id in %v", cmMap)
+	}
+
+	if code, out, errOut := runCLI(t, nitBin, dir, "", "comment", "show", commentID); code != 0 || !strings.Contains(out, "Investigating") {
+		t.Fatalf("comment show: %d out=%q err=%q", code, out, errOut)
+	}
+	if code, out, errOut := runCLI(t, nitBin, dir, "", "comment", "search", "Investigating", "--ticket", childID); code != 0 || !strings.Contains(out, commentID) {
+		t.Fatalf("comment search: %d out=%q err=%q", code, out, errOut)
+	}
+	if code, _, errOut := runCLI(t, nitBin, dir, "", "ticket", "history", childID); code != 0 {
+		t.Fatalf("ticket history: %d %s", code, errOut)
+	}
+	if code, _, errOut := runCLI(t, nitBin, dir, "", "ticket", "progress", parentID); code != 0 {
+		t.Fatalf("ticket progress: %d %s", code, errOut)
+	}
+
+	// labels & relationships & queries & state defer/undefer & claims & workspace/author/version
+	for _, argv := range [][]string{
+		{"label", "set", "area:cli", "--ticket", parentID, "--author", "agent-1"},
+		{"label", "propagate", "area", "--ticket", parentID, "--author", "agent-1"},
+		{"label", "list"},
+		{"label", "remove", "area", "--ticket", childID, "--author", "agent-1"},
+		{"rel", "add", "--source", parentID, "--type", "related_to", "--target", childID, "--author", "agent-1"},
+		{"rel", "summary"},
+		{"rel", "graph"},
+		{"rel", "tree", "--ticket", childID, "--expand", "siblings"},
+		{"rel", "remove", "--source", parentID, "--type", "related_to", "--target", childID, "--author", "agent-1"},
+		{"query", "list", "--root"},
+		{"query", "blocked"},
+		{"query", "closable"},
+		{"query", "search", "Parent"},
+		{"query", "tally"},
+		{"state", "defer", childID, "--author", "agent-1"},
+		{"state", "undefer", childID, "--author", "agent-1"},
+		{"workspace", "info"},
+		{"workspace", "fix", "dangling_parent", "--dry-run", "--author", "agent-1"},
+		{"author", "--seed", "bb"},
+		{"version"},
+	} {
+		if code, _, errOut := runCLI(t, nitBin, dir, "", argv...); code != 0 {
+			t.Fatalf("nit %v failed: code=%d err=%q", argv, code, errOut)
+		}
+	}
+
+	// claim acquire -> list -> release
+	code, out, errOut = runCLI(t, nitBin, dir, "", "claim", "acquire", childID, "--author", "agent-1")
+	if code != 0 {
+		t.Fatalf("claim acquire: %d %s", code, errOut)
+	}
+	var clMap map[string]any
+	if err := json.Unmarshal([]byte(out), &clMap); err != nil {
+		t.Fatalf("unmarshal claim: %v", err)
+	}
+	tok, ok := clMap["claim_token"].(string)
+	if !ok || tok == "" {
+		t.Fatalf("missing claim_token in %v", clMap)
+	}
+	if code, out, errOut := runCLI(t, nitBin, dir, "", "claim", "list"); code != 0 || !strings.Contains(out, childID) {
+		t.Fatalf("claim list: %d out=%q err=%q", code, out, errOut)
+	}
+	if code, _, errOut := runCLI(t, nitBin, dir, "", "claim", "release", childID, "--claim-token", tok); code != 0 {
+		t.Fatalf("claim release: %d %s", code, errOut)
+	}
+}
+
+func TestBlackbox_Nitpicking_AdminCommandWiring(t *testing.T) {
+	nitpickingBin := binPath(t, "nitpicking")
+	dir := t.TempDir()
+
+	if code, _, errOut := runCLI(t, nitpickingBin, dir, "", "workspace", "init", "APP"); code != 0 {
+		t.Fatalf("init: %d %s", code, errOut)
+	}
+
+	// Create parent + child, close child, dry-run and commit state close-completed
+	if code, _, errOut := runCLI(t, nitpickingBin, dir, "", "ticket", "create", "--title", "Parent", "--author", "alice"); code != 0 {
+		t.Fatalf("create parent: %d %s", code, errOut)
+	}
+	// Resolve parent ID via nitpicking query list
+	code, listOut, errOut := runCLI(t, nitpickingBin, dir, "", "query", "list", "--root")
+	if code != 0 {
+		t.Fatalf("query list: %d %s", code, errOut)
+	}
+	parentID := strings.SplitN(strings.TrimSpace(listOut), "\t", 2)[0]
+
+	if code, _, errOut := runCLI(t, nitpickingBin, dir, "", "ticket", "create", "--title", "Child", "--parent", parentID, "--claim", "--author", "alice"); code != 0 {
+		t.Fatalf("create child: %d %s", code, errOut)
+	}
+	code, childListOut, errOut := runCLI(t, nitpickingBin, dir, "", "query", "list", "--parent", parentID)
+	if code != 0 {
+		t.Fatalf("query child: %d %s", code, errOut)
+	}
+	childID := strings.SplitN(strings.TrimSpace(childListOut), "\t", 2)[0]
+
+	// claim break on child, then close child, then close-completed
+	if code, out, errOut := runCLI(t, nitpickingBin, dir, "", "claim", "break", childID); code != 0 || !strings.Contains(out, childID) {
+		t.Fatalf("claim break: %d out=%q err=%q", code, out, errOut)
+	}
+	if code, _, errOut := runCLI(t, nitpickingBin, dir, "", "state", "close", childID, "--reason", "done", "--author", "alice"); code != 0 {
+		t.Fatalf("close child: %d %s", code, errOut)
+	}
+	if code, _, errOut := runCLI(t, nitpickingBin, dir, "", "state", "close-completed", "--reason", "children done", "--dry-run", "--author", "alice"); code != 0 {
+		t.Fatalf("close-completed dry-run: %d %s", code, errOut)
+	}
+	if code, _, errOut := runCLI(t, nitpickingBin, dir, "", "state", "close-completed", "--reason", "children done", "--author", "alice"); code != 0 {
+		t.Fatalf("close-completed: %d %s", code, errOut)
+	}
+
+	// ticket delete --children detach
+	if code, _, errOut := runCLI(t, nitpickingBin, dir, "", "ticket", "delete", parentID, "--children", "detach", "--author", "alice"); code != 0 {
+		t.Fatalf("ticket delete detach: %d %s", code, errOut)
+	}
+
+	// Second parent + child -> ticket delete --children delete
+	if code, _, errOut := runCLI(t, nitpickingBin, dir, "", "ticket", "create", "--title", "Parent2", "--author", "alice"); code != 0 {
+		t.Fatalf("create parent2: %d %s", code, errOut)
+	}
+	code, listOut2, errOut := runCLI(t, nitpickingBin, dir, "", "query", "search", "Parent2")
+	if code != 0 {
+		t.Fatalf("search parent2: %d %s", code, errOut)
+	}
+	parent2ID := strings.SplitN(strings.TrimSpace(listOut2), "\t", 2)[0]
+	if code, _, errOut := runCLI(t, nitpickingBin, dir, "", "ticket", "create", "--title", "Child2", "--parent", parent2ID, "--author", "alice"); code != 0 {
+		t.Fatalf("create child2: %d %s", code, errOut)
+	}
+	if code, _, errOut := runCLI(t, nitpickingBin, dir, "", "ticket", "delete", parent2ID, "--children", "delete", "--author", "alice"); code != 0 {
+		t.Fatalf("ticket delete --children delete: %d %s", code, errOut)
+	}
+
+	// bundle create -> bundle combine -> bundle compare --to-bundle -> workspace reset
+	b1 := filepath.Join(dir, "b1.npb")
+	b2 := filepath.Join(dir, "b2.npb")
+	if code, _, errOut := runCLI(t, nitpickingBin, dir, "", "bundle", "create", b1); code != 0 {
+		t.Fatalf("bundle create: %d %s", code, errOut)
+	}
+	if code, _, errOut := runCLI(t, nitpickingBin, dir, "", "bundle", "combine", "--input", b1, "--output", b2); code != 0 {
+		t.Fatalf("bundle combine: %d %s", code, errOut)
+	}
+	if code, out, errOut := runCLI(t, nitpickingBin, dir, "", "bundle", "compare", b1, "--to-bundle", b2); code != 0 || !strings.Contains(out, "equal") {
+		t.Fatalf("bundle compare --to-bundle: %d out=%q err=%q", code, out, errOut)
+	}
+	if code, out, errOut := runCLI(t, nitpickingBin, dir, "", "workspace", "reset"); code != 0 || !strings.Contains(out, "Reset") {
+		t.Fatalf("workspace reset: %d out=%q err=%q", code, out, errOut)
+	}
+}

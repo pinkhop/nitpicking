@@ -1,0 +1,5 @@
+ID          PRI  STATE     R C  TITLE
+APP-111111  P1  open      ✓ -  Ready leaf
+APP-222222  P2  open      - ●  Claimed task
+APP-333333  P3  closed    - -  Done task
+3 ticket(s)  ·  R: ✓ ready, C: ● claimed

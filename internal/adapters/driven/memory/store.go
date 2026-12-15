@@ -37,9 +37,13 @@ type Store struct {
 	workspaces map[string]*workspaceData // canonical .np path -> data
 	corrupt    map[string]*core.StorageError
 	ftsDrifted map[string]bool
-	files      map[string][]byte
-	dirs       map[string]bool
 	ForceBusy  bool
+
+	// filesMu is separate from mu because commands access bundle files while a
+	// workspace transaction is open. Lock mu first when both are needed.
+	filesMu sync.Mutex
+	files   map[string][]byte
+	dirs    map[string]bool
 }
 
 // NewStore constructs an empty in-memory Store.
@@ -55,8 +59,8 @@ func NewStore() *Store {
 
 // SeedDir marks a directory path as existing in the in-memory filesystem.
 func (s *Store) SeedDir(dir string) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	s.filesMu.Lock()
+	defer s.filesMu.Unlock()
 	s.dirs[filepath.Clean(dir)] = true
 }
 
@@ -190,7 +194,10 @@ func (s *Store) InitWorkspace(_ context.Context, rootDir, prefix, replicaID stri
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	cleanRoot := filepath.Clean(rootDir)
-	if !s.dirs[cleanRoot] {
+	s.filesMu.Lock()
+	rootExists := s.dirs[cleanRoot]
+	s.filesMu.Unlock()
+	if !rootExists {
 		return core.WorkspaceInfo{}, &core.StorageError{Kind: core.StorageIOError, Message: fmt.Sprintf("target directory %s does not exist", cleanRoot)}
 	}
 	npPath := filepath.Join(cleanRoot, ".np")
@@ -309,8 +316,8 @@ func (s *Store) RebuildSearchIndex(_ context.Context, wsPath string) error {
 
 // ReadFile implements core.ForAccessingBundleFiles.
 func (s *Store) ReadFile(path string) ([]byte, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	s.filesMu.Lock()
+	defer s.filesMu.Unlock()
 	b, ok := s.files[filepath.Clean(path)]
 	if !ok {
 		return nil, core.NewError(core.CategoryNotFound, "file_not_found", "File not found",
@@ -321,8 +328,8 @@ func (s *Store) ReadFile(path string) ([]byte, error) {
 
 // Stat implements core.ForAccessingBundleFiles.
 func (s *Store) Stat(path string) (core.FileStat, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	s.filesMu.Lock()
+	defer s.filesMu.Unlock()
 	p := filepath.Clean(path)
 	if s.dirs[p] {
 		return core.FileStat{Exists: true, IsDir: true}, nil
@@ -335,8 +342,8 @@ func (s *Store) Stat(path string) (core.FileStat, error) {
 
 // WriteFileAtomic implements core.ForAccessingBundleFiles.
 func (s *Store) WriteFileAtomic(path string, data []byte) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	s.filesMu.Lock()
+	defer s.filesMu.Unlock()
 	p := filepath.Clean(path)
 	if !s.dirs[filepath.Dir(p)] {
 		return &core.StorageError{Kind: core.StorageIOError, Message: fmt.Sprintf("parent directory of %s does not exist", p)}

@@ -111,6 +111,36 @@ func TestStore_BundleFiles(t *testing.T) {
 			t.Fatalf("expected StorageIOError, got %v", err)
 		}
 	})
+
+	t.Run("AccessInsideAWorkspaceRead_DoesNotBlock", func(t *testing.T) {
+		t.Parallel()
+
+		// Given
+		store := memory.NewStore()
+		store.SeedDir("/project")
+		info, err := store.InitWorkspace(t.Context(), "/project", "APP", "replica", []byte("salt"))
+		if err != nil {
+			t.Fatalf("precondition failed: %v", err)
+		}
+
+		// When
+		var got []byte
+		err = store.Read(t.Context(), info.Path, func(core.WorkspaceReader) error {
+			if err := store.WriteFileAtomic("/project/app.npb", []byte("bundle")); err != nil {
+				return err
+			}
+			var readErr error
+			got, readErr = store.ReadFile("/project/app.npb")
+			return readErr
+		})
+		// Then
+		if err != nil {
+			t.Fatalf("expected file access inside a read to succeed, got %v", err)
+		}
+		if diff := cmp.Diff([]byte("bundle"), got); diff != "" {
+			t.Fatalf("content mismatch (-want +got):\n%s", diff)
+		}
+	})
 }
 
 func TestStore_FaultInjectionHooks(t *testing.T) {

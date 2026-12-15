@@ -1,0 +1,768 @@
+package core_test
+
+import (
+	"slices"
+	"testing"
+
+	"github.com/pinkhop/nitpicking/internal/core"
+	"github.com/pinkhop/nitpicking/internal/crdt"
+)
+
+func TestService_QueryList_FiltersAndOrdering(t *testing.T) {
+	t.Parallel()
+
+	t.Run("combines state, priority, labels, created-by, parent, unclaimed, and ready while excluding deleted", func(t *testing.T) {
+		t.Parallel()
+
+		// Given
+		const (
+			parentID  = "APP-aaaaaa"
+			wrongPrio = "APP-eeeeee"
+			claimedID = "APP-ffffff"
+			otherRoot = "APP-gggggg"
+		)
+		svc, _ := newSeededWorkspace(
+			t,
+			seedTicket{ID: parentID, Priority: crdt.PriorityP1},
+			seedTicket{ID: wrongPrio, Parent: parentID, Priority: crdt.PriorityP3, Labels: map[string]string{"env": "prod", "team": "core"}},
+			seedTicket{ID: claimedID, Parent: parentID, Priority: crdt.PriorityP1, Labels: map[string]string{"env": "prod", "team": "core"}, ClaimToken: "tok-1"},
+			seedTicket{ID: otherRoot, Priority: crdt.PriorityP1, Labels: map[string]string{"env": "prod", "team": "core"}},
+		)
+		bob := core.SharedOptions{Mode: core.ModeNitpicking, Author: "bob", CWD: projectDir}
+		aliceUpper := core.SharedOptions{Mode: core.ModeNitpicking, Author: "Alice", CWD: projectDir}
+		created, err := svc.TicketCreate(t.Context(), core.TicketCreateRequest{
+			Shared:   aliceUpper,
+			Title:    "Created by Alice",
+			Priority: crdt.PriorityP1,
+			Parent:   new(parentID),
+			Labels:   []core.LabelPair{{Key: "env", Value: "prod"}, {Key: "team", Value: "core"}},
+		})
+		if err != nil {
+			t.Fatalf("precondition failed: create alice ticket: %v", err)
+		}
+		deletedAlice, err := svc.TicketCreate(t.Context(), core.TicketCreateRequest{
+			Shared:   aliceUpper,
+			Title:    "Deleted by Alice",
+			Priority: crdt.PriorityP1,
+			Parent:   new(parentID),
+			Labels:   []core.LabelPair{{Key: "env", Value: "prod"}, {Key: "team", Value: "core"}},
+		})
+		if err != nil {
+			t.Fatalf("precondition failed: create deleted alice ticket: %v", err)
+		}
+		if _, err := svc.TicketDelete(t.Context(), core.TicketDeleteRequest{
+			Shared:   aliceUpper,
+			TicketID: deletedAlice.TicketID,
+		}); err != nil {
+			t.Fatalf("precondition failed: delete alice ticket: %v", err)
+		}
+		if _, err := svc.TicketCreate(t.Context(), core.TicketCreateRequest{
+			Shared:   bob,
+			Title:    "Created by Bob",
+			Priority: crdt.PriorityP1,
+			Parent:   new(parentID),
+			Labels:   []core.LabelPair{{Key: "env", Value: "prod"}, {Key: "team", Value: "core"}},
+		}); err != nil {
+			t.Fatalf("precondition failed: create bob ticket: %v", err)
+		}
+
+		// When
+		got, err := svc.QueryList(t.Context(), core.QueryListRequest{
+			Shared:     human(),
+			States:     []string{"open"},
+			Priorities: []string{"P1"},
+			Labels:     []string{"ENV:prod", "TEAM:*"},
+			Parent:     parentID,
+			Unclaimed:  true,
+			Ready:      true,
+			CreatedBy:  "ALICE",
+		})
+		// Then
+		if err != nil {
+			t.Fatalf("QueryList failed: %v", err)
+		}
+		requireSame(t, "matched IDs", []string{created.TicketID}, ticketIDsOf(got))
+	})
+
+	t.Run("label key is case-insensitive while label value is case-sensitive", func(t *testing.T) {
+		t.Parallel()
+
+		// Given
+		svc, _ := newSeededWorkspace(
+			t,
+			seedTicket{ID: "APP-aaaaaa", Labels: map[string]string{"Env": "Prod"}},
+			seedTicket{ID: "APP-bbbbbb", Labels: map[string]string{"env": "prod"}},
+		)
+
+		// When
+		got, err := svc.QueryList(t.Context(), core.QueryListRequest{
+			Shared: human(),
+			Labels: []string{"ENV:Prod"},
+		})
+		// Then
+		if err != nil {
+			t.Fatalf("QueryList failed: %v", err)
+		}
+		requireSame(t, "matched IDs", []string{"APP-aaaaaa"}, ticketIDsOf(got))
+	})
+
+	t.Run("root excludes children and dangling-parent tickets", func(t *testing.T) {
+		t.Parallel()
+
+		// Given
+		svc, _ := newSeededWorkspace(
+			t,
+			seedTicket{ID: "APP-aaaaaa"},
+			seedTicket{ID: "APP-bbbbbb", Parent: "APP-aaaaaa"},
+			seedTicket{ID: "APP-cccccc", Parent: "APP-zzzzzz"}, // dangling parent
+		)
+
+		// When
+		got, err := svc.QueryList(t.Context(), core.QueryListRequest{
+			Shared: human(),
+			Root:   true,
+		})
+		// Then
+		if err != nil {
+			t.Fatalf("QueryList failed: %v", err)
+		}
+		requireSame(t, "root IDs", []string{"APP-aaaaaa"}, ticketIDsOf(got))
+	})
+
+	t.Run("repeated state and priority match any listed value while repeated labels AND together", func(t *testing.T) {
+		t.Parallel()
+
+		// Given
+		svc, _ := newSeededWorkspace(
+			t,
+			seedTicket{ID: "APP-aaaaaa", State: crdt.StateOpen, Priority: crdt.PriorityP0, Labels: map[string]string{"a": "1", "b": "2"}},
+			seedTicket{ID: "APP-bbbbbb", State: crdt.StateDeferred, Priority: crdt.PriorityP2, Labels: map[string]string{"a": "1", "b": "2"}},
+			seedTicket{ID: "APP-cccccc", State: crdt.StateClosed, Priority: crdt.PriorityP0, Labels: map[string]string{"a": "1", "b": "2"}},
+			seedTicket{ID: "APP-dddddd", State: crdt.StateOpen, Priority: crdt.PriorityP0, Labels: map[string]string{"a": "1"}},
+		)
+
+		// When
+		got, err := svc.QueryList(t.Context(), core.QueryListRequest{
+			Shared:     human(),
+			States:     []string{"open", "deferred"},
+			Priorities: []string{"P0", "P2"},
+			Labels:     []string{"a:1", "b:*"},
+			OrderBy:    []string{"priority:desc", "ticket_id:asc"},
+		})
+		// Then
+		if err != nil {
+			t.Fatalf("QueryList failed: %v", err)
+		}
+		requireSame(t, "ordered IDs", []string{"APP-bbbbbb", "APP-aaaaaa"}, ticketIDsOf(got))
+	})
+
+	t.Run("claimed and not-ready filters", func(t *testing.T) {
+		t.Parallel()
+
+		// Given
+		svc, _ := newSeededWorkspace(
+			t,
+			seedTicket{ID: "APP-aaaaaa", ClaimToken: "tok-a"},
+			seedTicket{ID: "APP-bbbbbb", State: crdt.StateDeferred, ClaimToken: "tok-b"},
+			seedTicket{ID: "APP-cccccc"},
+		)
+
+		// When
+		got, err := svc.QueryList(t.Context(), core.QueryListRequest{
+			Shared:   human(),
+			Claimed:  true,
+			NotReady: true,
+			OrderBy:  []string{"ticket_id:desc"},
+		})
+		// Then
+		if err != nil {
+			t.Fatalf("QueryList failed: %v", err)
+		}
+		requireSame(t, "claimed not-ready IDs", []string{"APP-bbbbbb", "APP-aaaaaa"}, ticketIDsOf(got))
+	})
+
+	t.Run("returns empty slice when no tickets match", func(t *testing.T) {
+		t.Parallel()
+
+		// Given
+		svc, _ := newSeededWorkspace(t, seedTicket{ID: "APP-aaaaaa", State: crdt.StateOpen})
+
+		// When
+		got, err := svc.QueryList(t.Context(), core.QueryListRequest{
+			Shared: human(),
+			States: []string{"closed"},
+		})
+		// Then
+		if err != nil {
+			t.Fatalf("QueryList failed: %v", err)
+		}
+		if len(got) != 0 {
+			t.Fatalf("expected 0 results, got %v", ticketIDsOf(got))
+		}
+	})
+}
+
+func TestService_QueryList_ValidationErrors(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		name string
+		req  core.QueryListRequest
+	}{
+		{"parent and root", core.QueryListRequest{Parent: "APP-aaaaaa", Root: true}},
+		{"claimed and unclaimed", core.QueryListRequest{Claimed: true, Unclaimed: true}},
+		{"ready and not-ready", core.QueryListRequest{Ready: true, NotReady: true}},
+		{"invalid state", core.QueryListRequest{States: []string{"bogus"}}},
+		{"invalid label", core.QueryListRequest{Labels: []string{"no-colon"}}},
+		{"invalid priority", core.QueryListRequest{Priorities: []string{"P9"}}},
+		{"invalid order-by", core.QueryListRequest{OrderBy: []string{"unknown:asc"}}},
+		{"invalid created-by", core.QueryListRequest{CreatedBy: "bad author with spaces"}},
+		{"invalid parent ID", core.QueryListRequest{Parent: "not-an-id"}},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			// Given
+			svc, store := newSeededWorkspace(t, seedTicket{ID: "APP-aaaaaa"})
+			before := takeSnapshot(t, store)
+			req := tc.req
+			req.Shared = human()
+
+			// When
+			_, err := svc.QueryList(t.Context(), req)
+
+			// Then
+			requireRefused(t, err, core.CategoryValidationError, before, takeSnapshot(t, store))
+		})
+	}
+}
+
+func TestService_QueryBlocked_DirectInheritedAndExclusions(t *testing.T) {
+	t.Parallel()
+
+	t.Run("reports direct and ancestor-inherited blockers while excluding resolved and deleted", func(t *testing.T) {
+		t.Parallel()
+
+		// Given
+		const (
+			openBlocker     = "APP-aaaaaa"
+			deferredBlocker = "APP-bbbbbb"
+			closedBlocker   = "APP-cccccc"
+			deletedBlocker  = "APP-dddddd"
+			openParent      = "APP-eeeeee"
+			childBlocked    = "APP-ffffff"
+			deferredTarget  = "APP-gggggg"
+			deletedTarget   = "APP-hhhhhh"
+		)
+		svc, _ := newSeededWorkspace(
+			t,
+			seedTicket{ID: openBlocker, Priority: crdt.PriorityP0},
+			seedTicket{ID: deferredBlocker, State: crdt.StateDeferred},
+			seedTicket{ID: closedBlocker, State: crdt.StateClosed},
+			seedTicket{ID: deletedBlocker},
+			seedTicket{ID: openParent, Priority: crdt.PriorityP1, Labels: map[string]string{"scope": "hit"}},
+			seedTicket{ID: childBlocked, Parent: openParent, Priority: crdt.PriorityP2, Labels: map[string]string{"scope": "hit"}},
+			seedTicket{ID: deferredTarget, State: crdt.StateDeferred, Labels: map[string]string{"scope": "hit"}},
+			seedTicket{ID: deletedTarget, Labels: map[string]string{"scope": "hit"}},
+		)
+		// openParent is blocked by openBlocker, ancestorBlocker, closedBlocker, and deletedBlocker.
+		// childBlocked is directly blocked by openBlocker and deferredBlocker, and inherits
+		// openBlocker and ancestorBlocker from openParent; openBlocker must appear only in DirectBlockerIDs.
+		ancestorBlocker, err := svc.TicketCreate(t.Context(), core.TicketCreateRequest{
+			Shared: human(),
+			Title:  "Ancestor blocker",
+		})
+		if err != nil {
+			t.Fatalf("precondition failed: create ancestor blocker: %v", err)
+		}
+		for _, rel := range []struct{ src, tgt string }{
+			{openParent, openBlocker},
+			{openParent, ancestorBlocker.TicketID},
+			{openParent, closedBlocker},
+			{openParent, deletedBlocker},
+			{childBlocked, openBlocker},
+			{childBlocked, deferredBlocker},
+			{deferredTarget, openBlocker},
+			{deletedTarget, openBlocker},
+		} {
+			if _, err := svc.RelAdd(t.Context(), core.RelMutateRequest{
+				Shared: human(),
+				Source: rel.src,
+				Type:   core.RelBlockedBy,
+				Target: rel.tgt,
+			}); err != nil {
+				t.Fatalf("precondition failed: rel add %s -> %s: %v", rel.src, rel.tgt, err)
+			}
+		}
+		for _, delID := range []string{deletedBlocker, deletedTarget} {
+			if _, err := svc.TicketDelete(t.Context(), core.TicketDeleteRequest{
+				Shared:   human(),
+				TicketID: delID,
+			}); err != nil {
+				t.Fatalf("precondition failed: delete %s: %v", delID, err)
+			}
+		}
+
+		// When
+		got, err := svc.QueryBlocked(t.Context(), human(), []string{"scope:hit"}, []string{"ticket_id:asc"})
+		// Then
+		if err != nil {
+			t.Fatalf("QueryBlocked failed: %v", err)
+		}
+		requireSame(t, "blocked ticket IDs", []string{openParent, childBlocked}, ticketIDsOf(got))
+
+		wantParentDirect := []string{openBlocker, ancestorBlocker.TicketID}
+		slices.Sort(wantParentDirect)
+		requireSame(t, "parent direct blockers", wantParentDirect, got[0].DirectBlockerIDs)
+		requireSame(t, "parent inherited blockers", []string(nil), got[0].InheritedBlockerIDs)
+
+		wantChildDirect := []string{openBlocker, deferredBlocker}
+		slices.Sort(wantChildDirect)
+		requireSame(t, "child direct blockers", wantChildDirect, got[1].DirectBlockerIDs)
+		requireSame(t, "child inherited blockers", []string{ancestorBlocker.TicketID}, got[1].InheritedBlockerIDs)
+	})
+
+	t.Run("returns empty slice when no open tickets are blocked", func(t *testing.T) {
+		t.Parallel()
+
+		// Given
+		svc, _ := newSeededWorkspace(
+			t,
+			seedTicket{ID: "APP-aaaaaa"},
+			seedTicket{ID: "APP-bbbbbb", State: crdt.StateClosed},
+		)
+		if _, err := svc.RelAdd(t.Context(), core.RelMutateRequest{
+			Shared: human(),
+			Source: "APP-aaaaaa",
+			Type:   core.RelBlockedBy,
+			Target: "APP-bbbbbb",
+		}); err != nil {
+			t.Fatalf("precondition failed: rel add: %v", err)
+		}
+
+		// When
+		got, err := svc.QueryBlocked(t.Context(), human(), nil, nil)
+		// Then
+		if err != nil {
+			t.Fatalf("QueryBlocked failed: %v", err)
+		}
+		if len(got) != 0 {
+			t.Fatalf("expected 0 blocked tickets, got %v", ticketIDsOf(got))
+		}
+	})
+
+	t.Run("rejects invalid label or order-by", func(t *testing.T) {
+		t.Parallel()
+
+		// Given
+		svc, store := newSeededWorkspace(t, seedTicket{ID: "APP-aaaaaa"})
+		before := takeSnapshot(t, store)
+
+		// When
+		_, err := svc.QueryBlocked(t.Context(), human(), []string{"bad"}, nil)
+
+		// Then
+		requireRefused(t, err, core.CategoryValidationError, before, takeSnapshot(t, store))
+	})
+}
+
+func TestService_QueryClosable_EligibilityAndExclusions(t *testing.T) {
+	t.Parallel()
+
+	t.Run("includes multi-level open parents whose non-deleted descendants are closed and excludes others", func(t *testing.T) {
+		t.Parallel()
+
+		// Given
+		const (
+			closableRoot      = "APP-aaaaaa"
+			closableMid       = "APP-bbbbbb"
+			closedLeaf        = "APP-cccccc"
+			deletedOpenChild  = "APP-dddddd"
+			claimedClosable   = "APP-eeeeee"
+			claimedClosedLeaf = "APP-ffffff"
+			openWithDeferred  = "APP-gggggg"
+			deferredChild     = "APP-hhhhhh"
+			openWithOpen      = "APP-jjjjjj"
+			openChild         = "APP-kkkkkk"
+			standaloneLeaf    = "APP-mmmmmm"
+			deferredParent    = "APP-nnnnnn"
+			closedOfDeferred  = "APP-pppppp"
+		)
+		svc, _ := newSeededWorkspace(
+			t,
+			seedTicket{ID: closableRoot, Priority: crdt.PriorityP2, Labels: map[string]string{"area": "ui"}},
+			seedTicket{ID: closableMid, Parent: closableRoot, State: crdt.StateClosed},
+			seedTicket{ID: closedLeaf, Parent: closableMid, State: crdt.StateClosed},
+			seedTicket{ID: deletedOpenChild, Parent: closableRoot, State: crdt.StateOpen, Deleted: true},
+			seedTicket{ID: claimedClosable, Priority: crdt.PriorityP0, ClaimToken: "tok-c", Labels: map[string]string{"area": "ui"}},
+			seedTicket{ID: claimedClosedLeaf, Parent: claimedClosable, State: crdt.StateClosed},
+			seedTicket{ID: openWithDeferred, Labels: map[string]string{"area": "ui"}},
+			seedTicket{ID: deferredChild, Parent: openWithDeferred, State: crdt.StateDeferred},
+			seedTicket{ID: openWithOpen, Labels: map[string]string{"area": "ui"}},
+			seedTicket{ID: openChild, Parent: openWithOpen, State: crdt.StateOpen},
+			seedTicket{ID: standaloneLeaf, Labels: map[string]string{"area": "ui"}},
+			seedTicket{ID: deferredParent, State: crdt.StateDeferred, Labels: map[string]string{"area": "ui"}},
+			seedTicket{ID: closedOfDeferred, Parent: deferredParent, State: crdt.StateClosed},
+		)
+
+		// When
+		got, err := svc.QueryClosable(t.Context(), human(), []string{"area:ui"}, []string{"priority:asc", "ticket_id:asc"})
+		// Then
+		if err != nil {
+			t.Fatalf("QueryClosable failed: %v", err)
+		}
+		requireSame(t, "closable parent IDs", []string{claimedClosable, closableRoot}, ticketIDsOf(got))
+	})
+
+	t.Run("returns empty slice when no parents are closable", func(t *testing.T) {
+		t.Parallel()
+
+		// Given
+		svc, _ := newSeededWorkspace(
+			t,
+			seedTicket{ID: "APP-aaaaaa"},
+			seedTicket{ID: "APP-bbbbbb", Parent: "APP-aaaaaa", State: crdt.StateOpen},
+		)
+
+		// When
+		got, err := svc.QueryClosable(t.Context(), human(), nil, nil)
+		// Then
+		if err != nil {
+			t.Fatalf("QueryClosable failed: %v", err)
+		}
+		if len(got) != 0 {
+			t.Fatalf("expected 0 closable tickets, got %v", ticketIDsOf(got))
+		}
+	})
+
+	t.Run("rejects invalid order-by", func(t *testing.T) {
+		t.Parallel()
+
+		// Given
+		svc, store := newSeededWorkspace(t, seedTicket{ID: "APP-aaaaaa"})
+		before := takeSnapshot(t, store)
+
+		// When
+		_, err := svc.QueryClosable(t.Context(), human(), nil, []string{"badfield"})
+
+		// Then
+		requireRefused(t, err, core.CategoryValidationError, before, takeSnapshot(t, store))
+	})
+}
+
+func TestService_QuerySearch_ValidationErrors(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		name string
+		req  core.QuerySearchRequest
+	}{
+		{"empty query", core.QuerySearchRequest{Query: ""}},
+		{"whitespace-only query", core.QuerySearchRequest{Query: " \t\n "}},
+		{"invalid UTF-8", core.QuerySearchRequest{Query: "\xff\xfe"}},
+		{"RFC 9839 noncharacter", core.QuerySearchRequest{Query: "\ufdd0"}},
+		{"invalid state filter", core.QuerySearchRequest{Query: "needle", States: []string{"invalid"}}},
+		{"invalid label filter", core.QuerySearchRequest{Query: "needle", Labels: []string{"badlabel"}}},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			// Given
+			svc, store := newSeededWorkspace(t, seedTicket{ID: "APP-aaaaaa"})
+			before := takeSnapshot(t, store)
+			req := tc.req
+			req.Shared = human()
+
+			// When
+			_, err := svc.QuerySearch(t.Context(), req)
+
+			// Then
+			requireRefused(t, err, core.CategoryValidationError, before, takeSnapshot(t, store))
+		})
+	}
+}
+
+func TestService_QuerySearch_MatchesFallbackAndFilters(t *testing.T) {
+	t.Parallel()
+
+	t.Run("partial-word substring fallback matches title, description, acceptance criteria, and author while excluding deleted", func(t *testing.T) {
+		t.Parallel()
+
+		// Given
+		svc, _ := newSeededWorkspace(t)
+		byTitle, err := svc.TicketCreate(t.Context(), core.TicketCreateRequest{
+			Shared: human(),
+			Title:  "Supercalifragilistic",
+		})
+		if err != nil {
+			t.Fatalf("precondition failed: create title ticket: %v", err)
+		}
+		byDesc, err := svc.TicketCreate(t.Context(), core.TicketCreateRequest{
+			Shared:      human(),
+			Title:       "Other",
+			Description: "Contains xyzfragilabc token",
+		})
+		if err != nil {
+			t.Fatalf("precondition failed: create desc ticket: %v", err)
+		}
+		byAC, err := svc.TicketCreate(t.Context(), core.TicketCreateRequest{
+			Shared:             human(),
+			Title:              "Other",
+			AcceptanceCriteria: "Must pass fragilcheck",
+		})
+		if err != nil {
+			t.Fatalf("precondition failed: create ac ticket: %v", err)
+		}
+		byAuthor, err := svc.TicketCreate(t.Context(), core.TicketCreateRequest{
+			Shared: core.SharedOptions{Mode: core.ModeNitpicking, Author: "FragilAuthor", CWD: projectDir},
+			Title:  "Unrelated",
+		})
+		if err != nil {
+			t.Fatalf("precondition failed: create author ticket: %v", err)
+		}
+		deleted, err := svc.TicketCreate(t.Context(), core.TicketCreateRequest{
+			Shared: human(),
+			Title:  "Deleted fragil",
+		})
+		if err != nil {
+			t.Fatalf("precondition failed: create deleted ticket: %v", err)
+		}
+		if _, err := svc.TicketDelete(t.Context(), core.TicketDeleteRequest{
+			Shared:   human(),
+			TicketID: deleted.TicketID,
+		}); err != nil {
+			t.Fatalf("precondition failed: delete ticket: %v", err)
+		}
+
+		// When
+		hits, err := svc.QuerySearch(t.Context(), core.QuerySearchRequest{
+			Shared: human(),
+			Query:  "FRAGIL",
+		})
+		// Then
+		if err != nil {
+			t.Fatalf("QuerySearch failed: %v", err)
+		}
+		wantIDs := []string{byTitle.TicketID, byDesc.TicketID, byAC.TicketID, byAuthor.TicketID}
+		slices.Sort(wantIDs)
+		gotIDs := make([]string, len(hits))
+		matchedAuthorByID := make(map[string]bool, len(hits))
+		for i, h := range hits {
+			gotIDs[i] = h.Ticket.TicketID
+			matchedAuthorByID[h.Ticket.TicketID] = h.MatchedAuthor
+		}
+		slices.Sort(gotIDs)
+		requireSame(t, "matched IDs", wantIDs, gotIDs)
+		if !matchedAuthorByID[byAuthor.TicketID] {
+			t.Fatalf("expected MatchedAuthor=true for %s", byAuthor.TicketID)
+		}
+		if matchedAuthorByID[byTitle.TicketID] {
+			t.Fatalf("expected MatchedAuthor=false for %s", byTitle.TicketID)
+		}
+	})
+
+	t.Run("include-comments controls comment body and comment author matching", func(t *testing.T) {
+		t.Parallel()
+
+		// Given
+		svc, _ := newSeededWorkspace(t, seedTicket{ID: "APP-aaaaaa"})
+		if _, err := svc.CommentAdd(t.Context(), core.SharedOptions{Mode: core.ModeNitpicking, Author: "sapphire-author", CWD: projectDir}, "APP-aaaaaa", "Hidden quartzword note"); err != nil {
+			t.Fatalf("precondition failed: add comment: %v", err)
+		}
+
+		// When
+		withoutComments, err := svc.QuerySearch(t.Context(), core.QuerySearchRequest{
+			Shared:          human(),
+			Query:           "quartz",
+			IncludeComments: false,
+		})
+		// Then
+		if err != nil {
+			t.Fatalf("QuerySearch without comments failed: %v", err)
+		}
+		if len(withoutComments) != 0 {
+			t.Fatalf("expected 0 hits when IncludeComments=false, got %d", len(withoutComments))
+		}
+	})
+
+	t.Run("include-comments true matches comment body and comment author via substring fallback", func(t *testing.T) {
+		t.Parallel()
+
+		// Given
+		svc, _ := newSeededWorkspace(t, seedTicket{ID: "APP-aaaaaa"}, seedTicket{ID: "APP-bbbbbb"})
+		if _, err := svc.CommentAdd(t.Context(), core.SharedOptions{Mode: core.ModeNitpicking, Author: "bob", CWD: projectDir}, "APP-aaaaaa", "Contains quartzword"); err != nil {
+			t.Fatalf("precondition failed: add body comment: %v", err)
+		}
+		if _, err := svc.CommentAdd(t.Context(), core.SharedOptions{Mode: core.ModeNitpicking, Author: "quartz-writer", CWD: projectDir}, "APP-bbbbbb", "Plain note"); err != nil {
+			t.Fatalf("precondition failed: add author comment: %v", err)
+		}
+
+		// When
+		hits, err := svc.QuerySearch(t.Context(), core.QuerySearchRequest{
+			Shared:          human(),
+			Query:           "quartz",
+			IncludeComments: true,
+		})
+		// Then
+		if err != nil {
+			t.Fatalf("QuerySearch with comments failed: %v", err)
+		}
+		requireSame(t, "matched IDs", []string{"APP-aaaaaa", "APP-bbbbbb"}, searchHitIDs(hits))
+	})
+
+	t.Run("filters search results by state and label under AND semantics", func(t *testing.T) {
+		t.Parallel()
+
+		// Given
+		svc, _ := newSeededWorkspace(t)
+		match, err := svc.TicketCreate(t.Context(), core.TicketCreateRequest{
+			Shared: human(),
+			Title:  "Beacon alpha",
+			State:  crdt.StateOpen,
+			Labels: []core.LabelPair{{Key: "env", Value: "prod"}},
+		})
+		if err != nil {
+			t.Fatalf("precondition failed: create match: %v", err)
+		}
+		if _, err := svc.TicketCreate(t.Context(), core.TicketCreateRequest{
+			Shared: human(),
+			Title:  "Beacon beta",
+			State:  crdt.StateDeferred,
+			Labels: []core.LabelPair{{Key: "env", Value: "prod"}},
+		}); err != nil {
+			t.Fatalf("precondition failed: create deferred: %v", err)
+		}
+		if _, err := svc.TicketCreate(t.Context(), core.TicketCreateRequest{
+			Shared: human(),
+			Title:  "Beacon gamma",
+			State:  crdt.StateOpen,
+			Labels: []core.LabelPair{{Key: "env", Value: "dev"}},
+		}); err != nil {
+			t.Fatalf("precondition failed: create wrong label: %v", err)
+		}
+
+		// When
+		hits, err := svc.QuerySearch(t.Context(), core.QuerySearchRequest{
+			Shared: human(),
+			Query:  "Beacon",
+			States: []string{"open"},
+			Labels: []string{"env:prod"},
+		})
+		// Then
+		if err != nil {
+			t.Fatalf("QuerySearch failed: %v", err)
+		}
+		requireSame(t, "filtered search IDs", []string{match.TicketID}, searchHitIDs(hits))
+	})
+}
+
+func TestService_QueryTally_CountsAndEmptyWorkspace(t *testing.T) {
+	t.Parallel()
+
+	t.Run("empty workspace returns zero counts and all 12 reason keys", func(t *testing.T) {
+		t.Parallel()
+
+		// Given
+		svc, _ := newSeededWorkspace(t)
+
+		// When
+		got, err := svc.QueryTally(t.Context(), human())
+		// Then
+		if err != nil {
+			t.Fatalf("QueryTally failed: %v", err)
+		}
+		want := core.TallyResult{
+			ReasonsNotReady: map[string]int{
+				"claimed":              0,
+				"blocked":              0,
+				"ancestor_blocked":     0,
+				"ancestor_closed":      0,
+				"ancestor_deferred":    0,
+				"ancestor_missing":     0,
+				"ancestor_cycle":       0,
+				"descendants_open":     0,
+				"descendants_deferred": 0,
+				"descendants_closed":   0,
+				"deferred":             0,
+				"closed":               0,
+			},
+		}
+		requireSame(t, "empty tally", want, got)
+	})
+
+	t.Run("aggregates states, readiness, claims across states, and reasons_not_ready while excluding deleted", func(t *testing.T) {
+		t.Parallel()
+
+		// Given
+		svc, _ := newSeededWorkspace(
+			t,
+			seedTicket{ID: "APP-aaaaaa"}, // open, ready
+			seedTicket{ID: "APP-bbbbbb", ClaimToken: "tok-open"},                           // open, claimed
+			seedTicket{ID: "APP-cccccc", State: crdt.StateDeferred, ClaimToken: "tok-def"}, // deferred, claimed
+			seedTicket{ID: "APP-dddddd", State: crdt.StateClosed, ClaimToken: "tok-cls"},   // closed, claimed
+			seedTicket{ID: "APP-eeeeee"},                                                   // open parent of open child -> descendants_open
+			seedTicket{ID: "APP-ffffff", Parent: "APP-eeeeee"},                             // open, ready
+			seedTicket{ID: "APP-gggggg", Parent: "APP-zzzzzz"},                             // open, ancestor_missing
+			seedTicket{ID: "APP-hhhhhh", Deleted: true, ClaimToken: "tok-del"},             // deleted -> excluded
+		)
+		// Add a blocking relationship: APP-aaaaaa is blocked by APP-cccccc (deferred -> unresolved).
+		if _, err := svc.RelAdd(t.Context(), core.RelMutateRequest{
+			Shared: human(),
+			Source: "APP-aaaaaa",
+			Type:   core.RelBlockedBy,
+			Target: "APP-cccccc",
+		}); err != nil {
+			t.Fatalf("precondition failed: rel add: %v", err)
+		}
+
+		// When
+		got, err := svc.QueryTally(t.Context(), human())
+		// Then
+		if err != nil {
+			t.Fatalf("QueryTally failed: %v", err)
+		}
+		want := core.TallyResult{
+			Total:    7,
+			Open:     5,
+			Deferred: 1,
+			Closed:   1,
+			Ready:    1, // APP-ffffff only
+			Claimed:  3, // open + deferred + closed (deleted excluded)
+			ReasonsNotReady: map[string]int{
+				"claimed":              1, // open claimed only (APP-bbbbbb)
+				"blocked":              1, // APP-aaaaaa
+				"ancestor_blocked":     0,
+				"ancestor_closed":      0,
+				"ancestor_deferred":    0,
+				"ancestor_missing":     1, // APP-gggggg
+				"ancestor_cycle":       0,
+				"descendants_open":     1, // APP-eeeeee
+				"descendants_deferred": 0,
+				"descendants_closed":   0,
+				"deferred":             1, // APP-cccccc
+				"closed":               1, // APP-dddddd
+			},
+		}
+		requireSame(t, "populated tally", want, got)
+	})
+}
+
+func ticketIDsOf(views []*core.TicketView) []string {
+	ids := make([]string, len(views))
+	for i, v := range views {
+		ids[i] = v.TicketID
+	}
+	return ids
+}
+
+func searchHitIDs(hits []core.QuerySearchHit) []string {
+	ids := make([]string, len(hits))
+	for i, h := range hits {
+		ids[i] = h.Ticket.TicketID
+	}
+	return ids
+}

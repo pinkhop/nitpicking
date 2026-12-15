@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"unicode"
 
 	"github.com/pinkhop/nitpicking/internal/core"
 	"github.com/pinkhop/nitpicking/internal/crdt"
@@ -254,6 +255,9 @@ func (s *Store) Write(_ context.Context, wsPath string, fn func(core.WorkspaceWr
 func (s *Store) ResetWorkspace(_ context.Context, wsPath, newReplicaID string, newSalt []byte) (core.WorkspaceInfo, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.ForceBusy {
+		return core.WorkspaceInfo{}, &core.StorageError{Kind: core.StorageLockTimeout, Message: "workspace is busy"}
+	}
 	if se := s.corrupt[wsPath]; se != nil {
 		return core.WorkspaceInfo{}, se
 	}
@@ -290,8 +294,14 @@ func (s *Store) InspectIntegrity(_ context.Context, wsPath string) (core.Integri
 func (s *Store) RebuildSearchIndex(_ context.Context, wsPath string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.ForceBusy {
+		return &core.StorageError{Kind: core.StorageLockTimeout, Message: "workspace is busy"}
+	}
 	if se := s.corrupt[wsPath]; se != nil {
 		return se
+	}
+	if _, ok := s.workspaces[wsPath]; !ok {
+		return &core.StorageError{Kind: core.StorageIOError, Message: fmt.Sprintf("workspace %s not found", wsPath)}
 	}
 	s.ftsDrifted[wsPath] = false
 	return nil
@@ -352,21 +362,24 @@ func (m *memTx) ListClaims() ([]core.ClaimRecord, error) {
 	for _, cl := range m.ws.claims {
 		out = append(out, cl)
 	}
+	slices.SortFunc(out, func(a, b core.ClaimRecord) int {
+		return strings.Compare(a.TicketID, b.TicketID)
+	})
 	return out, nil
 }
 
 func (m *memTx) SearchTickets(query string, includeComments bool) ([]string, error) {
+	phrases := queryTokenPhrases(query)
+	if len(phrases) == 0 {
+		return nil, nil
+	}
 	reduced := crdt.Reduce(m.ws.ops)
-	qFold := strings.ToLower(query)
 	var out []string
 	for tid, mt := range reduced.Tickets {
-		matched := strings.Contains(strings.ToLower(mt.Title), qFold) ||
-			strings.Contains(strings.ToLower(mt.Description), qFold) ||
-			strings.Contains(strings.ToLower(mt.AcceptanceCriteria), qFold) ||
-			strings.Contains(strings.ToLower(mt.Author), qFold)
+		matched := matchesAllPhrases(phrases, mt.Title, mt.Description, mt.AcceptanceCriteria, mt.Author)
 		if !matched && includeComments {
 			for _, c := range mt.Comments {
-				if strings.Contains(strings.ToLower(c.Body), qFold) || strings.Contains(strings.ToLower(c.Author), qFold) {
+				if matchesAllPhrases(phrases, c.Body, c.Author) {
 					matched = true
 					break
 				}
@@ -381,12 +394,15 @@ func (m *memTx) SearchTickets(query string, includeComments bool) ([]string, err
 }
 
 func (m *memTx) SearchComments(query string) ([]string, error) {
+	phrases := queryTokenPhrases(query)
+	if len(phrases) == 0 {
+		return nil, nil
+	}
 	reduced := crdt.Reduce(m.ws.ops)
-	qFold := strings.ToLower(query)
 	var out []string
 	for _, mt := range reduced.Tickets {
 		for _, c := range mt.Comments {
-			if strings.Contains(strings.ToLower(c.Body), qFold) || strings.Contains(strings.ToLower(c.Author), qFold) {
+			if matchesAllPhrases(phrases, c.Body, c.Author) {
 				out = append(out, c.CommentID)
 			}
 		}
@@ -395,7 +411,80 @@ func (m *memTx) SearchComments(query string) ([]string, error) {
 	return out, nil
 }
 
+// queryTokenPhrases splits raw on Unicode whitespace and tokenizes each term into
+// lowercased alphanumeric runs, mirroring SQLite FTS5 unicode61 with each whitespace
+// field quoted as a phrase and combined under implicit AND semantics.
+func queryTokenPhrases(raw string) [][]string {
+	fields := strings.Fields(raw)
+	if len(fields) == 0 {
+		return nil
+	}
+	phrases := make([][]string, 0, len(fields))
+	for _, f := range fields {
+		toks := tokenizeUnicode(f)
+		if len(toks) == 0 {
+			// Empty-token punctuation terms are ignored by FTS5 alongside real terms;
+			// if every term is empty, phrases stays empty and matches nothing.
+			continue
+		}
+		phrases = append(phrases, toks)
+	}
+	return phrases
+}
+
+func tokenizeUnicode(s string) []string {
+	var tokens []string
+	var cur strings.Builder
+	for _, r := range strings.ToLower(s) {
+		if unicode.IsLetter(r) || unicode.IsNumber(r) {
+			cur.WriteRune(r)
+		} else if cur.Len() > 0 {
+			tokens = append(tokens, cur.String())
+			cur.Reset()
+		}
+	}
+	if cur.Len() > 0 {
+		tokens = append(tokens, cur.String())
+	}
+	return tokens
+}
+
+func matchesAllPhrases(phrases [][]string, fields ...string) bool {
+	tokenized := make([][]string, len(fields))
+	for i, f := range fields {
+		tokenized[i] = tokenizeUnicode(f)
+	}
+	for _, phrase := range phrases {
+		found := false
+		for _, fieldTokens := range tokenized {
+			if containsTokenPhrase(fieldTokens, phrase) {
+				found = true
+				break
+			}
+		}
+		if !found {
+			return false
+		}
+	}
+	return true
+}
+
+func containsTokenPhrase(tokens, phrase []string) bool {
+	if len(phrase) == 0 || len(phrase) > len(tokens) {
+		return false
+	}
+	for i := range len(tokens) - len(phrase) + 1 {
+		if slices.Equal(tokens[i:i+len(phrase)], phrase) {
+			return true
+		}
+	}
+	return false
+}
+
 func (m *memTx) AppendOperations(ops []crdt.Operation, newHLC crdt.HLC) error {
+	if len(ops) == 0 {
+		return nil
+	}
 	m.ws.ops = append(m.ws.ops, ops...)
 	m.ws.info.HLC = newHLC
 	return nil

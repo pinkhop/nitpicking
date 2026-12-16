@@ -88,7 +88,7 @@ Both executables live in one Go module (`github.com/pinkhop/nitpicking`, Go vers
     - `make format` — format hand-written Go files with `goimports` and `gofumpt`.
     - `make lint` — check formatting and run `go vet`, `staticcheck`, `errcheck`, `ineffassign`, and `exhaustive` across `untagged`, `boundary`, and `blackbox` tag sets, plus `misspell` and `typos` (configured in [`_typos.toml`](_typos.toml)).
     - `make security` — run `gosec` across all three tag sets and `govulncheck`.
-    - `make ci` — run the pull-request gate (`lint`, `security`, `test-units`, `build-linux`).
+    - `make ci` — run the pull-request gate (`lint`, `security`, `test-all`, `build-linux`).
 
 
 ## Non-Negotiable Domain Invariants

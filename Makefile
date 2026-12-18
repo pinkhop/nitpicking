@@ -26,7 +26,7 @@ GO_FILES       = git ls-files --cached --others --exclude-standard '*.go' \
 INTEGRATION_FLAGS := -count=1 -timeout=30m -p 1
 
 .DEFAULT_GOAL := help
-.PHONY: build build-linux ci clean dependencies-upgrade format help lint security security-gosec security-govulncheck test test-all test-blackbox test-boundaries test-units verify-formal
+.PHONY: build build-linux ci clean dependencies-upgrade format help lint security security-gosec security-govulncheck test test-all test-blackbox test-boundaries test-units verify-formal verify-formal-diff
 
 
 ###############################################################################
@@ -139,3 +139,8 @@ test-units:
 ## verify-formal: build and verify all Lean 4 formal proofs under formal/ (opt-in)
 verify-formal:
 	cd formal && lake build
+
+## verify-formal-diff: build the Lean differential oracle and cross-check Go CRDT reduction and validation (opt-in)
+verify-formal-diff:
+	cd formal && lake build crdt-oracle
+	go test -tags formal -count=1 ./internal/crdt

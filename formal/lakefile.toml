@@ -7,3 +7,7 @@ warningAsError = true
 
 [[lean_lib]]
 name = "Nitpicking"
+
+[[lean_exe]]
+name = "crdt-oracle"
+root = "Nitpicking.BundleV1.OracleMain"

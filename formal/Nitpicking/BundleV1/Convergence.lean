@@ -968,28 +968,6 @@ theorem reduceOps_dedupBundleUnion_idem {xs : List Operation} (hValid : ValidOps
     hValid.of_mem_iff (uniqueBundleOpIds_dedupBundleOps _) (fun op => (hMem op).symm)
   exact reduceOps_eq_of_mem_iff hValidXX hValid hMem
 
-/-- Merge two same-prefix logical bundles by deduplicated operation union (`NPB1-REDUCE-007`). -/
-def mergeBundles (a b : Bundle) : Bundle :=
-  { bundlePrefix := a.bundlePrefix, operations := dedupBundleUnion a.operations b.operations }
-
-private theorem dedupBundleOps_eq_self_of_unique {ops : List Operation}
-    (hUniq : UniqueBundleOpIds ops) : dedupBundleOps ops = ops := by
-  induction ops with
-  | nil => rfl
-  | cons x rest ih =>
-    unfold UniqueBundleOpIds at hUniq
-    simp only [List.map_cons, List.nodup_cons, List.mem_map] at hUniq
-    have hRest := ih hUniq.2
-    unfold dedupBundleOps
-    rw [hRest]
-    have hNotAny : rest.any (fun y => decide (y.opId = x.opId)) = false := by
-      cases hAny : rest.any (fun y => decide (y.opId = x.opId)) with
-      | false => rfl
-      | true =>
-        rcases List.any_eq_true.mp hAny with ⟨y, hyMem, hyEq⟩
-        exact absurd ⟨y, hyMem, of_decide_eq_true hyEq⟩ hUniq.1
-    simp [hNotAny]
-
 /-- Bundle-level commutativity (`NPB1-REDUCE-007`). -/
 theorem reduceBundle_merge_comm {a b : Bundle}
     (hValidAB : ValidOps (dedupBundleUnion a.operations b.operations))
@@ -1024,14 +1002,8 @@ theorem reduceBundle_merge_idem {a : Bundle} (hValid : ValidBundle a) :
     reduceBundle (mergeBundles a a) = reduceBundle a := by
   unfold reduceBundle mergeBundles
   dsimp only
-  have hNoConfAA : NoConflictingBundleOpId (a.operations ++ a.operations) := by
-    intro x hx y hy hId
-    rcases List.mem_append.mp hx with hx1 | hx2 <;>
-      rcases List.mem_append.mp hy with hy1 | hy2
-    · exact hValid.1 x hx1 y hy1 hId
-    · exact hValid.1 x hx1 y hy2 hId
-    · exact hValid.1 x hx2 y hy1 hId
-    · exact hValid.1 x hx2 y hy2 hId
+  have hNoConfAA : NoConflictingBundleOpId (a.operations ++ a.operations) :=
+    noConflictingBundleOpId_self hValid.1
   have hNoConfUnion : NoConflictingBundleOpId (dedupBundleUnion a.operations a.operations) :=
     (uniqueBundleOpIds_dedupBundleOps _).noConflicting
   have hMem : ∀ op, op ∈ dedupBundleOps (dedupBundleUnion a.operations a.operations) ↔
@@ -1040,8 +1012,109 @@ theorem reduceBundle_merge_idem {a : Bundle} (hValid : ValidBundle a) :
     rw [mem_dedupBundleOps_iff hNoConfUnion,
       mem_dedupBundleUnion_iff hNoConfAA, mem_dedupBundleOps_iff hValid.1]
     exact ⟨fun | Or.inl h => h | Or.inr h => h, Or.inl⟩
-  have hValidL := hValid.2.of_mem_iff (uniqueBundleOpIds_dedupBundleOps _) (fun op => (hMem op).symm)
-  exact reduceOps_eq_of_mem_iff hValidL hValid.2 hMem
+  have hValidL := hValid.2.1.of_mem_iff (uniqueBundleOpIds_dedupBundleOps _) (fun op => (hMem op).symm)
+  exact reduceOps_eq_of_mem_iff hValidL hValid.2.1 hMem
+
+
+/-! ### Composing Merge-Union Validity Sufficiency (`NPB1-VALID-004`) With Convergence (`NPB1-REDUCE-007`) -/
+
+/--
+Operation-set commutativity directly from individual `ValidOps` and `NPB1-VALID-003`–`004`
+preconditions (deriving merged validity automatically via `validOps_dedupBundleUnion`).
+-/
+theorem reduceOps_merge_comm_of_valid {xs ys : List Operation}
+    (hValidX : ValidOps xs) (hValidY : ValidOps ys)
+    (hNoConf : NoConflictingBundleOpId (xs ++ ys))
+    (hNoColl : NoTicketCreateCollision (xs ++ ys)) :
+    reduceOps (dedupBundleUnion xs ys) = reduceOps (dedupBundleUnion ys xs) :=
+  reduceOps_dedupBundleUnion_comm (validOps_dedupBundleUnion hValidX hValidY hNoConf hNoColl) hNoConf
+
+/--
+Operation-set associativity directly from individual `ValidOps` and `NPB1-VALID-003`–`004`
+preconditions (deriving merged validity automatically via `validOps_dedupBundleUnion_assoc_left`).
+-/
+theorem reduceOps_merge_assoc_of_valid {xs ys zs : List Operation}
+    (hValidX : ValidOps xs) (hValidY : ValidOps ys) (hValidZ : ValidOps zs)
+    (hNoConf : NoConflictingBundleOpId ((xs ++ ys) ++ zs))
+    (hNoColl : NoTicketCreateCollision ((xs ++ ys) ++ zs)) :
+    reduceOps (dedupBundleUnion (dedupBundleUnion xs ys) zs) =
+      reduceOps (dedupBundleUnion xs (dedupBundleUnion ys zs)) :=
+  reduceOps_dedupBundleUnion_assoc
+    (validOps_dedupBundleUnion_assoc_left hValidX hValidY hValidZ hNoConf hNoColl) hNoConf
+
+/--
+Bundle-level commutativity directly from individual `ValidBundle` inputs and `MergeCompatibleBundles`
+(`NPB1-VALID-004` + `NPB1-REDUCE-007`), deriving merged validity internally via
+`validOps_dedupBundleUnion_of_validBundles`.
+-/
+theorem reduceBundle_merge_comm_of_valid {a b : Bundle}
+    (hValidA : ValidBundle a) (hValidB : ValidBundle b)
+    (hCompat : MergeCompatibleBundles a b) :
+    reduceBundle (mergeBundles a b) = reduceBundle (mergeBundles b a) :=
+  reduceBundle_merge_comm
+    (validOps_dedupBundleUnion_of_validBundles hValidA hValidB hCompat.2.1 hCompat.2.2)
+    hCompat.2.1
+
+/--
+Bundle-level associativity directly from three individually valid same-prefix bundles satisfying
+`NPB1-VALID-003`–`004` preconditions.
+-/
+theorem reduceBundle_merge_assoc_of_valid {a b c : Bundle}
+    (hValidA : ValidBundle a) (hValidB : ValidBundle b) (hValidC : ValidBundle c)
+    (hPrefAB : a.bundlePrefix = b.bundlePrefix) (hPrefBC : b.bundlePrefix = c.bundlePrefix)
+    (hNoConf : NoConflictingBundleOpId ((a.operations ++ b.operations) ++ c.operations))
+    (hNoColl : NoTicketCreateCollision ((a.operations ++ b.operations) ++ c.operations)) :
+    reduceBundle (mergeBundles (mergeBundles a b) c) =
+      reduceBundle (mergeBundles a (mergeBundles b c)) := by
+  have hValidL := validBundle_mergeBundles_assoc_left hValidA hValidB hValidC hPrefAB hPrefBC hNoConf hNoColl
+  have hValidOpsL : ValidOps (dedupBundleUnion (dedupBundleUnion a.operations b.operations) c.operations) := by
+    have h := hValidL.2.1
+    unfold mergeBundles at h
+    dsimp only at h
+    have hU : UniqueBundleOpIds (dedupBundleUnion (dedupBundleUnion a.operations b.operations) c.operations) :=
+      uniqueBundleOpIds_dedupBundleOps _
+    rwa [dedupBundleOps_eq_self_of_unique hU] at h
+  exact reduceBundle_merge_assoc hValidOpsL hNoConf
+
+/--
+N-ary bundle combination permutation invariance (`NPB1-VALID-004` + `NPB1-REDUCE-007`):
+combining any permutation of individually valid same-prefix bundles `[B_1, ..., B_n]` with no
+conflicting duplicate `op_id` and no distinct `ticket_create` collision yields the exact same
+`ReducedState`.
+-/
+theorem reduceBundle_mergeBundleList_perm_of_valid {p : String} {bs bs' : List Bundle}
+    (hPerm : bs.Perm bs')
+    (hPrefs : ∀ b ∈ bs, b.bundlePrefix = p)
+    (hValids : ∀ b ∈ bs, ValidBundle b)
+    (hNoConf : NoConflictingBundleOpId (bs.flatMap Bundle.operations))
+    (hNoColl : NoTicketCreateCollision (bs.flatMap Bundle.operations)) :
+    reduceBundle (mergeBundleList p bs) = reduceBundle (mergeBundleList p bs') := by
+  have hPrefs' : ∀ b ∈ bs', b.bundlePrefix = p :=
+    fun b hb => hPrefs b (hPerm.mem_iff.mpr hb)
+  have hValids' : ∀ b ∈ bs', ValidBundle b :=
+    fun b hb => hValids b (hPerm.mem_iff.mpr hb)
+  have hSubFlat : ∀ op, op ∈ bs'.flatMap Bundle.operations → op ∈ bs.flatMap Bundle.operations := by
+    intro op hMem
+    rcases List.mem_flatMap.mp hMem with ⟨b, hb, hOp⟩
+    exact List.mem_flatMap.mpr ⟨b, hPerm.mem_iff.mpr hb, hOp⟩
+  have hNoConf' : NoConflictingBundleOpId (bs'.flatMap Bundle.operations) :=
+    noConflictingBundleOpId_of_sub hNoConf hSubFlat
+  have hNoColl' : NoTicketCreateCollision (bs'.flatMap Bundle.operations) :=
+    noTicketCreateCollision_of_sub hNoColl hSubFlat
+  have hValid1 := validBundle_mergeBundleList hPrefs hValids hNoConf hNoColl
+  have hValid2 := validBundle_mergeBundleList hPrefs' hValids' hNoConf' hNoColl'
+  have hMem : ∀ op,
+      op ∈ dedupBundleOps (mergeBundleList p bs).operations ↔
+      op ∈ dedupBundleOps (mergeBundleList p bs').operations := by
+    intro op
+    rw [mem_dedupBundleOps_iff hValid1.1, mem_dedupBundleOps_iff hValid2.1,
+      mem_mergeBundleList_iff hNoConf, mem_mergeBundleList_iff hNoConf']
+    constructor
+    · rintro ⟨b, hb, hOp⟩
+      exact ⟨b, hPerm.mem_iff.mp hb, hOp⟩
+    · rintro ⟨b, hb, hOp⟩
+      exact ⟨b, hPerm.mem_iff.mpr hb, hOp⟩
+  exact reduceOps_eq_of_mem_iff hValid1.2.1 hValid2.2.1 hMem
 
 
 /-! ### End-to-End Concrete Sanity Checks (All 10 `op_type`s) & Axiom Audits -/
@@ -1355,9 +1428,440 @@ private theorem exAllTenOps_valid : ValidOps exAllTenOps := by
 example : reduceOps exAllTenOps = reduceOps exAllTenOps.reverse :=
   reduceOps_perm exAllTenOps_valid (List.reverse_perm exAllTenOps).symm
 
+-- Non-vacuity witness for `NPB1-VALID-004` + `NPB1-REDUCE-007`: two distinct valid same-prefix
+-- bundles sharing ticket creations, carrying a raw duplicate identical op in bundle 1, a comment
+-- with non-empty `observed_slot_ops` (observing both a pair-scoped op and a field update), and a
+-- `ticket_delete` whose `causal_parent` is a strict `BundleAncestor` of its observed leaf.
+private def exMergeComment1 : Operation :=
+  { stamp := { hlc := ⟨24, 0⟩, replicaId := "r1", opId := "op-mcmt-1" }
+    causalParent := some "op-create-a"
+    wallTimeMs := 24
+    author := "alice"
+    scope := .ticket "NP-00000a"
+    payload := .commentAdd "NP-00000a-cm00001" "Observed writes" ["op-blk-1", "op-field-a"] }
+
+private def exMergeStateB : Operation :=
+  { stamp := { hlc := ⟨14, 0⟩, replicaId := "r2", opId := "op-mstate-b" }
+    causalParent := some "op-create-b"
+    wallTimeMs := 14
+    author := "bob"
+    scope := .ticket "NP-00000b"
+    payload := .stateSet .deferred }
+
+private def exMergeDeleteB : Operation :=
+  { stamp := { hlc := ⟨25, 0⟩, replicaId := "r2", opId := "op-mdel-b" }
+    causalParent := some "op-create-b"
+    wallTimeMs := 25
+    author := "bob"
+    scope := .ticket "NP-00000b"
+    payload := .ticketDelete ["op-mstate-b"] }
+
+private def exMergeOps1 : List Operation :=
+  [exCreateA, exCreateB, exFieldA, exBlock1, exMergeComment1]
+
+private def exMergeOps2 : List Operation :=
+  [exCreateA, exCreateB, exCloseA, exRel1, exMergeStateB, exMergeDeleteB]
+
+private def exMergeBundle1 : Bundle :=
+  { bundlePrefix := "NP", operations := exCreateA :: exMergeOps1 }
+
+private def exMergeBundle2 : Bundle :=
+  { bundlePrefix := "NP", operations := exMergeOps2 }
+
+private theorem exMergeOps1_valid : ValidOps exMergeOps1 :=
+  { uniqueOpId := by unfold UniqueBundleOpIds; decide
+    domainValid := by
+      intro op hOp
+      simp only [exMergeOps1, List.mem_cons, List.not_mem_nil, or_false] at hOp
+      rcases hOp with rfl | rfl | rfl | rfl | rfl <;>
+        simp [OpDomainValid, exCreateA, exCreateB, exFieldA, exBlock1, exMergeComment1,
+          StrictlySortedUtf8] <;>
+        decide
+    rootNullability := by
+      intro op hOp
+      simp only [exMergeOps1, List.mem_cons, List.not_mem_nil, or_false] at hOp
+      rcases hOp with rfl | rfl | rfl | rfl | rfl <;>
+        simp [exCreateA, exCreateB, exFieldA, exBlock1, exMergeComment1]
+    uniqueTicketCreate := by
+      intro a ha b hb tid hA hB
+      simp only [exMergeOps1, List.mem_cons, List.not_mem_nil, or_false] at ha hb
+      rcases ha with rfl | rfl | rfl | rfl | rfl <;>
+        rcases hb with rfl | rfl | rfl | rfl | rfl <;>
+        simp [Operation.isTicketCreateFor, exCreateA, exCreateB, exFieldA, exBlock1,
+          exMergeComment1] at hA hB ⊢
+      · rcases hA with rfl; simp at hB
+      · rcases hA with rfl; simp at hB
+    parentExists := by
+      intro op hOp pid hPar
+      simp only [exMergeOps1, List.mem_cons, List.not_mem_nil, or_false] at hOp
+      rcases hOp with rfl | rfl | rfl | rfl | rfl <;>
+        simp [exCreateA, exCreateB, exFieldA, exBlock1, exMergeComment1] at hPar
+      · subst hPar; exact ⟨exCreateA, by simp [exMergeOps1], rfl⟩
+      · subst hPar; exact ⟨exCreateA, by simp [exMergeOps1], rfl⟩
+    parentScope := by
+      intro op hOp p hp hPar
+      simp only [exMergeOps1, List.mem_cons, List.not_mem_nil, or_false] at hOp hp
+      rcases hOp with rfl | rfl | rfl | rfl | rfl <;>
+        rcases hp with rfl | rfl | rfl | rfl | rfl <;>
+        simp [Operation.opId, exCreateA, exCreateB, exFieldA, exBlock1, exMergeComment1] at hPar ⊢
+    parentTypeValid := by
+      intro op hOp p hp hPar
+      simp only [exMergeOps1, List.mem_cons, List.not_mem_nil, or_false] at hOp hp
+      rcases hOp with rfl | rfl | rfl | rfl | rfl <;>
+        rcases hp with rfl | rfl | rfl | rfl | rfl <;>
+        simp [Operation.opId, ValidParentForOp, exCreateA, exCreateB, exFieldA, exBlock1,
+          exMergeComment1] at hPar ⊢
+    endpointsExist := by
+      intro op hOp ep hScope
+      simp only [exMergeOps1, List.mem_cons, List.not_mem_nil, or_false] at hOp
+      rcases hOp with rfl | rfl | rfl | rfl | rfl <;>
+        simp [exCreateA, exCreateB, exFieldA, exBlock1, exMergeComment1] at hScope
+      subst hScope
+      exact ⟨⟨exCreateA, by simp [exMergeOps1], rfl⟩, ⟨exCreateB, by simp [exMergeOps1], rfl⟩⟩
+    deleteLeavesReachable := by
+      intro op hOp tid leaves hScope hPay
+      simp only [exMergeOps1, List.mem_cons, List.not_mem_nil, or_false] at hOp
+      rcases hOp with rfl | rfl | rfl | rfl | rfl <;>
+        simp [exCreateA, exCreateB, exFieldA, exBlock1, exMergeComment1] at hPay
+    commentObservedReachable := by
+      intro op hOp tid cid body obs hScope hPay rid hRid
+      simp only [exMergeOps1, List.mem_cons, List.not_mem_nil, or_false] at hOp
+      rcases hOp with rfl | rfl | rfl | rfl | rfl <;>
+        simp [exCreateA, exCreateB, exFieldA, exBlock1, exMergeComment1] at hScope hPay
+      subst hScope
+      rcases hPay with ⟨_, _, rfl⟩
+      simp only [List.mem_cons, List.not_mem_nil, or_false] at hRid
+      rcases hRid with rfl | rfl
+      · exact ⟨exBlock1, by simp [exMergeOps1], by decide⟩
+      · exact ⟨exFieldA, by simp [exMergeOps1], by decide⟩
+    hlcParentMono := by
+      intro op hOp p hp hPar
+      simp only [exMergeOps1, List.mem_cons, List.not_mem_nil, or_false] at hOp hp
+      rcases hOp with rfl | rfl | rfl | rfl | rfl <;>
+        rcases hp with rfl | rfl | rfl | rfl | rfl <;>
+        simp [Operation.opId, exCreateA, exCreateB, exFieldA, exBlock1, exMergeComment1] at hPar <;>
+        decide
+    hlcEndpointsMono := by
+      intro op hOp ep hScope tc hTc hIs
+      simp only [exMergeOps1, List.mem_cons, List.not_mem_nil, or_false] at hOp hTc
+      rcases hOp with rfl | rfl | rfl | rfl | rfl <;>
+        simp [exCreateA, exCreateB, exFieldA, exBlock1, exMergeComment1] at hScope
+      subst hScope
+      rcases hTc with rfl | rfl | rfl | rfl | rfl <;>
+        simp [Operation.isTicketCreateFor, exCreateA, exCreateB, exFieldA, exBlock1,
+          exMergeComment1] at hIs <;>
+        decide
+    hlcDeleteLeavesMono := by
+      intro op hOp leaves hPay
+      simp only [exMergeOps1, List.mem_cons, List.not_mem_nil, or_false] at hOp
+      rcases hOp with rfl | rfl | rfl | rfl | rfl <;>
+        simp [exCreateA, exCreateB, exFieldA, exBlock1, exMergeComment1] at hPay
+    hlcCommentObservedMono := by
+      intro op hOp cid body obs hPay rid hRid ref hRef hId
+      simp only [exMergeOps1, List.mem_cons, List.not_mem_nil, or_false] at hOp hRef
+      rcases hOp with rfl | rfl | rfl | rfl | rfl <;>
+        simp [exCreateA, exCreateB, exFieldA, exBlock1, exMergeComment1] at hPay
+      rcases hPay with ⟨_, _, rfl⟩
+      simp only [List.mem_cons, List.not_mem_nil, or_false] at hRid
+      rcases hRid with rfl | rfl <;>
+        (rcases hRef with rfl | rfl | rfl | rfl | rfl <;>
+          simp [Operation.opId, exCreateA, exCreateB, exFieldA, exBlock1, exMergeComment1] at hId <;>
+          decide) }
+
+private theorem exMergeOps2_valid : ValidOps exMergeOps2 :=
+  { uniqueOpId := by unfold UniqueBundleOpIds; decide
+    domainValid := by
+      intro op hOp
+      simp only [exMergeOps2, List.mem_cons, List.not_mem_nil, or_false] at hOp
+      rcases hOp with rfl | rfl | rfl | rfl | rfl | rfl <;>
+        simp [OpDomainValid, exCreateA, exCreateB, exCloseA, exRel1, exMergeStateB,
+          exMergeDeleteB, StrictlySortedUtf8]
+      decide
+    rootNullability := by
+      intro op hOp
+      simp only [exMergeOps2, List.mem_cons, List.not_mem_nil, or_false] at hOp
+      rcases hOp with rfl | rfl | rfl | rfl | rfl | rfl <;>
+        simp [exCreateA, exCreateB, exCloseA, exRel1, exMergeStateB, exMergeDeleteB]
+    uniqueTicketCreate := by
+      intro a ha b hb tid hA hB
+      simp only [exMergeOps2, List.mem_cons, List.not_mem_nil, or_false] at ha hb
+      rcases ha with rfl | rfl | rfl | rfl | rfl | rfl <;>
+        rcases hb with rfl | rfl | rfl | rfl | rfl | rfl <;>
+        simp [Operation.isTicketCreateFor, exCreateA, exCreateB, exCloseA, exRel1,
+          exMergeStateB, exMergeDeleteB] at hA hB ⊢
+      · rcases hA with rfl; simp at hB
+      · rcases hA with rfl; simp at hB
+    parentExists := by
+      intro op hOp pid hPar
+      simp only [exMergeOps2, List.mem_cons, List.not_mem_nil, or_false] at hOp
+      rcases hOp with rfl | rfl | rfl | rfl | rfl | rfl <;>
+        simp [exCreateA, exCreateB, exCloseA, exRel1, exMergeStateB, exMergeDeleteB] at hPar
+      · subst hPar; exact ⟨exCreateA, by simp [exMergeOps2], rfl⟩
+      · subst hPar; exact ⟨exCreateB, by simp [exMergeOps2], rfl⟩
+      · subst hPar; exact ⟨exCreateB, by simp [exMergeOps2], rfl⟩
+    parentScope := by
+      intro op hOp p hp hPar
+      simp only [exMergeOps2, List.mem_cons, List.not_mem_nil, or_false] at hOp hp
+      rcases hOp with rfl | rfl | rfl | rfl | rfl | rfl <;>
+        rcases hp with rfl | rfl | rfl | rfl | rfl | rfl <;>
+        simp [Operation.opId, exCreateA, exCreateB, exCloseA, exRel1, exMergeStateB,
+          exMergeDeleteB] at hPar ⊢
+    parentTypeValid := by
+      intro op hOp p hp hPar
+      simp only [exMergeOps2, List.mem_cons, List.not_mem_nil, or_false] at hOp hp
+      rcases hOp with rfl | rfl | rfl | rfl | rfl | rfl <;>
+        rcases hp with rfl | rfl | rfl | rfl | rfl | rfl <;>
+        simp [Operation.opId, ValidParentForOp, exCreateA, exCreateB, exCloseA, exRel1,
+          exMergeStateB, exMergeDeleteB] at hPar ⊢
+    endpointsExist := by
+      intro op hOp ep hScope
+      simp only [exMergeOps2, List.mem_cons, List.not_mem_nil, or_false] at hOp
+      rcases hOp with rfl | rfl | rfl | rfl | rfl | rfl <;>
+        simp [exCreateA, exCreateB, exCloseA, exRel1, exMergeStateB, exMergeDeleteB] at hScope
+      subst hScope
+      exact ⟨⟨exCreateA, by simp [exMergeOps2], rfl⟩, ⟨exCreateB, by simp [exMergeOps2], rfl⟩⟩
+    deleteLeavesReachable := by
+      intro op hOp tid leaves hScope hPay
+      simp only [exMergeOps2, List.mem_cons, List.not_mem_nil, or_false] at hOp
+      rcases hOp with rfl | rfl | rfl | rfl | rfl | rfl <;>
+        simp [exCreateA, exCreateB, exCloseA, exRel1, exMergeStateB, exMergeDeleteB] at hScope hPay
+      subst hScope; subst hPay
+      refine ⟨?_, ?_⟩
+      · intro lid hLid
+        simp at hLid; subst hLid
+        exact ⟨exMergeStateB, by simp [exMergeOps2], by decide⟩
+      · intro pid hPar
+        simp [exMergeDeleteB] at hPar; subst hPar
+        refine ⟨"op-mstate-b", by simp, exCreateB, by simp [exMergeOps2],
+          exMergeStateB, by simp [exMergeOps2], rfl, rfl, Or.inr ?_⟩
+        exact BundleAncestor.single ⟨by simp [exMergeOps2], by simp [exMergeOps2], rfl⟩
+    commentObservedReachable := by
+      intro op hOp tid cid body obs hScope hPay
+      simp only [exMergeOps2, List.mem_cons, List.not_mem_nil, or_false] at hOp
+      rcases hOp with rfl | rfl | rfl | rfl | rfl | rfl <;>
+        simp [exCreateA, exCreateB, exCloseA, exRel1, exMergeStateB, exMergeDeleteB] at hPay
+    hlcParentMono := by
+      intro op hOp p hp hPar
+      simp only [exMergeOps2, List.mem_cons, List.not_mem_nil, or_false] at hOp hp
+      rcases hOp with rfl | rfl | rfl | rfl | rfl | rfl <;>
+        rcases hp with rfl | rfl | rfl | rfl | rfl | rfl <;>
+        simp [Operation.opId, exCreateA, exCreateB, exCloseA, exRel1, exMergeStateB,
+          exMergeDeleteB] at hPar <;>
+        decide
+    hlcEndpointsMono := by
+      intro op hOp ep hScope tc hTc hIs
+      simp only [exMergeOps2, List.mem_cons, List.not_mem_nil, or_false] at hOp hTc
+      rcases hOp with rfl | rfl | rfl | rfl | rfl | rfl <;>
+        simp [exCreateA, exCreateB, exCloseA, exRel1, exMergeStateB, exMergeDeleteB] at hScope
+      subst hScope
+      rcases hTc with rfl | rfl | rfl | rfl | rfl | rfl <;>
+        simp [Operation.isTicketCreateFor, exCreateA, exCreateB, exCloseA, exRel1,
+          exMergeStateB, exMergeDeleteB] at hIs <;>
+        decide
+    hlcDeleteLeavesMono := by
+      intro op hOp leaves hPay lid hLid leaf hLeaf hId
+      simp only [exMergeOps2, List.mem_cons, List.not_mem_nil, or_false] at hOp hLeaf
+      rcases hOp with rfl | rfl | rfl | rfl | rfl | rfl <;>
+        simp [exCreateA, exCreateB, exCloseA, exRel1, exMergeStateB, exMergeDeleteB] at hPay
+      subst hPay
+      simp at hLid; subst hLid
+      rcases hLeaf with rfl | rfl | rfl | rfl | rfl | rfl <;>
+        simp [Operation.opId, exCreateA, exCreateB, exCloseA, exRel1, exMergeStateB,
+          exMergeDeleteB] at hId
+      decide
+    hlcCommentObservedMono := by
+      intro op hOp cid body obs hPay
+      simp only [exMergeOps2, List.mem_cons, List.not_mem_nil, or_false] at hOp
+      rcases hOp with rfl | rfl | rfl | rfl | rfl | rfl <;>
+        simp [exCreateA, exCreateB, exCloseA, exRel1, exMergeStateB, exMergeDeleteB] at hPay }
+
+private theorem exMergeBundle1_valid : ValidBundle exMergeBundle1 := by
+  have hNoConf1 : NoConflictingBundleOpId exMergeBundle1.operations := by
+    intro a ha b hb hId
+    simp only [exMergeBundle1, exMergeOps1, List.mem_cons, List.not_mem_nil, or_false] at ha hb
+    rcases ha with rfl | rfl | rfl | rfl | rfl | rfl <;>
+      rcases hb with rfl | rfl | rfl | rfl | rfl | rfl <;>
+      simp [Operation.opId, exCreateA, exCreateB, exFieldA, exBlock1, exMergeComment1] at hId ⊢
+  have hMem : ∀ op, op ∈ exMergeOps1 ↔ op ∈ dedupBundleOps exMergeBundle1.operations := by
+    intro op
+    rw [mem_dedupBundleOps_iff hNoConf1]
+    simp only [exMergeBundle1, exMergeOps1, List.mem_cons, List.not_mem_nil, or_false]
+    constructor
+    · intro h; exact Or.inr h
+    · intro h
+      rcases h with rfl | h'
+      · exact Or.inl rfl
+      · exact h'
+  refine ⟨hNoConf1, exMergeOps1_valid.of_mem_iff (uniqueBundleOpIds_dedupBundleOps _) hMem, ?_⟩
+  intro op hOp
+  simp only [exMergeBundle1, exMergeOps1, List.mem_cons, List.not_mem_nil, or_false] at hOp
+  rcases hOp with rfl | rfl | rfl | rfl | rfl | rfl <;>
+    simp [OpMatchesPrefix, idMatchesPrefix, exMergeBundle1, exCreateA, exCreateB, exFieldA,
+      exBlock1, exMergeComment1]
+
+private theorem exMergeBundle2_valid : ValidBundle exMergeBundle2 := by
+  refine ⟨exMergeOps2_valid.uniqueOpId.noConflicting, ?_, ?_⟩
+  · simpa [exMergeBundle2, dedupBundleOps_eq_self_of_unique exMergeOps2_valid.uniqueOpId]
+      using exMergeOps2_valid
+  · intro op hOp
+    simp only [exMergeBundle2, exMergeOps2, List.mem_cons, List.not_mem_nil, or_false] at hOp
+    rcases hOp with rfl | rfl | rfl | rfl | rfl | rfl <;>
+      simp [OpMatchesPrefix, idMatchesPrefix, exMergeBundle2, exCreateA, exCreateB, exCloseA,
+        exRel1, exMergeStateB, exMergeDeleteB]
+
+private theorem exMergeBundles_compat : MergeCompatibleBundles exMergeBundle1 exMergeBundle2 := by
+  refine ⟨rfl, ?_, ?_⟩
+  · intro a ha b hb hId
+    simp only [exMergeBundle1, exMergeBundle2, exMergeOps1, exMergeOps2,
+      List.mem_append, List.mem_cons, List.not_mem_nil, or_false] at ha hb
+    rcases ha with (rfl | rfl | rfl | rfl | rfl | rfl) | (rfl | rfl | rfl | rfl | rfl | rfl) <;>
+      rcases hb with (rfl | rfl | rfl | rfl | rfl | rfl) | (rfl | rfl | rfl | rfl | rfl | rfl) <;>
+      simp [Operation.opId, exCreateA, exCreateB, exFieldA, exBlock1, exMergeComment1,
+        exCloseA, exRel1, exMergeStateB, exMergeDeleteB] at hId ⊢
+  · intro a ha b hb tid hA hB
+    simp only [exMergeBundle1, exMergeBundle2, exMergeOps1, exMergeOps2,
+      List.mem_append, List.mem_cons, List.not_mem_nil, or_false] at ha hb
+    rcases ha with (rfl | rfl | rfl | rfl | rfl | rfl) | (rfl | rfl | rfl | rfl | rfl | rfl) <;>
+      rcases hb with (rfl | rfl | rfl | rfl | rfl | rfl) | (rfl | rfl | rfl | rfl | rfl | rfl) <;>
+      simp [Operation.isTicketCreateFor, exCreateA, exCreateB, exFieldA, exBlock1,
+        exMergeComment1, exCloseA, exRel1, exMergeStateB, exMergeDeleteB] at hA hB ⊢ <;>
+      (rcases hA with rfl; simp at hB)
+
+private theorem exMergeBundles_valid_union :
+    ValidBundle (mergeBundles exMergeBundle1 exMergeBundle2) :=
+  validBundle_mergeBundles exMergeBundle1_valid exMergeBundle2_valid exMergeBundles_compat
+
+example :
+    reduceBundle (mergeBundles exMergeBundle1 exMergeBundle2) =
+      reduceBundle (mergeBundles exMergeBundle2 exMergeBundle1) :=
+  reduceBundle_merge_comm_of_valid exMergeBundle1_valid exMergeBundle2_valid exMergeBundles_compat
+
+-- Negative witness for `NPB1-VALID-004` prefix enforcement: merging two individually valid
+-- bundles with distinct prefixes (`"AAA"` vs `"BBB"`) is rejected by `ValidBundle`.
+private def exCrossCreateAAA : Operation :=
+  { stamp := { hlc := ⟨10, 0⟩, replicaId := "r1", opId := "op-aaa-1" }
+    causalParent := none
+    wallTimeMs := 10
+    author := "alice"
+    scope := .ticket "AAA-000001"
+    payload := .ticketCreate "Ticket AAA" "" "" .p2 .openState none }
+
+private def exCrossCreateBBB : Operation :=
+  { stamp := { hlc := ⟨11, 0⟩, replicaId := "r2", opId := "op-bbb-1" }
+    causalParent := none
+    wallTimeMs := 11
+    author := "bob"
+    scope := .ticket "BBB-000001"
+    payload := .ticketCreate "Ticket BBB" "" "" .p2 .openState none }
+
+private def exCrossBundleAAA : Bundle :=
+  { bundlePrefix := "AAA", operations := [exCrossCreateAAA] }
+
+private def exCrossBundleBBB : Bundle :=
+  { bundlePrefix := "BBB", operations := [exCrossCreateBBB] }
+
+private theorem exCrossBundleAAA_valid : ValidBundle exCrossBundleAAA := by
+  have hOps : ValidOps [exCrossCreateAAA] :=
+    { uniqueOpId := by unfold UniqueBundleOpIds; decide
+      domainValid := by
+        intro op hOp; simp at hOp; subst hOp; simp [OpDomainValid, exCrossCreateAAA]
+      rootNullability := by
+        intro op hOp; simp at hOp; subst hOp; simp [exCrossCreateAAA]
+      uniqueTicketCreate := by
+        intro a ha b hb _ _ _; simp at ha hb; subst ha; subst hb; rfl
+      parentExists := by
+        intro op hOp _ hPar; simp at hOp; subst hOp; simp [exCrossCreateAAA] at hPar
+      parentScope := by
+        intro op hOp _ _ hPar; simp at hOp; subst hOp; simp [exCrossCreateAAA] at hPar
+      parentTypeValid := by
+        intro op hOp _ _ hPar; simp at hOp; subst hOp; simp [exCrossCreateAAA] at hPar
+      endpointsExist := by
+        intro op hOp _ hScope; simp at hOp; subst hOp; simp [exCrossCreateAAA] at hScope
+      deleteLeavesReachable := by
+        intro op hOp _ _ _ hPay; simp at hOp; subst hOp; simp [exCrossCreateAAA] at hPay
+      commentObservedReachable := by
+        intro op hOp _ _ _ _ _ hPay; simp at hOp; subst hOp; simp [exCrossCreateAAA] at hPay
+      hlcParentMono := by
+        intro op hOp _ _ hPar; simp at hOp; subst hOp; simp [exCrossCreateAAA] at hPar
+      hlcEndpointsMono := by
+        intro op hOp _ hScope; simp at hOp; subst hOp; simp [exCrossCreateAAA] at hScope
+      hlcDeleteLeavesMono := by
+        intro op hOp _ hPay; simp at hOp; subst hOp; simp [exCrossCreateAAA] at hPay
+      hlcCommentObservedMono := by
+        intro op hOp _ _ _ hPay; simp at hOp; subst hOp; simp [exCrossCreateAAA] at hPay }
+  refine ⟨hOps.uniqueOpId.noConflicting, ?_, ?_⟩
+  · simpa [exCrossBundleAAA, dedupBundleOps_eq_self_of_unique hOps.uniqueOpId] using hOps
+  · intro op hOp
+    simp only [exCrossBundleAAA, List.mem_cons, List.not_mem_nil, or_false] at hOp
+    subst hOp
+    simp [OpMatchesPrefix, idMatchesPrefix, exCrossBundleAAA, exCrossCreateAAA]
+
+private theorem exCrossBundleBBB_valid : ValidBundle exCrossBundleBBB := by
+  have hOps : ValidOps [exCrossCreateBBB] :=
+    { uniqueOpId := by unfold UniqueBundleOpIds; decide
+      domainValid := by
+        intro op hOp; simp at hOp; subst hOp; simp [OpDomainValid, exCrossCreateBBB]
+      rootNullability := by
+        intro op hOp; simp at hOp; subst hOp; simp [exCrossCreateBBB]
+      uniqueTicketCreate := by
+        intro a ha b hb _ _ _; simp at ha hb; subst ha; subst hb; rfl
+      parentExists := by
+        intro op hOp _ hPar; simp at hOp; subst hOp; simp [exCrossCreateBBB] at hPar
+      parentScope := by
+        intro op hOp _ _ hPar; simp at hOp; subst hOp; simp [exCrossCreateBBB] at hPar
+      parentTypeValid := by
+        intro op hOp _ _ hPar; simp at hOp; subst hOp; simp [exCrossCreateBBB] at hPar
+      endpointsExist := by
+        intro op hOp _ hScope; simp at hOp; subst hOp; simp [exCrossCreateBBB] at hScope
+      deleteLeavesReachable := by
+        intro op hOp _ _ _ hPay; simp at hOp; subst hOp; simp [exCrossCreateBBB] at hPay
+      commentObservedReachable := by
+        intro op hOp _ _ _ _ _ hPay; simp at hOp; subst hOp; simp [exCrossCreateBBB] at hPay
+      hlcParentMono := by
+        intro op hOp _ _ hPar; simp at hOp; subst hOp; simp [exCrossCreateBBB] at hPar
+      hlcEndpointsMono := by
+        intro op hOp _ hScope; simp at hOp; subst hOp; simp [exCrossCreateBBB] at hScope
+      hlcDeleteLeavesMono := by
+        intro op hOp _ hPay; simp at hOp; subst hOp; simp [exCrossCreateBBB] at hPay
+      hlcCommentObservedMono := by
+        intro op hOp _ _ _ hPay; simp at hOp; subst hOp; simp [exCrossCreateBBB] at hPay }
+  refine ⟨hOps.uniqueOpId.noConflicting, ?_, ?_⟩
+  · simpa [exCrossBundleBBB, dedupBundleOps_eq_self_of_unique hOps.uniqueOpId] using hOps
+  · intro op hOp
+    simp only [exCrossBundleBBB, List.mem_cons, List.not_mem_nil, or_false] at hOp
+    subst hOp
+    simp [OpMatchesPrefix, idMatchesPrefix, exCrossBundleBBB, exCrossCreateBBB]
+
+private theorem exCrossPrefix_merge_invalid :
+    ValidBundle exCrossBundleAAA ∧
+    ValidBundle exCrossBundleBBB ∧
+    NoConflictingBundleOpId (exCrossBundleAAA.operations ++ exCrossBundleBBB.operations) ∧
+    NoTicketCreateCollision (exCrossBundleAAA.operations ++ exCrossBundleBBB.operations) ∧
+    ¬ ValidBundle (mergeBundles exCrossBundleAAA exCrossBundleBBB) := by
+  refine ⟨exCrossBundleAAA_valid, exCrossBundleBBB_valid, ?_, ?_, ?_⟩
+  · intro a ha b hb hId
+    simp only [exCrossBundleAAA, exCrossBundleBBB, List.mem_append, List.mem_cons,
+      List.not_mem_nil, or_false] at ha hb
+    rcases ha with rfl | rfl <;> rcases hb with rfl | rfl <;>
+      simp [Operation.opId, exCrossCreateAAA, exCrossCreateBBB] at hId ⊢
+  · intro a ha b hb tid hA hB
+    simp only [exCrossBundleAAA, exCrossBundleBBB, List.mem_append, List.mem_cons,
+      List.not_mem_nil, or_false] at ha hb
+    rcases ha with rfl | rfl <;> rcases hb with rfl | rfl <;>
+      simp [Operation.isTicketCreateFor, exCrossCreateAAA, exCrossCreateBBB] at hA hB ⊢ <;>
+      (rcases hA with rfl; simp at hB)
+  · intro hValid
+    have hMem : exCrossCreateBBB ∈ (mergeBundles exCrossBundleAAA exCrossBundleBBB).operations := by
+      simp [mergeBundles, dedupBundleUnion, dedupBundleOps, exCrossBundleAAA, exCrossBundleBBB,
+        exCrossCreateAAA, exCrossCreateBBB, Operation.opId]
+    have hPref := hValid.2.2 exCrossCreateBBB hMem
+    simp [mergeBundles, exCrossBundleAAA, exCrossCreateBBB, OpMatchesPrefix, idMatchesPrefix] at hPref
+
 #print axioms ticketRelationships_omit_deleted_peer
 #print axioms reduceCommentsForTicket_sorted
 #print axioms exAllTenOps_valid
+#print axioms exMergeBundles_valid_union
+#print axioms exCrossPrefix_merge_invalid
 
 #print axioms isDeletedTicket_mono
 #print axioms tombstone_irreversible_under_merge
@@ -1383,5 +1887,10 @@ example : reduceOps exAllTenOps = reduceOps exAllTenOps.reverse :=
 #print axioms reduceBundle_merge_comm
 #print axioms reduceBundle_merge_assoc
 #print axioms reduceBundle_merge_idem
+#print axioms reduceOps_merge_comm_of_valid
+#print axioms reduceOps_merge_assoc_of_valid
+#print axioms reduceBundle_merge_comm_of_valid
+#print axioms reduceBundle_merge_assoc_of_valid
+#print axioms reduceBundle_mergeBundleList_perm_of_valid
 
 end Nitpicking.BundleV1

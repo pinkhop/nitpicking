@@ -1072,9 +1072,37 @@ structure ValidOps (ops : List Operation) : Prop where
   hlcCommentObservedMono : ∀ op ∈ ops, ∀ cid body obs, op.payload = .commentAdd cid body obs →
     ∀ rid ∈ obs, ∀ ref ∈ ops, ref.opId = rid → ref.hlc < op.hlc
 
-/-- Validity of a logical `Bundle` (deduplicating identical `op_id` entries per `NPB1-VALID-003`). -/
+/-- Check that an identifier carries the canonical `<bundlePrefix>-` prefix (`NPB1-VALID-001` item 2). -/
+def idMatchesPrefix (bundlePrefix id : String) : Bool :=
+  (bundlePrefix ++ "-").toList.isPrefixOf id.toList
+
+/--
+Per-operation bundle-prefix scoping (`NPB1-VALID-001` item 2): every `ticket_id`, relationship
+endpoint, non-null parent reference, and `comment_id` carried by `op` matches `bundlePrefix`.
+-/
+def OpMatchesPrefix (bundlePrefix : String) (op : Operation) : Prop :=
+  (match op.scope with
+   | .ticket tid => idMatchesPrefix bundlePrefix tid = true
+   | .pair ep =>
+     idMatchesPrefix bundlePrefix ep.ticketA = true ∧
+     idMatchesPrefix bundlePrefix ep.ticketB = true
+   | .none => True) ∧
+  (match op.payload with
+   | .ticketCreate _ _ _ _ _ (some parentTid) => idMatchesPrefix bundlePrefix parentTid = true
+   | .fieldUpdate (.parent (some parentTid)) => idMatchesPrefix bundlePrefix parentTid = true
+   | .commentAdd cid _ _ => idMatchesPrefix bundlePrefix cid = true
+   | _ => True)
+
+/--
+Validity of a logical `Bundle`: no conflicting duplicate `op_id` (`NPB1-VALID-003`),
+all deduplicated operations satisfy structural `NPB1-VALID-001`–`003` (`ValidOps`), and every
+operation's ticket, endpoint, parent, and comment identifiers match `b.bundlePrefix`
+(`NPB1-VALID-001` item 2).
+-/
 def ValidBundle (b : Bundle) : Prop :=
-  NoConflictingBundleOpId b.operations ∧ ValidOps (dedupBundleOps b.operations)
+  NoConflictingBundleOpId b.operations ∧
+  ValidOps (dedupBundleOps b.operations) ∧
+  (∀ op ∈ b.operations, OpMatchesPrefix b.bundlePrefix op)
 
 
 /-! ### Bundle Acyclicity, Root Reachability & Membership Invariance (`NPB1-VALID-002` item 3) -/
@@ -1201,6 +1229,652 @@ theorem ValidOps.of_mem_iff {xs ys : List Operation}
 theorem ValidOps.of_perm {xs ys : List Operation}
     (hValid : ValidOps xs) (hPerm : xs.Perm ys) : ValidOps ys :=
   ValidOps.of_mem_iff hValid (hValid.uniqueOpId.of_perm hPerm) (fun _ => hPerm.mem_iff)
+
+
+/-! ### Merge-Union Validity Sufficiency (`NPB1-VALID-003`, `NPB1-VALID-004`) -/
+
+theorem dedupBundleOps_eq_self_of_unique {ops : List Operation}
+    (hUniq : UniqueBundleOpIds ops) : dedupBundleOps ops = ops := by
+  induction ops with
+  | nil => rfl
+  | cons x rest ih =>
+    unfold UniqueBundleOpIds at hUniq
+    simp only [List.map_cons, List.nodup_cons, List.mem_map] at hUniq
+    have hRest := ih hUniq.2
+    unfold dedupBundleOps
+    rw [hRest]
+    have hNotAny : rest.any (fun y => decide (y.opId = x.opId)) = false := by
+      cases hAny : rest.any (fun y => decide (y.opId = x.opId)) with
+      | false => rfl
+      | true =>
+        rcases List.any_eq_true.mp hAny with ⟨y, hyMem, hyEq⟩
+        exact absurd ⟨y, hyMem, of_decide_eq_true hyEq⟩ hUniq.1
+    simp [hNotAny]
+
+theorem dedupBundleOps_idem (ops : List Operation) :
+    dedupBundleOps (dedupBundleOps ops) = dedupBundleOps ops :=
+  dedupBundleOps_eq_self_of_unique (uniqueBundleOpIds_dedupBundleOps ops)
+
+theorem bundleAncestor_mono {xs ys : List Operation}
+    (hSub : ∀ op, op ∈ xs → op ∈ ys) {a b : Operation}
+    (hAncestor : BundleAncestor xs a b) : BundleAncestor ys a b := by
+  induction hAncestor with
+  | single hEdge =>
+    exact BundleAncestor.single ⟨hSub _ hEdge.1, hSub _ hEdge.2.1, hEdge.2.2⟩
+  | trans hEdge _ ih =>
+    exact BundleAncestor.trans ⟨hSub _ hEdge.1, hSub _ hEdge.2.1, hEdge.2.2⟩ ih
+
+theorem bundleAncestorOrSelf_mono {xs ys : List Operation}
+    (hSub : ∀ op, op ∈ xs → op ∈ ys) {a b : Operation}
+    (hAncestor : BundleAncestorOrSelf xs a b) : BundleAncestorOrSelf ys a b := by
+  rcases hAncestor with ⟨hA, hEq⟩ | hStrict
+  · exact Or.inl ⟨hSub _ hA, hEq⟩
+  · exact Or.inr (bundleAncestor_mono hSub hStrict)
+
+/-- The empty operation list is vacuously structurally valid (`NPB1-VALID-002`–`003`). -/
+theorem validOps_nil : ValidOps [] where
+  uniqueOpId := by simp [UniqueBundleOpIds]
+  domainValid _ h := nomatch h
+  rootNullability _ h := nomatch h
+  uniqueTicketCreate _ h := nomatch h
+  parentExists _ h := nomatch h
+  parentScope _ h := nomatch h
+  parentTypeValid _ h := nomatch h
+  endpointsExist _ h := nomatch h
+  deleteLeavesReachable _ h := nomatch h
+  commentObservedReachable _ h := nomatch h
+  hlcParentMono _ h := nomatch h
+  hlcEndpointsMono _ h := nomatch h
+  hlcDeleteLeavesMono _ h := nomatch h
+  hlcCommentObservedMono _ h := nomatch h
+
+/-- An empty bundle for any prefix is valid (`NPB1-VALID-001`–`003`). -/
+theorem validBundle_empty (bundlePrefix : String) :
+    ValidBundle { bundlePrefix := bundlePrefix, operations := [] } :=
+  ⟨(fun _ h => nomatch h), validOps_nil, (fun _ h => nomatch h)⟩
+
+/-- At most one distinct `ticket_create` per `ticket_id` (`NPB1-VALID-002` item 1). -/
+def NoTicketCreateCollision (ops : List Operation) : Prop :=
+  ∀ a ∈ ops, ∀ b ∈ ops, ∀ tid,
+    a.isTicketCreateFor tid = true → b.isTicketCreateFor tid = true → a = b
+
+/-- Cross-set `ticket_create` non-collision between two operation lists (`NPB1-VALID-002` item 1). -/
+def NoCrossTicketCreateCollision (xs ys : List Operation) : Prop :=
+  ∀ a ∈ xs, ∀ b ∈ ys, ∀ tid,
+    a.isTicketCreateFor tid = true → b.isTicketCreateFor tid = true → a = b
+
+/-- Compatibility preconditions for merging two deduplicated operation sets (`NPB1-VALID-003`, `NPB1-VALID-004`). -/
+def MergeCompatibleOps (xs ys : List Operation) : Prop :=
+  NoConflictingBundleOpId (xs ++ ys) ∧ NoTicketCreateCollision (xs ++ ys)
+
+/-- Merge two same-prefix logical bundles by deduplicated operation union (`NPB1-VALID-004`, `NPB1-REDUCE-007`). -/
+def mergeBundles (a b : Bundle) : Bundle :=
+  { bundlePrefix := a.bundlePrefix, operations := dedupBundleUnion a.operations b.operations }
+
+/--
+Merge a sequence of same-prefix logical bundles `[B_1, ..., B_n]` by repeated deduplicated
+operation union (`NPB1-VALID-004`).
+-/
+def mergeBundleList (bundlePrefix : String) (bs : List Bundle) : Bundle :=
+  bs.foldl mergeBundles { bundlePrefix := bundlePrefix, operations := [] }
+
+/--
+Compatibility preconditions for merging two same-prefix logical bundles (`NPB1-VALID-003`, `NPB1-VALID-004`):
+matching canonical prefix, no conflicting duplicate `op_id`, and no distinct `ticket_create` collision.
+-/
+def MergeCompatibleBundles (a b : Bundle) : Prop :=
+  a.bundlePrefix = b.bundlePrefix ∧
+  NoConflictingBundleOpId (a.operations ++ b.operations) ∧
+  NoTicketCreateCollision (a.operations ++ b.operations)
+
+theorem noConflictingBundleOpId_of_sub {xs ys : List Operation}
+    (hNoConf : NoConflictingBundleOpId ys) (hSub : ∀ op, op ∈ xs → op ∈ ys) :
+    NoConflictingBundleOpId xs :=
+  fun a ha b hb hId => hNoConf a (hSub a ha) b (hSub b hb) hId
+
+theorem noConflictingBundleOpId_self {ops : List Operation}
+    (hNoConf : NoConflictingBundleOpId ops) :
+    NoConflictingBundleOpId (ops ++ ops) := by
+  intro a ha b hb hId
+  rcases List.mem_append.mp ha with ha1 | ha2 <;>
+    rcases List.mem_append.mp hb with hb1 | hb2
+  · exact hNoConf a ha1 b hb1 hId
+  · exact hNoConf a ha1 b hb2 hId
+  · exact hNoConf a ha2 b hb1 hId
+  · exact hNoConf a ha2 b hb2 hId
+
+theorem noTicketCreateCollision_of_sub {xs ys : List Operation}
+    (hNoColl : NoTicketCreateCollision ys) (hSub : ∀ op, op ∈ xs → op ∈ ys) :
+    NoTicketCreateCollision xs :=
+  fun a ha b hb tid hA hB => hNoColl a (hSub a ha) b (hSub b hb) tid hA hB
+
+theorem noTicketCreateCollision_comm {xs ys : List Operation}
+    (hNoColl : NoTicketCreateCollision (xs ++ ys)) :
+    NoTicketCreateCollision (ys ++ xs) := by
+  refine noTicketCreateCollision_of_sub hNoColl ?_
+  intro op hMem
+  rcases List.mem_append.mp hMem with hY | hX
+  · exact List.mem_append_right xs hY
+  · exact List.mem_append_left ys hX
+
+theorem noTicketCreateCollision_self {ops : List Operation}
+    (hNoColl : NoTicketCreateCollision ops) :
+    NoTicketCreateCollision (ops ++ ops) := by
+  refine noTicketCreateCollision_of_sub hNoColl ?_
+  intro op hMem
+  rcases List.mem_append.mp hMem with h | h <;> exact h
+
+theorem noTicketCreateCollision_dedupBundleUnion_iff {xs ys : List Operation}
+    (hNoConf : NoConflictingBundleOpId (xs ++ ys)) :
+    NoTicketCreateCollision (dedupBundleUnion xs ys) ↔ NoTicketCreateCollision (xs ++ ys) := by
+  constructor
+  · intro hU a ha b hb tid hA hB
+    have haU : a ∈ dedupBundleUnion xs ys :=
+      (mem_dedupBundleUnion_iff hNoConf).mpr (List.mem_append.mp ha)
+    have hbU : b ∈ dedupBundleUnion xs ys :=
+      (mem_dedupBundleUnion_iff hNoConf).mpr (List.mem_append.mp hb)
+    exact hU a haU b hbU tid hA hB
+  · intro hApp
+    exact noTicketCreateCollision_of_sub hApp (fun _ h => mem_of_mem_dedupBundleOps h)
+
+theorem noTicketCreateCollision_append_iff_cross {xs ys : List Operation}
+    (hValidX : ValidOps xs) (hValidY : ValidOps ys) :
+    NoTicketCreateCollision (xs ++ ys) ↔ NoCrossTicketCreateCollision xs ys := by
+  constructor
+  · intro hApp a ha b hb tid hA hB
+    exact hApp a (List.mem_append_left ys ha) b (List.mem_append_right xs hb) tid hA hB
+  · intro hCross a ha b hb tid hA hB
+    rcases List.mem_append.mp ha with haX | haY <;>
+      rcases List.mem_append.mp hb with hbX | hbY
+    · exact hValidX.uniqueTicketCreate a haX b hbX tid hA hB
+    · exact hCross a haX b hbY tid hA hB
+    · exact (hCross b hbX a haY tid hB hA).symm
+    · exact hValidY.uniqueTicketCreate a haY b hbY tid hA hB
+
+theorem noTicketCreateCollision_of_validBundle {b : Bundle} (hValid : ValidBundle b) :
+    NoTicketCreateCollision b.operations := by
+  intro x hx y hy tid hX hY
+  have hxD : x ∈ dedupBundleOps b.operations := (mem_dedupBundleOps_iff hValid.1).mpr hx
+  have hyD : y ∈ dedupBundleOps b.operations := (mem_dedupBundleOps_iff hValid.1).mpr hy
+  exact hValid.2.1.uniqueTicketCreate x hxD y hyD tid hX hY
+
+theorem noTicketCreateCollision_append_iff_cross_bundles {a b : Bundle}
+    (hValidA : ValidBundle a) (hValidB : ValidBundle b) :
+    NoTicketCreateCollision (a.operations ++ b.operations) ↔
+      NoCrossTicketCreateCollision a.operations b.operations := by
+  constructor
+  · intro hApp x hx y hy tid hX hY
+    exact hApp x (List.mem_append_left b.operations hx) y (List.mem_append_right a.operations hy) tid hX hY
+  · intro hCross x hx y hy tid hX hY
+    rcases List.mem_append.mp hx with hxA | hxB <;>
+      rcases List.mem_append.mp hy with hyA | hyB
+    · exact noTicketCreateCollision_of_validBundle hValidA x hxA y hyA tid hX hY
+    · exact hCross x hxA y hyB tid hX hY
+    · exact (hCross y hyA x hxB tid hY hX).symm
+    · exact noTicketCreateCollision_of_validBundle hValidB x hxB y hyB tid hX hY
+
+theorem mergeCompatibleOps_symm {xs ys : List Operation}
+    (hCompat : MergeCompatibleOps xs ys) : MergeCompatibleOps ys xs :=
+  ⟨noConflictingBundleOpId_comm hCompat.1, noTicketCreateCollision_comm hCompat.2⟩
+
+theorem mergeCompatibleBundles_symm {a b : Bundle}
+    (hCompat : MergeCompatibleBundles a b) : MergeCompatibleBundles b a :=
+  ⟨hCompat.1.symm, noConflictingBundleOpId_comm hCompat.2.1, noTicketCreateCollision_comm hCompat.2.2⟩
+
+theorem mergeCompatibleBundles_self {a : Bundle} (hValid : ValidBundle a) :
+    MergeCompatibleBundles a a :=
+  ⟨rfl, noConflictingBundleOpId_self hValid.1,
+    noTicketCreateCollision_self (noTicketCreateCollision_of_validBundle hValid)⟩
+
+theorem mergeBundles_prefix_eq (a b : Bundle) :
+    (mergeBundles a b).bundlePrefix = a.bundlePrefix := rfl
+
+theorem mergeBundles_prefix_comm {a b : Bundle} (hPrefix : a.bundlePrefix = b.bundlePrefix) :
+    (mergeBundles a b).bundlePrefix = (mergeBundles b a).bundlePrefix := hPrefix
+
+private theorem ticketDelete_scope_of_domainValid {op : Operation} {leaves : List String}
+    (hDom : OpDomainValid op) (hPay : op.payload = .ticketDelete leaves) :
+    ∃ tid, op.scope = .ticket tid := by
+  cases hScope : op.scope with
+  | ticket tid => exact ⟨tid, rfl⟩
+  | pair _ => simp [OpDomainValid, hPay, hScope] at hDom
+  | none => simp [OpDomainValid, hPay, hScope] at hDom
+
+private theorem commentAdd_scope_of_domainValid {op : Operation} {cid body : String}
+    {obs : List String}
+    (hDom : OpDomainValid op) (hPay : op.payload = .commentAdd cid body obs) :
+    ∃ tid, op.scope = .ticket tid := by
+  cases hScope : op.scope with
+  | ticket tid => exact ⟨tid, rfl⟩
+  | pair _ => simp [OpDomainValid, hPay, hScope] at hDom
+  | none => simp [OpDomainValid, hPay, hScope] at hDom
+
+/--
+Merge-union validity sufficiency theorem (`NPB1-VALID-003`, `NPB1-VALID-004`):
+given two individually valid operation sets (`NPB1-VALID-001`–`003`), if their combined operations
+contain no conflicting duplicate `op_id` (`NPB1-VALID-003`) and at most one distinct `ticket_create`
+per `ticket_id` (`NPB1-VALID-002` item 1), then their deduplicated union satisfies all 7 structural
+rules of `NPB1-VALID-002` (with Rule 3 acyclicity and root reachability derived immediately via
+`bundle_acyclic_of_valid` and `bundle_reachesEmpty_of_valid`).
+-/
+theorem validOps_dedupBundleUnion {xs ys : List Operation}
+    (hValidX : ValidOps xs) (hValidY : ValidOps ys)
+    (hNoConf : NoConflictingBundleOpId (xs ++ ys))
+    (hNoColl : NoTicketCreateCollision (xs ++ ys)) :
+    ValidOps (dedupBundleUnion xs ys) := by
+  have hSubX : ∀ op, op ∈ xs → op ∈ dedupBundleUnion xs ys :=
+    fun _ hX => (mem_dedupBundleUnion_iff hNoConf).mpr (Or.inl hX)
+  have hSubY : ∀ op, op ∈ ys → op ∈ dedupBundleUnion xs ys :=
+    fun _ hY => (mem_dedupBundleUnion_iff hNoConf).mpr (Or.inr hY)
+  have hMemApp : ∀ op, op ∈ dedupBundleUnion xs ys → op ∈ xs ++ ys :=
+    fun _ h => mem_of_mem_dedupBundleOps h
+  have hResolveX : ∀ {q q' : Operation},
+      q ∈ dedupBundleUnion xs ys → q' ∈ xs → q'.opId = q.opId → q ∈ xs := by
+    intro q q' hqU hq'X hId
+    have hEq : q' = q := hNoConf q' (List.mem_append_left ys hq'X) q (hMemApp q hqU) hId
+    exact hEq ▸ hq'X
+  have hResolveY : ∀ {q q' : Operation},
+      q ∈ dedupBundleUnion xs ys → q' ∈ ys → q'.opId = q.opId → q ∈ ys := by
+    intro q q' hqU hq'Y hId
+    have hEq : q' = q := hNoConf q' (List.mem_append_right xs hq'Y) q (hMemApp q hqU) hId
+    exact hEq ▸ hq'Y
+  exact
+    { uniqueOpId := uniqueBundleOpIds_dedupBundleOps (xs ++ ys)
+      domainValid := by
+        intro op hOp
+        rcases (mem_dedupBundleUnion_iff hNoConf).mp hOp with hX | hY
+        · exact hValidX.domainValid op hX
+        · exact hValidY.domainValid op hY
+      rootNullability := by
+        intro op hOp
+        rcases (mem_dedupBundleUnion_iff hNoConf).mp hOp with hX | hY
+        · exact hValidX.rootNullability op hX
+        · exact hValidY.rootNullability op hY
+      uniqueTicketCreate := by
+        intro a ha b hb tid hA hB
+        exact hNoColl a (hMemApp a ha) b (hMemApp b hb) tid hA hB
+      parentExists := by
+        intro op hOp pid hPar
+        rcases (mem_dedupBundleUnion_iff hNoConf).mp hOp with hX | hY
+        · rcases hValidX.parentExists op hX pid hPar with ⟨p, hpX, hpId⟩
+          exact ⟨p, hSubX p hpX, hpId⟩
+        · rcases hValidY.parentExists op hY pid hPar with ⟨p, hpY, hpId⟩
+          exact ⟨p, hSubY p hpY, hpId⟩
+      parentScope := by
+        intro op hOp p hp hPar
+        rcases (mem_dedupBundleUnion_iff hNoConf).mp hOp with hX | hY
+        · rcases hValidX.parentExists op hX p.opId hPar with ⟨p', hp'X, hp'Id⟩
+          exact hValidX.parentScope op hX p (hResolveX hp hp'X hp'Id) hPar
+        · rcases hValidY.parentExists op hY p.opId hPar with ⟨p', hp'Y, hp'Id⟩
+          exact hValidY.parentScope op hY p (hResolveY hp hp'Y hp'Id) hPar
+      parentTypeValid := by
+        intro op hOp p hp hPar
+        rcases (mem_dedupBundleUnion_iff hNoConf).mp hOp with hX | hY
+        · rcases hValidX.parentExists op hX p.opId hPar with ⟨p', hp'X, hp'Id⟩
+          exact hValidX.parentTypeValid op hX p (hResolveX hp hp'X hp'Id) hPar
+        · rcases hValidY.parentExists op hY p.opId hPar with ⟨p', hp'Y, hp'Id⟩
+          exact hValidY.parentTypeValid op hY p (hResolveY hp hp'Y hp'Id) hPar
+      endpointsExist := by
+        intro op hOp ep hScope
+        rcases (mem_dedupBundleUnion_iff hNoConf).mp hOp with hX | hY
+        · rcases hValidX.endpointsExist op hX ep hScope with ⟨⟨tcA, hA1, hA2⟩, ⟨tcB, hB1, hB2⟩⟩
+          exact ⟨⟨tcA, hSubX tcA hA1, hA2⟩, ⟨tcB, hSubX tcB hB1, hB2⟩⟩
+        · rcases hValidY.endpointsExist op hY ep hScope with ⟨⟨tcA, hA1, hA2⟩, ⟨tcB, hB1, hB2⟩⟩
+          exact ⟨⟨tcA, hSubY tcA hA1, hA2⟩, ⟨tcB, hSubY tcB hB1, hB2⟩⟩
+      deleteLeavesReachable := by
+        intro op hOp tid leaves hScope hPay
+        rcases (mem_dedupBundleUnion_iff hNoConf).mp hOp with hX | hY
+        · rcases hValidX.deleteLeavesReachable op hX tid leaves hScope hPay with ⟨h1, h2⟩
+          refine ⟨?_, ?_⟩
+          · intro lid hLid
+            rcases h1 lid hLid with ⟨leaf, hLeafX, hRest⟩
+            exact ⟨leaf, hSubX leaf hLeafX, hRest⟩
+          · intro pid hPar
+            rcases h2 pid hPar with ⟨lid, hLid, p, hpX, leaf, hLeafX, hpId, hLeafId, hAncestor⟩
+            exact ⟨lid, hLid, p, hSubX p hpX, leaf, hSubX leaf hLeafX, hpId, hLeafId,
+              bundleAncestorOrSelf_mono hSubX hAncestor⟩
+        · rcases hValidY.deleteLeavesReachable op hY tid leaves hScope hPay with ⟨h1, h2⟩
+          refine ⟨?_, ?_⟩
+          · intro lid hLid
+            rcases h1 lid hLid with ⟨leaf, hLeafY, hRest⟩
+            exact ⟨leaf, hSubY leaf hLeafY, hRest⟩
+          · intro pid hPar
+            rcases h2 pid hPar with ⟨lid, hLid, p, hpY, leaf, hLeafY, hpId, hLeafId, hAncestor⟩
+            exact ⟨lid, hLid, p, hSubY p hpY, leaf, hSubY leaf hLeafY, hpId, hLeafId,
+              bundleAncestorOrSelf_mono hSubY hAncestor⟩
+      commentObservedReachable := by
+        intro op hOp tid cid body obs hScope hPay rid hRid
+        rcases (mem_dedupBundleUnion_iff hNoConf).mp hOp with hX | hY
+        · rcases hValidX.commentObservedReachable op hX tid cid body obs hScope hPay rid hRid with
+            ⟨ref, hRefX, hRest⟩
+          exact ⟨ref, hSubX ref hRefX, hRest⟩
+        · rcases hValidY.commentObservedReachable op hY tid cid body obs hScope hPay rid hRid with
+            ⟨ref, hRefY, hRest⟩
+          exact ⟨ref, hSubY ref hRefY, hRest⟩
+      hlcParentMono := by
+        intro op hOp p hp hPar
+        rcases (mem_dedupBundleUnion_iff hNoConf).mp hOp with hX | hY
+        · rcases hValidX.parentExists op hX p.opId hPar with ⟨p', hp'X, hp'Id⟩
+          exact hValidX.hlcParentMono op hX p (hResolveX hp hp'X hp'Id) hPar
+        · rcases hValidY.parentExists op hY p.opId hPar with ⟨p', hp'Y, hp'Id⟩
+          exact hValidY.hlcParentMono op hY p (hResolveY hp hp'Y hp'Id) hPar
+      hlcEndpointsMono := by
+        intro op hOp ep hScope tc hTc hIs
+        rcases (mem_dedupBundleUnion_iff hNoConf).mp hOp with hX | hY
+        · rcases hValidX.endpointsExist op hX ep hScope with ⟨⟨tcA, hAX, hAIs⟩, ⟨tcB, hBX, hBIs⟩⟩
+          rcases hIs with hIsA | hIsB
+          · have hEq : tcA = tc :=
+              hNoColl tcA (List.mem_append_left ys hAX) tc (hMemApp tc hTc) ep.ticketA hAIs hIsA
+            exact hValidX.hlcEndpointsMono op hX ep hScope tc (hEq ▸ hAX) (Or.inl hIsA)
+          · have hEq : tcB = tc :=
+              hNoColl tcB (List.mem_append_left ys hBX) tc (hMemApp tc hTc) ep.ticketB hBIs hIsB
+            exact hValidX.hlcEndpointsMono op hX ep hScope tc (hEq ▸ hBX) (Or.inr hIsB)
+        · rcases hValidY.endpointsExist op hY ep hScope with ⟨⟨tcA, hAY, hAIs⟩, ⟨tcB, hBY, hBIs⟩⟩
+          rcases hIs with hIsA | hIsB
+          · have hEq : tcA = tc :=
+              hNoColl tcA (List.mem_append_right xs hAY) tc (hMemApp tc hTc) ep.ticketA hAIs hIsA
+            exact hValidY.hlcEndpointsMono op hY ep hScope tc (hEq ▸ hAY) (Or.inl hIsA)
+          · have hEq : tcB = tc :=
+              hNoColl tcB (List.mem_append_right xs hBY) tc (hMemApp tc hTc) ep.ticketB hBIs hIsB
+            exact hValidY.hlcEndpointsMono op hY ep hScope tc (hEq ▸ hBY) (Or.inr hIsB)
+      hlcDeleteLeavesMono := by
+        intro op hOp leaves hPay lid hLid leaf hLeaf hId
+        rcases (mem_dedupBundleUnion_iff hNoConf).mp hOp with hX | hY
+        · rcases ticketDelete_scope_of_domainValid (hValidX.domainValid op hX) hPay with ⟨tid, hScope⟩
+          rcases (hValidX.deleteLeavesReachable op hX tid leaves hScope hPay).1 lid hLid with
+            ⟨leaf', hLeaf'X, hLeaf'Id, _, _⟩
+          have hLeafX : leaf ∈ xs := hResolveX hLeaf hLeaf'X (hLeaf'Id.trans hId.symm)
+          exact hValidX.hlcDeleteLeavesMono op hX leaves hPay lid hLid leaf hLeafX hId
+        · rcases ticketDelete_scope_of_domainValid (hValidY.domainValid op hY) hPay with ⟨tid, hScope⟩
+          rcases (hValidY.deleteLeavesReachable op hY tid leaves hScope hPay).1 lid hLid with
+            ⟨leaf', hLeaf'Y, hLeaf'Id, _, _⟩
+          have hLeafY : leaf ∈ ys := hResolveY hLeaf hLeaf'Y (hLeaf'Id.trans hId.symm)
+          exact hValidY.hlcDeleteLeavesMono op hY leaves hPay lid hLid leaf hLeafY hId
+      hlcCommentObservedMono := by
+        intro op hOp cid body obs hPay rid hRid ref hRef hId
+        rcases (mem_dedupBundleUnion_iff hNoConf).mp hOp with hX | hY
+        · rcases commentAdd_scope_of_domainValid (hValidX.domainValid op hX) hPay with ⟨tid, hScope⟩
+          rcases hValidX.commentObservedReachable op hX tid cid body obs hScope hPay rid hRid with
+            ⟨ref', hRef'X, hRef'Id, _, _⟩
+          have hRefX : ref ∈ xs := hResolveX hRef hRef'X (hRef'Id.trans hId.symm)
+          exact hValidX.hlcCommentObservedMono op hX cid body obs hPay rid hRid ref hRefX hId
+        · rcases commentAdd_scope_of_domainValid (hValidY.domainValid op hY) hPay with ⟨tid, hScope⟩
+          rcases hValidY.commentObservedReachable op hY tid cid body obs hScope hPay rid hRid with
+            ⟨ref', hRef'Y, hRef'Id, _, _⟩
+          have hRefY : ref ∈ ys := hResolveY hRef hRef'Y (hRef'Id.trans hId.symm)
+          exact hValidY.hlcCommentObservedMono op hY cid body obs hPay rid hRid ref hRefY hId }
+
+/-- Merge-union validity sufficiency stated directly with `NoTicketCreateCollision` on the union. -/
+theorem validOps_dedupBundleUnion_of_union_uniqueTicketCreate {xs ys : List Operation}
+    (hValidX : ValidOps xs) (hValidY : ValidOps ys)
+    (hNoConf : NoConflictingBundleOpId (xs ++ ys))
+    (hNoColl : NoTicketCreateCollision (dedupBundleUnion xs ys)) :
+    ValidOps (dedupBundleUnion xs ys) :=
+  validOps_dedupBundleUnion hValidX hValidY hNoConf
+    ((noTicketCreateCollision_dedupBundleUnion_iff hNoConf).mp hNoColl)
+
+/-- Merge-union validity sufficiency stated with the cross-set `ticket_create` non-collision check. -/
+theorem validOps_dedupBundleUnion_of_cross {xs ys : List Operation}
+    (hValidX : ValidOps xs) (hValidY : ValidOps ys)
+    (hNoConf : NoConflictingBundleOpId (xs ++ ys))
+    (hNoCross : NoCrossTicketCreateCollision xs ys) :
+    ValidOps (dedupBundleUnion xs ys) :=
+  validOps_dedupBundleUnion hValidX hValidY hNoConf
+    ((noTicketCreateCollision_append_iff_cross hValidX hValidY).mpr hNoCross)
+
+/-- Rule 3 acyclicity corollary for merged valid operation sets (`NPB1-VALID-002` item 3, `NPB1-VALID-004`). -/
+theorem bundle_acyclic_dedupBundleUnion {xs ys : List Operation}
+    (hValidX : ValidOps xs) (hValidY : ValidOps ys)
+    (hNoConf : NoConflictingBundleOpId (xs ++ ys))
+    (hNoColl : NoTicketCreateCollision (xs ++ ys)) (op : Operation) :
+    ¬ BundleAncestor (dedupBundleUnion xs ys) op op :=
+  bundle_acyclic_of_valid (validOps_dedupBundleUnion hValidX hValidY hNoConf hNoColl) op
+
+/-- Rule 3 finite root reachability corollary for merged valid operation sets (`NPB1-VALID-002` item 3, `NPB1-VALID-004`). -/
+theorem bundle_reachesEmpty_dedupBundleUnion {xs ys : List Operation}
+    (hValidX : ValidOps xs) (hValidY : ValidOps ys)
+    (hNoConf : NoConflictingBundleOpId (xs ++ ys))
+    (hNoColl : NoTicketCreateCollision (xs ++ ys))
+    {op : Operation} (hMem : op ∈ dedupBundleUnion xs ys) :
+    BundleReachesEmpty (dedupBundleUnion xs ys) op :=
+  bundle_reachesEmpty_of_valid (validOps_dedupBundleUnion hValidX hValidY hNoConf hNoColl) hMem
+
+/-- Merging a valid operation set with itself preserves validity unconditionally. -/
+theorem validOps_dedupBundleUnion_self {xs : List Operation} (hValid : ValidOps xs) :
+    ValidOps (dedupBundleUnion xs xs) :=
+  validOps_dedupBundleUnion hValid hValid
+    (noConflictingBundleOpId_self hValid.uniqueOpId.noConflicting)
+    (noTicketCreateCollision_self hValid.uniqueTicketCreate)
+
+/-- 3-way left-associated deduplicated union validity from pairwise-valid inputs (`NPB1-VALID-004`). -/
+theorem validOps_dedupBundleUnion_assoc_left {xs ys zs : List Operation}
+    (hValidX : ValidOps xs) (hValidY : ValidOps ys) (hValidZ : ValidOps zs)
+    (hNoConf : NoConflictingBundleOpId ((xs ++ ys) ++ zs))
+    (hNoColl : NoTicketCreateCollision ((xs ++ ys) ++ zs)) :
+    ValidOps (dedupBundleUnion (dedupBundleUnion xs ys) zs) := by
+  have hSubXY : ∀ op, op ∈ xs ++ ys → op ∈ (xs ++ ys) ++ zs :=
+    fun _ h => List.mem_append_left zs h
+  have hValidXY : ValidOps (dedupBundleUnion xs ys) :=
+    validOps_dedupBundleUnion hValidX hValidY
+      (noConflictingBundleOpId_of_sub hNoConf hSubXY)
+      (noTicketCreateCollision_of_sub hNoColl hSubXY)
+  have hSubL : ∀ op, op ∈ dedupBundleUnion xs ys ++ zs → op ∈ (xs ++ ys) ++ zs := by
+    intro op hMem
+    rcases List.mem_append.mp hMem with hXY | hZ
+    · exact List.mem_append_left zs (mem_of_mem_dedupBundleOps hXY)
+    · exact List.mem_append_right (xs ++ ys) hZ
+  exact validOps_dedupBundleUnion hValidXY hValidZ
+    (noConflictingBundleOpId_of_sub hNoConf hSubL)
+    (noTicketCreateCollision_of_sub hNoColl hSubL)
+
+/-- Deduplicated union of raw operations from two valid bundles is structurally valid (`NPB1-VALID-004`). -/
+theorem validOps_dedupBundleUnion_of_validBundles {a b : Bundle}
+    (hValidA : ValidBundle a) (hValidB : ValidBundle b)
+    (hNoConf : NoConflictingBundleOpId (a.operations ++ b.operations))
+    (hNoColl : NoTicketCreateCollision (a.operations ++ b.operations)) :
+    ValidOps (dedupBundleUnion a.operations b.operations) := by
+  have hSubDedup : ∀ op,
+      op ∈ dedupBundleOps a.operations ++ dedupBundleOps b.operations →
+      op ∈ a.operations ++ b.operations := by
+    intro op hMem
+    rcases List.mem_append.mp hMem with hA | hB
+    · exact List.mem_append_left b.operations (mem_of_mem_dedupBundleOps hA)
+    · exact List.mem_append_right a.operations (mem_of_mem_dedupBundleOps hB)
+  have hNoConfD : NoConflictingBundleOpId (dedupBundleOps a.operations ++ dedupBundleOps b.operations) :=
+    noConflictingBundleOpId_of_sub hNoConf hSubDedup
+  have hNoCollD : NoTicketCreateCollision (dedupBundleOps a.operations ++ dedupBundleOps b.operations) :=
+    noTicketCreateCollision_of_sub hNoColl hSubDedup
+  have hValidD : ValidOps (dedupBundleUnion (dedupBundleOps a.operations) (dedupBundleOps b.operations)) :=
+    validOps_dedupBundleUnion hValidA.2.1 hValidB.2.1 hNoConfD hNoCollD
+  have hMem : ∀ op,
+      op ∈ dedupBundleUnion (dedupBundleOps a.operations) (dedupBundleOps b.operations) ↔
+      op ∈ dedupBundleUnion a.operations b.operations := by
+    intro op
+    rw [mem_dedupBundleUnion_iff hNoConfD, mem_dedupBundleUnion_iff hNoConf,
+      mem_dedupBundleOps_iff hValidA.1, mem_dedupBundleOps_iff hValidB.1]
+  exact hValidD.of_mem_iff (uniqueBundleOpIds_dedupBundleOps _) hMem
+
+/--
+Bundle-level merge-union validity sufficiency theorem (`NPB1-VALID-003`, `NPB1-VALID-004`):
+merging two individually valid same-prefix bundles with no conflicting duplicate `op_id` and no
+distinct `ticket_create` collision produces a valid bundle whose operations match the shared prefix
+and satisfy all 7 rules of `NPB1-VALID-002`.
+-/
+theorem validBundle_mergeBundles {a b : Bundle}
+    (hValidA : ValidBundle a) (hValidB : ValidBundle b)
+    (hCompat : MergeCompatibleBundles a b) :
+    ValidBundle (mergeBundles a b) := by
+  refine ⟨(uniqueBundleOpIds_dedupBundleOps _).noConflicting, ?_, ?_⟩
+  · unfold mergeBundles
+    dsimp only
+    have hU : UniqueBundleOpIds (dedupBundleUnion a.operations b.operations) :=
+      uniqueBundleOpIds_dedupBundleOps _
+    rw [dedupBundleOps_eq_self_of_unique hU]
+    exact validOps_dedupBundleUnion_of_validBundles hValidA hValidB hCompat.2.1 hCompat.2.2
+  · intro op hOp
+    rcases (mem_dedupBundleUnion_iff hCompat.2.1).mp hOp with hA | hB
+    · exact hValidA.2.2 op hA
+    · exact hCompat.1 ▸ hValidB.2.2 op hB
+
+/-- Merging a valid bundle with itself produces a valid bundle unconditionally. -/
+theorem validBundle_mergeBundles_self {a : Bundle} (hValid : ValidBundle a) :
+    ValidBundle (mergeBundles a a) :=
+  validBundle_mergeBundles hValid hValid (mergeCompatibleBundles_self hValid)
+
+/-- 3-way left-associated bundle merge validity (`NPB1-VALID-004`). -/
+theorem validBundle_mergeBundles_assoc_left {a b c : Bundle}
+    (hValidA : ValidBundle a) (hValidB : ValidBundle b) (hValidC : ValidBundle c)
+    (hPrefAB : a.bundlePrefix = b.bundlePrefix) (hPrefBC : b.bundlePrefix = c.bundlePrefix)
+    (hNoConf : NoConflictingBundleOpId ((a.operations ++ b.operations) ++ c.operations))
+    (hNoColl : NoTicketCreateCollision ((a.operations ++ b.operations) ++ c.operations)) :
+    ValidBundle (mergeBundles (mergeBundles a b) c) := by
+  have hSubAB : ∀ op, op ∈ a.operations ++ b.operations →
+      op ∈ (a.operations ++ b.operations) ++ c.operations :=
+    fun _ h => List.mem_append_left c.operations h
+  have hValidAB : ValidBundle (mergeBundles a b) :=
+    validBundle_mergeBundles hValidA hValidB
+      ⟨hPrefAB, noConflictingBundleOpId_of_sub hNoConf hSubAB,
+        noTicketCreateCollision_of_sub hNoColl hSubAB⟩
+  have hSubL : ∀ op, op ∈ (mergeBundles a b).operations ++ c.operations →
+      op ∈ (a.operations ++ b.operations) ++ c.operations := by
+    intro op hMem
+    rcases List.mem_append.mp hMem with hAB | hC
+    · exact List.mem_append_left c.operations (mem_of_mem_dedupBundleOps hAB)
+    · exact List.mem_append_right (a.operations ++ b.operations) hC
+  exact validBundle_mergeBundles hValidAB hValidC
+    ⟨hPrefAB.trans hPrefBC, noConflictingBundleOpId_of_sub hNoConf hSubL,
+      noTicketCreateCollision_of_sub hNoColl hSubL⟩
+
+private theorem foldl_mergeBundles_prefix (p : String) :
+    ∀ (bs : List Bundle) (acc : Bundle),
+      acc.bundlePrefix = p → (bs.foldl mergeBundles acc).bundlePrefix = p := by
+  intro bs
+  induction bs with
+  | nil => intro acc h; exact h
+  | cons b rest ih => intro acc h; exact ih (mergeBundles acc b) h
+
+/-- Prefix preservation of `mergeBundleList` holds unconditionally for every bundle list. -/
+theorem mergeBundleList_prefix (p : String) (bs : List Bundle) :
+    (mergeBundleList p bs).bundlePrefix = p :=
+  foldl_mergeBundles_prefix p bs { bundlePrefix := p, operations := [] } rfl
+
+private theorem foldl_mergeBundles_mem :
+    ∀ (bs : List Bundle) (acc : Bundle),
+      NoConflictingBundleOpId (acc.operations ++ bs.flatMap Bundle.operations) →
+      ∀ op, op ∈ (bs.foldl mergeBundles acc).operations ↔
+        op ∈ acc.operations ∨ ∃ b ∈ bs, op ∈ b.operations := by
+  intro bs
+  induction bs with
+  | nil =>
+    intro acc _ op
+    simp
+  | cons b rest ih =>
+    intro acc hNoConf op
+    have hSubAccB : ∀ x, x ∈ acc.operations ++ b.operations →
+        x ∈ acc.operations ++ (b :: rest).flatMap Bundle.operations := by
+      intro x hMem
+      simp only [List.flatMap_cons]
+      rcases List.mem_append.mp hMem with hAcc | hB
+      · exact List.mem_append_left _ hAcc
+      · exact List.mem_append_right _ (List.mem_append_left _ hB)
+    have hNoConfAccB : NoConflictingBundleOpId (acc.operations ++ b.operations) :=
+      noConflictingBundleOpId_of_sub hNoConf hSubAccB
+    let acc' := mergeBundles acc b
+    have hSubNext : ∀ x, x ∈ acc'.operations ++ rest.flatMap Bundle.operations →
+        x ∈ acc.operations ++ (b :: rest).flatMap Bundle.operations := by
+      intro x hMem
+      simp only [List.flatMap_cons]
+      rcases List.mem_append.mp hMem with hAcc' | hRest
+      · rcases List.mem_append.mp (mem_of_mem_dedupBundleOps hAcc') with hAcc | hB
+        · exact List.mem_append_left _ hAcc
+        · exact List.mem_append_right _ (List.mem_append_left _ hB)
+      · exact List.mem_append_right _ (List.mem_append_right _ hRest)
+    simp only [List.foldl_cons]
+    rw [ih acc' (noConflictingBundleOpId_of_sub hNoConf hSubNext) op]
+    have hMemAcc' : op ∈ acc'.operations ↔ op ∈ acc.operations ∨ op ∈ b.operations :=
+      mem_dedupBundleUnion_iff hNoConfAccB
+    rw [hMemAcc']
+    constructor
+    · intro h
+      rcases h with (hAcc | hB) | ⟨b', hb', hOp⟩
+      · exact Or.inl hAcc
+      · exact Or.inr ⟨b, List.mem_cons_self, hB⟩
+      · exact Or.inr ⟨b', List.mem_cons_of_mem b hb', hOp⟩
+    · intro h
+      rcases h with hAcc | ⟨b', hb', hOp⟩
+      · exact Or.inl (Or.inl hAcc)
+      · rcases List.mem_cons.mp hb' with rfl | hbRest
+        · exact Or.inl (Or.inr hOp)
+        · exact Or.inr ⟨b', hbRest, hOp⟩
+
+/-- Membership characterization of `mergeBundleList` requires only `NoConflictingBundleOpId`. -/
+theorem mem_mergeBundleList_iff {p : String} {bs : List Bundle}
+    (hNoConf : NoConflictingBundleOpId (bs.flatMap Bundle.operations))
+    (op : Operation) :
+    op ∈ (mergeBundleList p bs).operations ↔ ∃ b ∈ bs, op ∈ b.operations := by
+  have h := foldl_mergeBundles_mem bs { bundlePrefix := p, operations := [] } hNoConf op
+  unfold mergeBundleList
+  simpa using h
+
+private theorem foldl_mergeBundles_valid (p : String) :
+    ∀ (bs : List Bundle) (acc : Bundle),
+      acc.bundlePrefix = p →
+      ValidBundle acc →
+      (∀ b ∈ bs, b.bundlePrefix = p) →
+      (∀ b ∈ bs, ValidBundle b) →
+      NoConflictingBundleOpId (acc.operations ++ bs.flatMap Bundle.operations) →
+      NoTicketCreateCollision (acc.operations ++ bs.flatMap Bundle.operations) →
+      ValidBundle (bs.foldl mergeBundles acc) := by
+  intro bs
+  induction bs with
+  | nil =>
+    intro acc _ hValidAcc _ _ _ _
+    exact hValidAcc
+  | cons b rest ih =>
+    intro acc hPrefAcc hValidAcc hPrefs hValids hNoConf hNoColl
+    have hPrefB : b.bundlePrefix = p := hPrefs b List.mem_cons_self
+    have hValidB : ValidBundle b := hValids b List.mem_cons_self
+    have hSubAccB : ∀ op, op ∈ acc.operations ++ b.operations →
+        op ∈ acc.operations ++ (b :: rest).flatMap Bundle.operations := by
+      intro op hMem
+      simp only [List.flatMap_cons]
+      rcases List.mem_append.mp hMem with hAcc | hB
+      · exact List.mem_append_left _ hAcc
+      · exact List.mem_append_right _ (List.mem_append_left _ hB)
+    let acc' := mergeBundles acc b
+    have hValidAcc' : ValidBundle acc' :=
+      validBundle_mergeBundles hValidAcc hValidB
+        ⟨hPrefAcc.trans hPrefB.symm,
+          noConflictingBundleOpId_of_sub hNoConf hSubAccB,
+          noTicketCreateCollision_of_sub hNoColl hSubAccB⟩
+    have hSubNext : ∀ op, op ∈ acc'.operations ++ rest.flatMap Bundle.operations →
+        op ∈ acc.operations ++ (b :: rest).flatMap Bundle.operations := by
+      intro op hMem
+      simp only [List.flatMap_cons]
+      rcases List.mem_append.mp hMem with hAcc' | hRest
+      · rcases List.mem_append.mp (mem_of_mem_dedupBundleOps hAcc') with hAcc | hB
+        · exact List.mem_append_left _ hAcc
+        · exact List.mem_append_right _ (List.mem_append_left _ hB)
+      · exact List.mem_append_right _ (List.mem_append_right _ hRest)
+    exact ih acc' hPrefAcc hValidAcc'
+      (fun b' hb' => hPrefs b' (List.mem_cons_of_mem b hb'))
+      (fun b' hb' => hValids b' (List.mem_cons_of_mem b hb'))
+      (noConflictingBundleOpId_of_sub hNoConf hSubNext)
+      (noTicketCreateCollision_of_sub hNoColl hSubNext)
+
+/--
+N-ary merge-union validity sufficiency theorem (`NPB1-VALID-004`): combining any list of individually
+valid same-prefix bundles `[B_1, ..., B_n]` with no conflicting duplicate `op_id` and no distinct
+`ticket_create` collision produces a valid bundle with the shared prefix.
+-/
+theorem validBundle_mergeBundleList {p : String} {bs : List Bundle}
+    (hPrefs : ∀ b ∈ bs, b.bundlePrefix = p)
+    (hValids : ∀ b ∈ bs, ValidBundle b)
+    (hNoConf : NoConflictingBundleOpId (bs.flatMap Bundle.operations))
+    (hNoColl : NoTicketCreateCollision (bs.flatMap Bundle.operations)) :
+    ValidBundle (mergeBundleList p bs) :=
+  foldl_mergeBundles_valid p bs { bundlePrefix := p, operations := [] }
+    rfl (validBundle_empty p) hPrefs hValids hNoConf hNoColl
 
 
 /-! ### Bridge From `ValidOps` to Generic `Slot.lean` `ValidSlotOps` (`NPB1-MODEL-004`) -/
@@ -1716,6 +2390,19 @@ example : asciiLower "Ümlaut-AZ" = "Ümlaut-az" := by decide
 #print axioms sortUniqueBy_eq_of_mem_iff
 #print axioms bundle_acyclic_of_valid
 #print axioms bundle_reachesEmpty_of_valid
+#print axioms validOps_dedupBundleUnion
+#print axioms validOps_dedupBundleUnion_of_union_uniqueTicketCreate
+#print axioms validOps_dedupBundleUnion_of_cross
+#print axioms bundle_acyclic_dedupBundleUnion
+#print axioms bundle_reachesEmpty_dedupBundleUnion
+#print axioms validOps_dedupBundleUnion_self
+#print axioms validOps_dedupBundleUnion_assoc_left
+#print axioms validBundle_mergeBundles
+#print axioms validBundle_mergeBundles_self
+#print axioms validBundle_mergeBundles_assoc_left
+#print axioms validBundle_mergeBundleList
+#print axioms mem_mergeBundleList_iff
+#print axioms mergeBundleList_prefix
 #print axioms validSlotOps_fieldSlotOps
 #print axioms validSlotOps_stateSlotOps
 #print axioms validSlotOps_labelSlotOps

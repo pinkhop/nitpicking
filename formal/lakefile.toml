@@ -1,0 +1,9 @@
+name = "nitpicking"
+version = "0.1.0"
+defaultTargets = ["Nitpicking"]
+
+[leanOptions]
+warningAsError = true
+
+[[lean_lib]]
+name = "Nitpicking"

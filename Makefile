@@ -26,7 +26,7 @@ GO_FILES       = git ls-files --cached --others --exclude-standard '*.go' \
 INTEGRATION_FLAGS := -count=1 -timeout=30m -p 1
 
 .DEFAULT_GOAL := help
-.PHONY: build build-linux ci clean dependencies-upgrade format help lint security security-gosec security-govulncheck test test-all test-blackbox test-boundaries test-units
+.PHONY: build build-linux ci clean dependencies-upgrade format help lint security security-gosec security-govulncheck test test-all test-blackbox test-boundaries test-units verify-formal
 
 
 ###############################################################################
@@ -135,3 +135,7 @@ test-boundaries:
 ## test-units: run the in-process unit and collaboration tests under the race detector
 test-units:
 	go test -race ./...
+
+## verify-formal: build and verify all Lean 4 formal proofs under formal/ (opt-in)
+verify-formal:
+	cd formal && lake build

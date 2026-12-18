@@ -4,8 +4,9 @@ import Nitpicking.BundleV1.Validation
 
 /-!
 Complete, total, zero-`partial` deterministic Causal Tree reduction across all 10
-`bundle-format/v1` `op_type` variants (`NPB1-REDUCE-001` through `NPB1-REDUCE-006`
-and `NPB1-REDUCE-008`), reusing the verified generic slot engine from `Slot.lean`.
+`bundle-format/v1` `op_type` variants (`NPB1-REDUCE-001` through `NPB1-REDUCE-006`,
+`NPB1-REDUCE-008`, and `NPB1-REDUCE-009`), reusing the verified generic slot engine
+from `Slot.lean`.
 -/
 
 namespace Nitpicking.BundleV1
@@ -516,11 +517,259 @@ def ticketRelatedTo (ops : List Operation) (tid : String) : List String :=
   sortUniqueStrings <| (activeRelated ops).filterMap fun ep => ep.peer tid
 
 
-/-! ### Grow-Only Comments & Audit History (`NPB1-REDUCE-006`) -/
+/-! ### Comment Context Divergence (`NPB1-REDUCE-009`) -/
 
 /--
-Reduced comment record (`NPB1-REDUCE-006` item 1). Possible context divergence
-(`NPB1-REDUCE-009`, `possibly_diverged_slots`) is formalized in its dedicated ticket.
+Total, well-founded Causal Tree ancestor-or-self walk in a bundle operation set starting from
+`cur` (`NPB1-REDUCE-009`). Follows `cur.causalParent` via `lookupBundleOp` only when the parent
+has strictly smaller `hlc` (always true on `ValidOps` by `hlcParentMono`), terminating via
+`(bundleStrictlyBefore ops cur.hlc).length` with zero `partial`.
+-/
+def bundleAncestorChainFrom (ops : List Operation) (cur : Operation) : List String :=
+  cur.opId ::
+    match cur.causalParent with
+    | none => []
+    | some pid =>
+      match hLook : lookupBundleOp ops pid with
+      | none => []
+      | some parent =>
+        if hLt : parent.hlc < cur.hlc then
+          have _ : (bundleStrictlyBefore ops parent.hlc).length <
+              (bundleStrictlyBefore ops cur.hlc).length :=
+            bundleStrictlyBefore_length_lt (lookupBundleOp_mem hLook) hLt
+          bundleAncestorChainFrom ops parent
+        else
+          []
+termination_by (bundleStrictlyBefore ops cur.hlc).length
+
+/--
+Computable `Obs(c)` ancestor closure (`NPB1-REDUCE-009`): canonical deduplicated,
+unsigned-UTF-8-sorted list of `op_id`s that equal or are Causal Tree ancestors of at least one
+`op_id` in `observedSlotOps`.
+-/
+def obsOpIds (ops : List Operation) (observedSlotOps : List String) : List String :=
+  sortUniqueStrings <| observedSlotOps.flatMap fun rid =>
+    match lookupBundleOp ops rid with
+    | some ref => bundleAncestorChainFrom ops ref
+    | none => []
+
+/-- `Obs(c)` for a `comment_add` operation `c` (`NPB1-REDUCE-009`); empty for other `op_type`s. -/
+def commentObsOpIds (ops : List Operation) (c : Operation) : List String :=
+  match c.payload with
+  | .commentAdd _ _ observed => obsOpIds ops observed
+  | _ => []
+
+/-- Canonical slot identifier for a scalar field (`NPB1-REDUCE-009`). -/
+def fieldSlotId : FieldName → String
+  | .title => "field:title"
+  | .description => "field:description"
+  | .acceptanceCriteria => "field:acceptance_criteria"
+  | .priority => "field:priority"
+  | .parent => "field:parent"
+
+/-- All five scalar field names (`NPB1-MODEL-004`). -/
+def allFieldNames : List FieldName :=
+  [.title, .description, .acceptanceCriteria, .priority, .parent]
+
+/-- Whether `oid` lies on a slot outcome's winning path (`SlotOutcome.winningPath`). -/
+def opIdOnWinningPath {α : Type} (outcome : SlotOutcome α) (oid : String) : Bool :=
+  outcome.winningPath.any (fun s => decide (s.opId = oid))
+
+/-- Whether `observedSlotOps` directly contains any `state_set("closed")` targeting `tid`. -/
+def hasClosedStateInObserved (ops : List Operation) (tid : String)
+    (observedSlotOps : List String) : Bool :=
+  observedSlotOps.any fun rid =>
+    match lookupBundleOp ops rid with
+    | some ref => ref.isStateCloseFor tid
+    | none => false
+
+/--
+Part 1 of `NPB1-REDUCE-009` (observed overridden or terminated context) for one referenced
+`op_id` in `c.payload.observed_slot_ops`.
+-/
+def divergedSlotForObservedRef (ops : List Operation) (tid createOpId : String)
+    (hasClosedObs : Bool) (rid : String) : Option String :=
+  match lookupBundleOp ops rid with
+  | none => none
+  | some ref =>
+    match ref.scope, ref.payload with
+    | .ticket t, .fieldUpdate upd =>
+      if t = tid ∧ !opIdOnWinningPath (reduceFieldSlot ops tid createOpId upd.field) ref.opId then
+        some (fieldSlotId upd.field)
+      else
+        none
+    | .ticket t, .labelSet k _ =>
+      let kl := asciiLower k
+      if t = tid ∧ !opIdOnWinningPath (reduceLabelSlot ops tid createOpId kl) ref.opId then
+        some ("label:" ++ kl)
+      else
+        none
+    | .ticket t, .labelRemove k =>
+      let kl := asciiLower k
+      if t = tid ∧ !opIdOnWinningPath (reduceLabelSlot ops tid createOpId kl) ref.opId then
+        some ("label:" ++ kl)
+      else
+        none
+    | .ticket t, .stateSet st =>
+      if t = tid ∧ st ≠ .closed then
+        let closedWithoutObs := isClosedTicket ops tid && !hasClosedObs
+        let notOnWin := !opIdOnWinningPath (reduceStateSlot ops tid createOpId) ref.opId
+        if closedWithoutObs || notOnWin then
+          some "state"
+        else
+          none
+      else
+        none
+    | .pair ep, .blockingSet dir =>
+      match ep.peer tid with
+      | none => none
+      | some peer =>
+        let diverged :=
+          if isDeletedTicket ops peer then
+            decide (dir ≠ .none)
+          else
+            !opIdOnWinningPath (reduceBlockingSlot ops ep) ref.opId
+        if diverged then some ("blocking:" ++ peer) else none
+    | .pair ep, .relatedSet st =>
+      match ep.peer tid with
+      | none => none
+      | some peer =>
+        let diverged :=
+          if isDeletedTicket ops peer then
+            decide (st = .present)
+          else
+            !opIdOnWinningPath (reduceRelatedSlot ops ep) ref.opId
+        if diverged then some ("related_to:" ++ peer) else none
+    | _, _ => none
+
+/-- Part 1 of `NPB1-REDUCE-009`: observed overridden or terminated context slot identifiers. -/
+def observedDivergedSlots (ops : List Operation) (tid createOpId : String)
+    (observedSlotOps : List String) : List String :=
+  let hasClosedObs := hasClosedStateInObserved ops tid observedSlotOps
+  observedSlotOps.filterMap (divergedSlotForObservedRef ops tid createOpId hasClosedObs)
+
+/--
+Whether a slot outcome has any winning-path operation `w` outside `obs` with `w.hlc < cHlc`
+(`NPB1-REDUCE-009` Part 2).
+-/
+def hasUnobservedEarlierWinningWrite {α : Type} (outcome : SlotOutcome α)
+    (obs : List String) (cHlc : HLC) : Bool :=
+  outcome.winningPath.any fun w =>
+    decide (w.opId ∉ obs ∧ w.hlc < cHlc)
+
+/-- Part 2 (`NPB1-REDUCE-009`): scalar field slots with an unobserved earlier winning write. -/
+def unobservedFieldDivergedSlots (ops : List Operation) (tid createOpId : String)
+    (cHlc : HLC) (obs : List String) : List String :=
+  allFieldNames.filterMap fun fn =>
+    if hasUnobservedEarlierWinningWrite (reduceFieldSlot ops tid createOpId fn) obs cHlc then
+      some (fieldSlotId fn)
+    else
+      none
+
+/-- Part 2 (`NPB1-REDUCE-009`): label slots with an unobserved earlier winning write. -/
+def unobservedLabelDivergedSlots (ops : List Operation) (tid createOpId : String)
+    (cHlc : HLC) (obs : List String) : List String :=
+  (labelKeysForTicket ops tid).filterMap fun kl =>
+    if hasUnobservedEarlierWinningWrite (reduceLabelSlot ops tid createOpId kl) obs cHlc then
+      some ("label:" ++ kl)
+    else
+      none
+
+/--
+Part 2 (`NPB1-REDUCE-009`): lifecycle state slot divergence (earliest-`state_set("closed")`
+HLC rule when closed; winning-path unobserved earlier write otherwise).
+-/
+def unobservedStateDivergedSlots (ops : List Operation) (tid createOpId : String)
+    (cHlc : HLC) (observedSlotOps obs : List String) : List String :=
+  if isClosedTicket ops tid then
+    let hasClosedObs := hasClosedStateInObserved ops tid observedSlotOps
+    match earliestCloseHlc ops tid with
+    | some closeHlc =>
+      if !hasClosedObs && decide (closeHlc < cHlc) then ["state"] else []
+    | none => []
+  else
+    if hasUnobservedEarlierWinningWrite (reduceStateSlot ops tid createOpId) obs cHlc then
+      ["state"]
+    else
+      []
+
+/--
+Part 2 (`NPB1-REDUCE-009`): blocking relationship slots with a non-deleted peer and an
+unobserved earlier winning write.
+-/
+def unobservedBlockingDivergedSlots (ops : List Operation) (tid : String)
+    (cHlc : HLC) (obs : List String) : List String :=
+  (blockingPairs ops).filterMap fun ep =>
+    match ep.peer tid with
+    | none => none
+    | some peer =>
+      if !isDeletedTicket ops peer &&
+          hasUnobservedEarlierWinningWrite (reduceBlockingSlot ops ep) obs cHlc then
+        some ("blocking:" ++ peer)
+      else
+        none
+
+/--
+Part 2 (`NPB1-REDUCE-009`): related-to relationship slots with a non-deleted peer and an
+unobserved earlier winning write.
+-/
+def unobservedRelatedDivergedSlots (ops : List Operation) (tid : String)
+    (cHlc : HLC) (obs : List String) : List String :=
+  (relatedPairs ops).filterMap fun ep =>
+    match ep.peer tid with
+    | none => none
+    | some peer =>
+      if !isDeletedTicket ops peer &&
+          hasUnobservedEarlierWinningWrite (reduceRelatedSlot ops ep) obs cHlc then
+        some ("related_to:" ++ peer)
+      else
+        none
+
+/--
+Part 2 of `NPB1-REDUCE-009` (unobserved earlier winning writes / causal timeline inversion),
+including the `"closed"` earliest-HLC rule and non-deleted peer restriction for relationships.
+-/
+def unobservedEarlierDivergedSlots (ops : List Operation) (tid createOpId : String)
+    (cHlc : HLC) (observedSlotOps : List String) (obs : List String) : List String :=
+  unobservedFieldDivergedSlots ops tid createOpId cHlc obs ++
+    unobservedLabelDivergedSlots ops tid createOpId cHlc obs ++
+    unobservedStateDivergedSlots ops tid createOpId cHlc observedSlotOps obs ++
+    unobservedBlockingDivergedSlots ops tid cHlc obs ++
+    unobservedRelatedDivergedSlots ops tid cHlc obs
+
+/--
+Raw possibly diverged slot set for comment `c` on `(tid, createOpId)` (`NPB1-REDUCE-009`),
+deduplicated and sorted ascending in unsigned UTF-8/ASCII byte order before applying dismissal.
+-/
+def rawPossiblyDivergedSlots (ops : List Operation) (tid createOpId : String)
+    (cHlc : HLC) (observedSlotOps : List String) : List String :=
+  let obs := obsOpIds ops observedSlotOps
+  sortUniqueStrings
+    (observedDivergedSlots ops tid createOpId observedSlotOps ++
+      unobservedEarlierDivergedSlots ops tid createOpId cHlc observedSlotOps obs)
+
+/--
+Computable `possibly_diverged_slots` for an active `comment_add` operation `c` on
+`(tid, createOpId)` (`NPB1-REDUCE-009`): empty when `c.opId` is dismissed by a `branch_dismiss`
+or when no slot diverged; otherwise deduplicated and sorted ascending in unsigned ASCII/UTF-8
+byte order. Returns `[]` if `c` is not a `comment_add`.
+-/
+def computePossiblyDivergedSlots (ops : List Operation) (tid createOpId : String)
+    (c : Operation) : List String :=
+  match c.payload with
+  | .commentAdd _ _ observed =>
+    if c.opId ∈ dismissedOpIds ops then
+      []
+    else
+      rawPossiblyDivergedSlots ops tid createOpId c.hlc observed
+  | _ => []
+
+
+/-! ### Grow-Only Comments & Audit History (`NPB1-REDUCE-006`, `NPB1-REDUCE-009`) -/
+
+/--
+Reduced comment record (`NPB1-REDUCE-006` item 1, `NPB1-REDUCE-009`), including
+`possiblyDivergedSlots`.
 -/
 structure ReducedComment where
   commentId : String
@@ -529,6 +778,7 @@ structure ReducedComment where
   body : String
   createdAtMs : Nat
   observedSlotOps : List String
+  possiblyDivergedSlots : List String
   stamp : Stamp
   deriving DecidableEq, Repr
 
@@ -687,6 +937,32 @@ theorem pairwise_sortCommentsByOrder {xs : List ReducedComment}
     have hxMem := (mem_sortCommentsByOrder x ys).mp hx
     exact hDistinct.1 ⟨x, hxMem, hStamp.symm⟩
 
+theorem insertCommentByOrder_map_of_preserves_order (f : ReducedComment → ReducedComment)
+    (hCreated : ∀ r, (f r).createdAtMs = r.createdAtMs)
+    (hStamp : ∀ r, (f r).stamp = r.stamp)
+    (c : ReducedComment) (xs : List ReducedComment) :
+    insertCommentByOrder (f c) (xs.map f) = (insertCommentByOrder c xs).map f := by
+  induction xs with
+  | nil => rfl
+  | cons y ys ih =>
+    simp only [List.map_cons, insertCommentByOrder]
+    have hCmp : commentOrderCompare (f c) (f y) = commentOrderCompare c y := by
+      unfold commentOrderCompare
+      rw [hCreated c, hCreated y, hStamp c, hStamp y]
+    rw [hCmp]
+    cases commentOrderCompare c y <;> simp [ih]
+
+theorem sortCommentsByOrder_map_of_preserves_order (f : ReducedComment → ReducedComment)
+    (hCreated : ∀ r, (f r).createdAtMs = r.createdAtMs)
+    (hStamp : ∀ r, (f r).stamp = r.stamp)
+    (xs : List ReducedComment) :
+    sortCommentsByOrder (xs.map f) = (sortCommentsByOrder xs).map f := by
+  induction xs with
+  | nil => rfl
+  | cons y ys ih =>
+    simp only [List.map_cons, sortCommentsByOrder, ih]
+    exact insertCommentByOrder_map_of_preserves_order f hCreated hStamp y (sortCommentsByOrder ys)
+
 /-- Canonical sorted list of distinct `comment_id`s targeting `tid`. -/
 def commentIdsForTicket (ops : List Operation) (tid : String) : List String :=
   sortUniqueStrings <| ops.filterMap fun op =>
@@ -705,8 +981,9 @@ def commentOpsForId (ops : List Operation) (tid cid : String) : List Operation :
 def winningCommentOp (ops : List Operation) (tid cid : String) : Option Operation :=
   minOpByStamp (commentOpsForId ops tid cid)
 
-/-- Convert a `comment_add` operation to a `ReducedComment`. -/
-def toReducedComment (op : Operation) : Option ReducedComment :=
+/-- Convert a `comment_add` operation on `(tid, createOpId)` to a `ReducedComment`. -/
+def toReducedComment (ops : List Operation) (tid createOpId : String) (op : Operation) :
+    Option ReducedComment :=
   match op.payload with
   | .commentAdd cid body obs =>
     some
@@ -716,14 +993,15 @@ def toReducedComment (op : Operation) : Option ReducedComment :=
         body := body
         createdAtMs := op.wallTimeMs
         observedSlotOps := obs
+        possiblyDivergedSlots := computePossiblyDivergedSlots ops tid createOpId op
         stamp := op.stamp }
   | _ => none
 
-/-- Active reduced comments for non-deleted ticket `tid` (`NPB1-REDUCE-006` item 1). -/
-def reduceCommentsForTicket (ops : List Operation) (tid : String) : List ReducedComment :=
+/-- Active reduced comments for non-deleted ticket `tid` (`NPB1-REDUCE-006` item 1, `NPB1-REDUCE-009`). -/
+def reduceCommentsForTicket (ops : List Operation) (tid createOpId : String) : List ReducedComment :=
   sortCommentsByOrder <|
     (commentIdsForTicket ops tid).filterMap fun cid =>
-      (winningCommentOp ops tid cid).bind toReducedComment
+      (winningCommentOp ops tid cid).bind (toReducedComment ops tid createOpId)
 
 /-- Ticket-perspective blocking direction for audit history (`NPB1-REDUCE-006` item 2). -/
 inductive ProjectedBlockingDirection where
@@ -848,9 +1126,9 @@ def reduceAuditHistory (ops : List Operation) (tid : String) : List HistoryEntry
   (sortOpsByStamp ops).filterMap (projectHistoryEntry ops tid)
 
 
-/-! ### Materialized Ticket & Full Bundle Reduction (`NPB1-REDUCE-001`–`008`) -/
+/-! ### Materialized Ticket & Full Bundle Reduction (`NPB1-REDUCE-001`–`009`) -/
 
-/-- Deterministically reduced state of a non-deleted ticket (`NPB1-REDUCE-001`–`006`, `008`). -/
+/-- Deterministically reduced state of a non-deleted ticket (`NPB1-REDUCE-001`–`006`, `008`–`009`). -/
 structure MaterializedTicket where
   ticketId : String
   createOpId : String
@@ -898,7 +1176,7 @@ def reduceTicket (ops : List Operation) (tid : String) : Option MaterializedTick
             blockedBy := ticketBlockedBy ops tid
             blocks := ticketBlocks ops tid
             relatedTo := ticketRelatedTo ops tid
-            comments := reduceCommentsForTicket ops tid
+            comments := reduceCommentsForTicket ops tid tc.opId
             auditHistory := reduceAuditHistory ops tid
             fieldSlots :=
               { title := reduceFieldSlot ops tid tc.opId .title
@@ -910,7 +1188,7 @@ def reduceTicket (ops : List Operation) (tid : String) : Option MaterializedTick
             labelSlots := reduceLabelSlotsForTicket ops tid tc.opId }
       | _ => none
 
-/-- Full deterministically reduced bundle state (`NPB1-REDUCE-001`–`008`). -/
+/-- Full deterministically reduced bundle state (`NPB1-REDUCE-001`–`009`). -/
 structure ReducedState where
   operations : List Operation
   knownTicketIds : List String
@@ -928,7 +1206,7 @@ structure ReducedState where
 
 /--
 Total, computable, zero-`partial` deterministic Causal Tree reduction of a deduplicated
-operation set (`NPB1-REDUCE-001`–`006`, `NPB1-REDUCE-008`).
+operation set (`NPB1-REDUCE-001`–`006`, `NPB1-REDUCE-008`–`009`).
 -/
 def reduceOps (ops : List Operation) : ReducedState where
   operations := sortOpsByStamp ops
@@ -950,6 +1228,7 @@ def reduceBundle (b : Bundle) : ReducedState :=
 
 #print axioms minOpByStamp_eq_of_mem_iff
 #print axioms pairwise_sortCommentsByOrder
+#print axioms sortCommentsByOrder_map_of_preserves_order
 #print axioms isClosedTicket_eq_true_iff
 
 end Nitpicking.BundleV1

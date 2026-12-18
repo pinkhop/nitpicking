@@ -401,14 +401,15 @@ theorem winningCommentOp_smallest_stamp {ops : List Operation} {tid cid : String
 
 /-- Active comments on a ticket are strictly sorted by `(wall_time_ms, stamp)` (`NPB1-REDUCE-006`). -/
 theorem reduceCommentsForTicket_sorted {ops : List Operation} (hValid : ValidOps ops)
-    (tid : String) : (reduceCommentsForTicket ops tid).Pairwise commentOrderLt := by
+    (tid createOpId : String) : (reduceCommentsForTicket ops tid createOpId).Pairwise commentOrderLt := by
   unfold reduceCommentsForTicket
   refine pairwise_sortCommentsByOrder ?_
   have hCidsNodup : (commentIdsForTicket ops tid).Nodup :=
     nodup_of_pairwise_irrefl utf8StrictTotalOrder.irrefl
       (pairwise_sortUniqueBy utf8StrictTotalOrder _)
   have hDistinctAux : ∀ cids : List String, cids.Nodup →
-      ((cids.filterMap fun cid => (winningCommentOp ops tid cid).bind toReducedComment).map
+      ((cids.filterMap fun cid =>
+          (winningCommentOp ops tid cid).bind (toReducedComment ops tid createOpId)).map
         ReducedComment.stamp).Nodup := by
     intro cids hNodup
     induction cids with
@@ -417,7 +418,7 @@ theorem reduceCommentsForTicket_sorted {ops : List Operation} (hValid : ValidOps
       rcases List.nodup_cons.mp hNodup with ⟨hNotIn, hRestNodup⟩
       have hTail := ih hRestNodup
       simp only [List.filterMap_cons]
-      cases hBind : (winningCommentOp ops tid cid).bind toReducedComment with
+      cases hBind : (winningCommentOp ops tid cid).bind (toReducedComment ops tid createOpId) with
       | none => exact hTail
       | some rc =>
         simp only [List.map_cons, List.nodup_cons, List.mem_map]
@@ -561,6 +562,13 @@ theorem earliestCloseOp_eq_of_mem_iff {xs ys : List Operation}
     (hValidX.uniqueOpId.filter _) (hValidY.uniqueOpId.filter _) ?_
   intro op
   simp only [List.mem_filter, hMem]
+
+theorem earliestCloseHlc_eq_of_mem_iff {xs ys : List Operation}
+    (hValidX : ValidOps xs) (hValidY : ValidOps ys)
+    (hMem : ∀ op, op ∈ xs ↔ op ∈ ys) (tid : String) :
+    earliestCloseHlc xs tid = earliestCloseHlc ys tid := by
+  unfold earliestCloseHlc
+  rw [earliestCloseOp_eq_of_mem_iff hValidX hValidY hMem tid]
 
 theorem isClosedTicket_eq_of_mem_iff {xs ys : List Operation}
     (hValidX : ValidOps xs) (hValidY : ValidOps ys)
@@ -746,16 +754,272 @@ theorem winningCommentOp_eq_of_mem_iff {xs ys : List Operation}
   intro op
   simp only [List.mem_filter, hMem]
 
+private theorem bundleAncestorChainFrom_eq_of_mem_iff_aux {xs ys : List Operation}
+    (hValidX : ValidOps xs) (hValidY : ValidOps ys)
+    (hMem : ∀ op, op ∈ xs ↔ op ∈ ys) :
+    ∀ n (cur : Operation), (bundleStrictlyBefore xs cur.hlc).length ≤ n →
+      bundleAncestorChainFrom xs cur = bundleAncestorChainFrom ys cur := by
+  intro n
+  induction n with
+  | zero =>
+    intro cur hLen
+    rw [bundleAncestorChainFrom.eq_1, bundleAncestorChainFrom.eq_1]
+    congr 1
+    cases hPar : cur.causalParent with
+    | none => rfl
+    | some pid =>
+      dsimp only
+      have hLookEq := lookupBundleOp_eq_of_mem_iff
+        hValidX.uniqueOpId.noConflicting hValidY.uniqueOpId.noConflicting hMem pid
+      rw [hLookEq]
+      cases hLookY : lookupBundleOp ys pid with
+      | none => rfl
+      | some parent =>
+        dsimp only
+        by_cases hLt : parent.hlc < cur.hlc
+        · exfalso
+          have hParentMemX : parent ∈ xs := (hMem parent).mpr (lookupBundleOp_mem hLookY)
+          have hPos : 0 < (bundleStrictlyBefore xs cur.hlc).length :=
+            List.length_pos_of_mem (a := parent)
+              (List.mem_filter.mpr ⟨hParentMemX, decide_eq_true hLt⟩)
+          exact Nat.lt_irrefl 0 (Nat.lt_of_lt_of_le hPos hLen)
+        · simp [hLt]
+  | succ n ih =>
+    intro cur hLen
+    rw [bundleAncestorChainFrom.eq_1, bundleAncestorChainFrom.eq_1]
+    congr 1
+    cases hPar : cur.causalParent with
+    | none => rfl
+    | some pid =>
+      dsimp only
+      have hLookEq := lookupBundleOp_eq_of_mem_iff
+        hValidX.uniqueOpId.noConflicting hValidY.uniqueOpId.noConflicting hMem pid
+      rw [hLookEq]
+      cases hLookY : lookupBundleOp ys pid with
+      | none => rfl
+      | some parent =>
+        dsimp only
+        by_cases hLt : parent.hlc < cur.hlc
+        · simp only [hLt, ↓reduceDIte]
+          have hParentMemX : parent ∈ xs := (hMem parent).mpr (lookupBundleOp_mem hLookY)
+          have hCardLt := bundleStrictlyBefore_length_lt hParentMemX hLt
+          exact ih parent (Nat.le_of_lt_succ (Nat.lt_of_lt_of_le hCardLt hLen))
+        · simp [hLt]
+
+theorem bundleAncestorChainFrom_eq_of_mem_iff {xs ys : List Operation}
+    (hValidX : ValidOps xs) (hValidY : ValidOps ys)
+    (hMem : ∀ op, op ∈ xs ↔ op ∈ ys) (cur : Operation) :
+    bundleAncestorChainFrom xs cur = bundleAncestorChainFrom ys cur :=
+  bundleAncestorChainFrom_eq_of_mem_iff_aux hValidX hValidY hMem
+    (bundleStrictlyBefore xs cur.hlc).length cur (Nat.le_refl _)
+
+theorem obsOpIds_eq_of_mem_iff {xs ys : List Operation}
+    (hValidX : ValidOps xs) (hValidY : ValidOps ys)
+    (hMem : ∀ op, op ∈ xs ↔ op ∈ ys) (observed : List String) :
+    obsOpIds xs observed = obsOpIds ys observed := by
+  unfold obsOpIds
+  congr 1
+  induction observed with
+  | nil => rfl
+  | cons rid rest ih =>
+    simp only [List.flatMap_cons, ih]
+    rw [lookupBundleOp_eq_of_mem_iff
+      hValidX.uniqueOpId.noConflicting hValidY.uniqueOpId.noConflicting hMem rid]
+    cases lookupBundleOp ys rid with
+    | none => rfl
+    | some ref =>
+      dsimp only
+      rw [bundleAncestorChainFrom_eq_of_mem_iff hValidX hValidY hMem ref]
+
+theorem hasClosedStateInObserved_eq_of_mem_iff {xs ys : List Operation}
+    (hValidX : ValidOps xs) (hValidY : ValidOps ys)
+    (hMem : ∀ op, op ∈ xs ↔ op ∈ ys) (tid : String) (observed : List String) :
+    hasClosedStateInObserved xs tid observed = hasClosedStateInObserved ys tid observed := by
+  unfold hasClosedStateInObserved
+  induction observed with
+  | nil => rfl
+  | cons rid rest ih =>
+    simp only [List.any_cons, ih]
+    rw [lookupBundleOp_eq_of_mem_iff
+      hValidX.uniqueOpId.noConflicting hValidY.uniqueOpId.noConflicting hMem rid]
+
+theorem observedDivergedSlots_eq_of_mem_iff {xs ys : List Operation}
+    (hValidX : ValidOps xs) (hValidY : ValidOps ys)
+    (hMem : ∀ op, op ∈ xs ↔ op ∈ ys) {tid : String} {tc : Operation}
+    (hTcMem : tc ∈ xs) (hTcCreate : tc.isTicketCreateFor tid = true)
+    (observed : List String) :
+    observedDivergedSlots xs tid tc.opId observed =
+      observedDivergedSlots ys tid tc.opId observed := by
+  unfold observedDivergedSlots
+  rw [hasClosedStateInObserved_eq_of_mem_iff hValidX hValidY hMem tid observed]
+  refine filterMap_congr ?_
+  intro rid _
+  unfold divergedSlotForObservedRef
+  rw [lookupBundleOp_eq_of_mem_iff
+    hValidX.uniqueOpId.noConflicting hValidY.uniqueOpId.noConflicting hMem rid]
+  cases lookupBundleOp ys rid with
+  | none => rfl
+  | some ref =>
+    dsimp only
+    cases ref.scope <;> cases ref.payload <;> try rfl
+    · next t upd =>
+      dsimp only
+      rw [reduceFieldSlot_eq_of_mem_iff hValidX hValidY hMem hTcMem hTcCreate upd.field]
+    · next t st =>
+      dsimp only
+      rw [isClosedTicket_eq_of_mem_iff hValidX hValidY hMem tid,
+        reduceStateSlot_eq_of_mem_iff hValidX hValidY hMem hTcMem hTcCreate]
+    · next t k _ =>
+      dsimp only
+      rw [reduceLabelSlot_eq_of_mem_iff hValidX hValidY hMem hTcMem hTcCreate (asciiLower k)]
+    · next t k =>
+      dsimp only
+      rw [reduceLabelSlot_eq_of_mem_iff hValidX hValidY hMem hTcMem hTcCreate (asciiLower k)]
+    · next ep dir =>
+      dsimp only
+      cases ep.peer tid with
+      | none => rfl
+      | some peer =>
+        dsimp only
+        rw [isDeletedTicket_eq_of_mem_iff hMem peer,
+          reduceBlockingSlot_eq_of_mem_iff hValidX hValidY hMem ep]
+    · next ep st =>
+      dsimp only
+      cases ep.peer tid with
+      | none => rfl
+      | some peer =>
+        dsimp only
+        rw [isDeletedTicket_eq_of_mem_iff hMem peer,
+          reduceRelatedSlot_eq_of_mem_iff hValidX hValidY hMem ep]
+
+theorem unobservedFieldDivergedSlots_eq_of_mem_iff {xs ys : List Operation}
+    (hValidX : ValidOps xs) (hValidY : ValidOps ys)
+    (hMem : ∀ op, op ∈ xs ↔ op ∈ ys) {tid : String} {tc : Operation}
+    (hTcMem : tc ∈ xs) (hTcCreate : tc.isTicketCreateFor tid = true)
+    (cHlc : HLC) (obs : List String) :
+    unobservedFieldDivergedSlots xs tid tc.opId cHlc obs =
+      unobservedFieldDivergedSlots ys tid tc.opId cHlc obs := by
+  unfold unobservedFieldDivergedSlots
+  refine filterMap_congr ?_
+  intro fn _
+  rw [reduceFieldSlot_eq_of_mem_iff hValidX hValidY hMem hTcMem hTcCreate fn]
+
+theorem unobservedLabelDivergedSlots_eq_of_mem_iff {xs ys : List Operation}
+    (hValidX : ValidOps xs) (hValidY : ValidOps ys)
+    (hMem : ∀ op, op ∈ xs ↔ op ∈ ys) {tid : String} {tc : Operation}
+    (hTcMem : tc ∈ xs) (hTcCreate : tc.isTicketCreateFor tid = true)
+    (cHlc : HLC) (obs : List String) :
+    unobservedLabelDivergedSlots xs tid tc.opId cHlc obs =
+      unobservedLabelDivergedSlots ys tid tc.opId cHlc obs := by
+  unfold unobservedLabelDivergedSlots
+  rw [labelKeysForTicket_eq_of_mem_iff hMem tid]
+  refine filterMap_congr ?_
+  intro kl _
+  rw [reduceLabelSlot_eq_of_mem_iff hValidX hValidY hMem hTcMem hTcCreate kl]
+
+theorem unobservedStateDivergedSlots_eq_of_mem_iff {xs ys : List Operation}
+    (hValidX : ValidOps xs) (hValidY : ValidOps ys)
+    (hMem : ∀ op, op ∈ xs ↔ op ∈ ys) {tid : String} {tc : Operation}
+    (hTcMem : tc ∈ xs) (hTcCreate : tc.isTicketCreateFor tid = true)
+    (cHlc : HLC) (observed obs : List String) :
+    unobservedStateDivergedSlots xs tid tc.opId cHlc observed obs =
+      unobservedStateDivergedSlots ys tid tc.opId cHlc observed obs := by
+  unfold unobservedStateDivergedSlots
+  rw [isClosedTicket_eq_of_mem_iff hValidX hValidY hMem tid,
+    hasClosedStateInObserved_eq_of_mem_iff hValidX hValidY hMem tid observed,
+    earliestCloseHlc_eq_of_mem_iff hValidX hValidY hMem tid,
+    reduceStateSlot_eq_of_mem_iff hValidX hValidY hMem hTcMem hTcCreate]
+
+theorem unobservedBlockingDivergedSlots_eq_of_mem_iff {xs ys : List Operation}
+    (hValidX : ValidOps xs) (hValidY : ValidOps ys)
+    (hMem : ∀ op, op ∈ xs ↔ op ∈ ys) (tid : String) (cHlc : HLC) (obs : List String) :
+    unobservedBlockingDivergedSlots xs tid cHlc obs =
+      unobservedBlockingDivergedSlots ys tid cHlc obs := by
+  unfold unobservedBlockingDivergedSlots
+  rw [blockingPairs_eq_of_mem_iff hMem]
+  refine filterMap_congr ?_
+  intro ep _
+  cases ep.peer tid with
+  | none => rfl
+  | some peer =>
+    dsimp only
+    rw [isDeletedTicket_eq_of_mem_iff hMem peer,
+      reduceBlockingSlot_eq_of_mem_iff hValidX hValidY hMem ep]
+
+theorem unobservedRelatedDivergedSlots_eq_of_mem_iff {xs ys : List Operation}
+    (hValidX : ValidOps xs) (hValidY : ValidOps ys)
+    (hMem : ∀ op, op ∈ xs ↔ op ∈ ys) (tid : String) (cHlc : HLC) (obs : List String) :
+    unobservedRelatedDivergedSlots xs tid cHlc obs =
+      unobservedRelatedDivergedSlots ys tid cHlc obs := by
+  unfold unobservedRelatedDivergedSlots
+  rw [relatedPairs_eq_of_mem_iff hMem]
+  refine filterMap_congr ?_
+  intro ep _
+  cases ep.peer tid with
+  | none => rfl
+  | some peer =>
+    dsimp only
+    rw [isDeletedTicket_eq_of_mem_iff hMem peer,
+      reduceRelatedSlot_eq_of_mem_iff hValidX hValidY hMem ep]
+
+theorem unobservedEarlierDivergedSlots_eq_of_mem_iff {xs ys : List Operation}
+    (hValidX : ValidOps xs) (hValidY : ValidOps ys)
+    (hMem : ∀ op, op ∈ xs ↔ op ∈ ys) {tid : String} {tc : Operation}
+    (hTcMem : tc ∈ xs) (hTcCreate : tc.isTicketCreateFor tid = true)
+    (cHlc : HLC) (observed obs : List String) :
+    unobservedEarlierDivergedSlots xs tid tc.opId cHlc observed obs =
+      unobservedEarlierDivergedSlots ys tid tc.opId cHlc observed obs := by
+  unfold unobservedEarlierDivergedSlots
+  rw [unobservedFieldDivergedSlots_eq_of_mem_iff hValidX hValidY hMem hTcMem hTcCreate cHlc obs,
+    unobservedLabelDivergedSlots_eq_of_mem_iff hValidX hValidY hMem hTcMem hTcCreate cHlc obs,
+    unobservedStateDivergedSlots_eq_of_mem_iff hValidX hValidY hMem hTcMem hTcCreate cHlc observed obs,
+    unobservedBlockingDivergedSlots_eq_of_mem_iff hValidX hValidY hMem tid cHlc obs,
+    unobservedRelatedDivergedSlots_eq_of_mem_iff hValidX hValidY hMem tid cHlc obs]
+
+theorem computePossiblyDivergedSlots_eq_of_mem_iff {xs ys : List Operation}
+    (hValidX : ValidOps xs) (hValidY : ValidOps ys)
+    (hMem : ∀ op, op ∈ xs ↔ op ∈ ys) {tid : String} {tc : Operation}
+    (hTcMem : tc ∈ xs) (hTcCreate : tc.isTicketCreateFor tid = true)
+    (c : Operation) :
+    computePossiblyDivergedSlots xs tid tc.opId c =
+      computePossiblyDivergedSlots ys tid tc.opId c := by
+  unfold computePossiblyDivergedSlots
+  cases c.payload with
+  | commentAdd cid body observed =>
+    dsimp only
+    rw [dismissedOpIds_eq_of_mem_iff hMem]
+    split
+    · rfl
+    · unfold rawPossiblyDivergedSlots
+      dsimp only
+      rw [obsOpIds_eq_of_mem_iff hValidX hValidY hMem observed,
+        observedDivergedSlots_eq_of_mem_iff hValidX hValidY hMem hTcMem hTcCreate observed,
+        unobservedEarlierDivergedSlots_eq_of_mem_iff hValidX hValidY hMem hTcMem hTcCreate
+          c.hlc observed (obsOpIds ys observed)]
+  | _ => rfl
+
 theorem reduceCommentsForTicket_eq_of_mem_iff {xs ys : List Operation}
     (hValidX : ValidOps xs) (hValidY : ValidOps ys)
-    (hMem : ∀ op, op ∈ xs ↔ op ∈ ys) (tid : String) :
-    reduceCommentsForTicket xs tid = reduceCommentsForTicket ys tid := by
+    (hMem : ∀ op, op ∈ xs ↔ op ∈ ys) {tid : String} {tc : Operation}
+    (hTcMem : tc ∈ xs) (hTcCreate : tc.isTicketCreateFor tid = true) :
+    reduceCommentsForTicket xs tid tc.opId = reduceCommentsForTicket ys tid tc.opId := by
   unfold reduceCommentsForTicket
   rw [commentIdsForTicket_eq_of_mem_iff hMem tid]
   congr 1
   refine filterMap_congr ?_
   intro cid _
   rw [winningCommentOp_eq_of_mem_iff hValidX hValidY hMem tid cid]
+  cases winningCommentOp ys tid cid with
+  | none => rfl
+  | some c =>
+    dsimp only [Option.bind_some]
+    unfold toReducedComment
+    cases hPay : c.payload with
+    | commentAdd cid' body obs =>
+      dsimp only
+      have hDiv := computePossiblyDivergedSlots_eq_of_mem_iff hValidX hValidY hMem hTcMem hTcCreate c
+      rw [hDiv]
+    | _ => rfl
 
 theorem reduceAuditHistory_eq_of_mem_iff {xs ys : List Operation}
     (hValidX : ValidOps xs) (hValidY : ValidOps ys)
@@ -820,7 +1084,7 @@ theorem reduceTicket_eq_of_mem_iff {xs ys : List Operation}
         unfold ticketBlocks; rw [hActiveBlocked]
       have hRelatedTo : ticketRelatedTo xs tid = ticketRelatedTo ys tid := by
         unfold ticketRelatedTo; rw [hActiveRel]
-      have hComments := reduceCommentsForTicket_eq_of_mem_iff hValidX hValidY hMem tid
+      have hComments := reduceCommentsForTicket_eq_of_mem_iff hValidX hValidY hMem hTcMemX hTcCreate
       have hHistory := reduceAuditHistory_eq_of_mem_iff hValidX hValidY hMem tid
       have hTitle : reduceTitle xs tid tc.opId initTitle = reduceTitle ys tid tc.opId initTitle := by
         unfold reduceTitle; rw [hField .title]
@@ -846,7 +1110,7 @@ theorem reduceTicket_eq_of_mem_iff {xs ys : List Operation}
 Membership-equivalence invariance of full `bundle-format/v1` reduction (`NPB1-REDUCE-007`):
 any two valid deduplicated operation lists containing the exact same operations reduce to
 the exact same `ReducedState` (operation set, materialized tickets, fields, state, labels,
-relationships, alternatives, comments, and audit history).
+relationships, alternatives, comments including `possibly_diverged_slots`, and audit history).
 -/
 theorem reduceOps_eq_of_mem_iff {xs ys : List Operation}
     (hValidX : ValidOps xs) (hValidY : ValidOps ys)

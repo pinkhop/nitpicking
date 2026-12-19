@@ -138,7 +138,7 @@ test-units:
 
 ## verify-formal: build and verify all Lean 4 formal proofs under formal/ (opt-in)
 verify-formal:
-	cd formal && lake build
+	@sh ./formal/scripts/verify-formal.sh
 
 ## verify-formal-diff: build the Lean differential oracle and cross-check Go CRDT reduction and validation (opt-in)
 verify-formal-diff:

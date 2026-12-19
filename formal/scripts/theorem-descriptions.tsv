@@ -1,0 +1,167 @@
+# Human-readable descriptions for Lean 4 proof modules and #print axioms checks.
+# Format: <kind><TAB><qualified_name><TAB><description>
+# Used by formal/scripts/verify-formal.sh; detailed explanations live in formal/THEOREMS.md.
+
+module	Nitpicking	Root aggregator importing every formal verification area
+module	Nitpicking.BundleV1	Proof area aggregator for the bundle-format/v1 Causal Tree CRDT
+module	Nitpicking.BundleV1.Stamp	Unsigned UTF-8, HLC, and 4-tuple operation stamp strict total order (NPB1-MODEL-003, NPB1-VALID-002)
+module	Nitpicking.BundleV1.Slot	Generic Causal Tree slot walk termination, stability, dismissal, and convergence (NPB1-MODEL-004, NPB1-REDUCE-007..008)
+module	Nitpicking.BundleV1.Validation	Bundle structural validity, acyclicity, slot extractors, and merge-union sufficiency (NPB1-VALID-001..004, NPB1-REDUCE-004)
+module	Nitpicking.BundleV1.Reduce	Total zero-partial reduction helpers and comment ordering across all 10 op_types (NPB1-REDUCE-001..009)
+module	Nitpicking.BundleV1.Convergence	Full bundle-format/v1 invariants, tombstone/close monotonicity, and merge convergence (NPB1-VALID-004, NPB1-REDUCE-001..008)
+module	Nitpicking.BundleV1.CommentDivergence	Comment possibly_diverged_slots determinism, triggers, dismissal, and clean-history invariants (NPB1-REDUCE-007..009)
+module	Nitpicking.BundleV1.Differential	Soundness and completeness of computable structural validators used by crdt-oracle (NPB1-VALID-001..004)
+
+# Nitpicking.BundleV1.Stamp (11 audited theorems)
+theorem	Nitpicking.BundleV1.HLC.lt_irrefl	HLC pair order is irreflexive (no HLC is less than itself)
+theorem	Nitpicking.BundleV1.HLC.lt_asymm	HLC pair order is asymmetric (a < b implies not b < a)
+theorem	Nitpicking.BundleV1.HLC.lt_trans	HLC pair order is transitive (a < b and b < c imply a < c)
+theorem	Nitpicking.BundleV1.HLC.lt_trichotomous	HLC pair order is trichotomous (any two HLCs compare as <, =, or >)
+theorem	Nitpicking.BundleV1.HLC.compare_eq_lt_iff	Computable HLC.compare agrees with propositional HLC.<
+theorem	Nitpicking.BundleV1.Stamp.lt_irrefl	4-tuple operation stamp order is irreflexive
+theorem	Nitpicking.BundleV1.Stamp.lt_asymm	4-tuple operation stamp order is asymmetric
+theorem	Nitpicking.BundleV1.Stamp.lt_trans	4-tuple operation stamp order is transitive
+theorem	Nitpicking.BundleV1.Stamp.lt_trichotomous	4-tuple operation stamp order is trichotomous (total order)
+theorem	Nitpicking.BundleV1.Stamp.lt_or_gt_of_opId_ne	Any two stamps with distinct op_ids are strictly ordered
+theorem	Nitpicking.BundleV1.Stamp.compare_eq_lt_iff	Computable Stamp.compare agrees with propositional Stamp.<
+
+# Nitpicking.BundleV1.Slot (19 audited theorems)
+theorem	Nitpicking.BundleV1.parentChain_nodup	Computable causal parent chain never repeats a node
+theorem	Nitpicking.BundleV1.parentChain_getLast_reaches_root	Computable causal parent chain terminates at the slot root
+theorem	Nitpicking.BundleV1.acyclic_of_hlcMonotonic	Strict HLC monotonicity implies Causal Tree acyclicity
+theorem	Nitpicking.BundleV1.reachesRoot_of_valid	Every valid slot operation reaches the slot root in finite steps
+theorem	Nitpicking.BundleV1.winningPath_spec	Total well-founded winningPath satisfies the declarative IsWinningPath spec
+theorem	Nitpicking.BundleV1.isWinningPath_unique	At most one path satisfies IsWinningPath for a slot
+theorem	Nitpicking.BundleV1.existsUnique_winningPath	Every valid slot has an exact, unique winning path
+theorem	Nitpicking.BundleV1.existsUnique_winningEnd	Every valid slot has an exact, unique winning end
+theorem	Nitpicking.BundleV1.winningEnd_eq_none_iff	A valid slot has no winning end if and only if it has no writes
+theorem	Nitpicking.BundleV1.winningPath_stable_under_losing_branch_growth	Appending arbitrarily stamped writes beneath losing branches leaves winningPath unchanged
+theorem	Nitpicking.BundleV1.winningEnd_stable_under_losing_branch_growth	Appending arbitrarily stamped writes beneath losing branches leaves winningEnd unchanged
+theorem	Nitpicking.BundleV1.reduceSlot_dismiss_non_interference	Dismissals never alter winningPath, winningEnd, or losingEnds
+theorem	Nitpicking.BundleV1.alternatives_dismiss_winningPath_noop	Dismissing a node on the winning path has no effect on alternatives
+theorem	Nitpicking.BundleV1.alternatives_dismiss_nonLeaf_noop	Dismissing an internal (non-leaf) node has no effect on alternatives
+theorem	Nitpicking.BundleV1.alternatives_resurface_after_dismiss	Appending a child beneath a dismissed losing end re-surfaces the new leaf as an alternative
+theorem	Nitpicking.BundleV1.reduceSlot_perm	Generic slot reduction is invariant under operation list permutations
+theorem	Nitpicking.BundleV1.reduceSlot_dedupUnion_comm	Generic slot reduction over deduplicated union is commutative
+theorem	Nitpicking.BundleV1.reduceSlot_dedupUnion_assoc	Generic slot reduction over deduplicated union is associative
+theorem	Nitpicking.BundleV1.reduceSlot_dedupUnion_idem	Generic slot reduction over deduplicated union is idempotent
+
+# Nitpicking.BundleV1.Validation (23 audited theorems)
+theorem	Nitpicking.BundleV1.asciiLower_idem	ASCII-only label key lowercasing is idempotent
+theorem	Nitpicking.BundleV1.asciiLowerChar_non_ascii	Non-ASCII characters are preserved verbatim by ASCII label key folding
+theorem	Nitpicking.BundleV1.sortUniqueBy_eq_of_mem_iff	Canonical deduplicating sort depends only on set membership
+theorem	Nitpicking.BundleV1.bundle_acyclic_of_valid	Bundle-level strict HLC monotonicity implies Causal Tree acyclicity
+theorem	Nitpicking.BundleV1.bundle_reachesEmpty_of_valid	Every operation in a valid bundle reaches the virtual root in finite steps
+theorem	Nitpicking.BundleV1.validOps_dedupBundleUnion	Deduplicated union of two valid, compatible op sets preserves all ValidOps rules (NPB1-VALID-004)
+theorem	Nitpicking.BundleV1.validOps_dedupBundleUnion_of_union_uniqueTicketCreate	Deduplicated union preserves ValidOps when combined ticket_create op_ids remain unique per ticket
+theorem	Nitpicking.BundleV1.validOps_dedupBundleUnion_of_cross	Deduplicated union preserves ValidOps under cross-set ticket_create non-collision
+theorem	Nitpicking.BundleV1.bundle_acyclic_dedupBundleUnion	Merged compatible operation sets remain acyclic under causal_parent
+theorem	Nitpicking.BundleV1.bundle_reachesEmpty_dedupBundleUnion	Every operation in a merged compatible op set reaches the virtual root
+theorem	Nitpicking.BundleV1.validOps_dedupBundleUnion_self	Self-merging a valid operation set preserves ValidOps
+theorem	Nitpicking.BundleV1.validOps_dedupBundleUnion_assoc_left	Left-associated three-way union of pairwise compatible valid op sets preserves ValidOps
+theorem	Nitpicking.BundleV1.validBundle_mergeBundles	Merging two valid, compatible same-prefix bundles yields a ValidBundle (NPB1-VALID-004)
+theorem	Nitpicking.BundleV1.validBundle_mergeBundles_self	Self-merging a valid bundle yields a ValidBundle
+theorem	Nitpicking.BundleV1.validBundle_mergeBundles_assoc_left	Left-associated three-way merge of compatible valid bundles yields a ValidBundle
+theorem	Nitpicking.BundleV1.validBundle_mergeBundleList	N-ary merge of compatible same-prefix valid bundles yields a ValidBundle
+theorem	Nitpicking.BundleV1.mem_mergeBundleList_iff	N-ary merged bundle membership equals union membership across all input bundles
+theorem	Nitpicking.BundleV1.mergeBundleList_prefix	N-ary merged bundle preserves the common canonical prefix
+theorem	Nitpicking.BundleV1.validSlotOps_fieldSlotOps	Extracted scalar field slot operations satisfy ValidSlotOps
+theorem	Nitpicking.BundleV1.validSlotOps_stateSlotOps	Extracted lifecycle state slot operations satisfy ValidSlotOps
+theorem	Nitpicking.BundleV1.validSlotOps_labelSlotOps	Extracted ASCII-folded label slot operations satisfy ValidSlotOps
+theorem	Nitpicking.BundleV1.validSlotOps_blockingSlotOps	Extracted pair blocking slot operations satisfy ValidSlotOps
+theorem	Nitpicking.BundleV1.validSlotOps_relatedSlotOps	Extracted pair related_to slot operations satisfy ValidSlotOps
+
+# Nitpicking.BundleV1.Reduce (4 audited theorems)
+theorem	Nitpicking.BundleV1.minOpByStamp_eq_of_mem_iff	Minimum 4-tuple stamp selector depends only on operation set membership
+theorem	Nitpicking.BundleV1.pairwise_sortCommentsByOrder	Sorted comments are strictly ordered by (wall_time_ms, stamp)
+theorem	Nitpicking.BundleV1.sortCommentsByOrder_map_of_preserves_order	Order-preserving transforms commute with canonical comment sorting
+theorem	Nitpicking.BundleV1.isClosedTicket_eq_true_iff	isClosedTicket holds if and only if some state_set("closed") targets the ticket
+
+# Nitpicking.BundleV1.Convergence (34 audited theorems)
+theorem	Nitpicking.BundleV1.ticketRelationships_omit_deleted_peer	Per-ticket active relationship projections omit edges to deleted peers (NPB1-REDUCE-005)
+theorem	Nitpicking.BundleV1.reduceCommentsForTicket_sorted	Reduced ticket comments are strictly sorted by (wall_time_ms, stamp) (NPB1-REDUCE-006)
+theorem	Nitpicking.BundleV1.exAllTenOps_valid	Non-vacuity witness: concrete 15-op fixture covering all 10 op_types satisfies ValidOps
+theorem	Nitpicking.BundleV1.exMergeBundles_valid_union	Non-vacuity witness: concrete two-bundle merge satisfies ValidBundle and MergeCompatibleBundles
+theorem	Nitpicking.BundleV1.exCrossPrefix_merge_invalid	Negative witness: merging individually valid AAA and BBB bundles fails ValidBundle
+theorem	Nitpicking.BundleV1.isDeletedTicket_mono	Ticket deletion (tombstone) is monotone under operation set growth (NPB1-REDUCE-001)
+theorem	Nitpicking.BundleV1.tombstone_irreversible_under_merge	Deleted tickets remain deleted and unmaterialized across merge unions (NPB1-REDUCE-001)
+theorem	Nitpicking.BundleV1.isClosedTicket_mono	Ticket closure is monotone under operation set growth (NPB1-REDUCE-003)
+theorem	Nitpicking.BundleV1.closed_precedence_and_suppresses_alternatives	Any state_set("closed") forces state "closed" and suppresses state alternatives (NPB1-REDUCE-003, NPB1-REDUCE-008)
+theorem	Nitpicking.BundleV1.reduceTicket_closed_precedence	Materialized ticket state is "closed" with empty state alternatives whenever a close op exists
+theorem	Nitpicking.BundleV1.earliestCloseOp_min_hlc	earliestCloseOp achieves minimum HLC and minimum 4-tuple stamp among close ops
+theorem	Nitpicking.BundleV1.earliestCloseHlc_tie_deterministic	Any two minimal-HLC close ops share the exact same HLC equal to earliestCloseHlc
+theorem	Nitpicking.BundleV1.reduceLabelForKey_preserves_winning_casing	Reduced label preserves the exact original key casing of the winning label_set (NPB1-REDUCE-004)
+theorem	Nitpicking.BundleV1.isEndpointDeleted_symm	Endpoint deletion predicate is symmetric in the endpoint pair (NPB1-REDUCE-005)
+theorem	Nitpicking.BundleV1.blockingSlot_alternatives_suppressed_of_deleted	Deleting either endpoint suppresses blocking slot alternatives (NPB1-REDUCE-005, NPB1-REDUCE-008)
+theorem	Nitpicking.BundleV1.relatedSlot_alternatives_suppressed_of_deleted	Deleting either endpoint suppresses related_to slot alternatives (NPB1-REDUCE-005, NPB1-REDUCE-008)
+theorem	Nitpicking.BundleV1.activeBlockedBy_omits_deleted_endpoint	Active blocked_by projection omits edges touching any deleted endpoint (NPB1-REDUCE-005)
+theorem	Nitpicking.BundleV1.activeRelated_omits_deleted_endpoint	Active related projection omits edges touching any deleted endpoint (NPB1-REDUCE-005)
+theorem	Nitpicking.BundleV1.relationshipSets_invariant_under_ticketDelete	Raw relationship sets retain edges when a ticket_delete is added (NPB1-REDUCE-005)
+theorem	Nitpicking.BundleV1.winningCommentOp_smallest_stamp	Duplicate comment_id selects the comment_add with the smallest 4-tuple stamp (NPB1-REDUCE-006)
+theorem	Nitpicking.BundleV1.projectBlockingDirection_perspective	Audit history projects pair blocking directions accurately from each endpoint's perspective (NPB1-REDUCE-006)
+theorem	Nitpicking.BundleV1.reduceOps_eq_of_mem_iff	Full reduction across all 10 op_types depends only on operation set membership (NPB1-REDUCE-007)
+theorem	Nitpicking.BundleV1.reduceOps_perm	Full reduction is invariant under operation list permutations (NPB1-REDUCE-007)
+theorem	Nitpicking.BundleV1.reduceOps_dedupBundleUnion_comm	Full reduction over deduplicated union is commutative (NPB1-REDUCE-007)
+theorem	Nitpicking.BundleV1.reduceOps_dedupBundleUnion_assoc	Full reduction over deduplicated union is associative (NPB1-REDUCE-007)
+theorem	Nitpicking.BundleV1.reduceOps_dedupBundleUnion_idem	Full reduction over deduplicated union is idempotent (NPB1-REDUCE-007)
+theorem	Nitpicking.BundleV1.reduceBundle_merge_comm	Bundle-level merge reduction is commutative (NPB1-REDUCE-007)
+theorem	Nitpicking.BundleV1.reduceBundle_merge_assoc	Bundle-level merge reduction is associative (NPB1-REDUCE-007)
+theorem	Nitpicking.BundleV1.reduceBundle_merge_idem	Bundle-level merge reduction is idempotent (NPB1-REDUCE-007)
+theorem	Nitpicking.BundleV1.reduceOps_merge_comm_of_valid	Op-set merge reduction commutes directly from individual ValidOps and compatibility (NPB1-VALID-004, NPB1-REDUCE-007)
+theorem	Nitpicking.BundleV1.reduceOps_merge_assoc_of_valid	Op-set merge reduction associates directly from individual ValidOps and compatibility (NPB1-VALID-004, NPB1-REDUCE-007)
+theorem	Nitpicking.BundleV1.reduceBundle_merge_comm_of_valid	Bundle merge reduction commutes directly from individual ValidBundles and compatibility (NPB1-VALID-004, NPB1-REDUCE-007)
+theorem	Nitpicking.BundleV1.reduceBundle_merge_assoc_of_valid	Bundle merge reduction associates directly from individual ValidBundles and compatibility (NPB1-VALID-004, NPB1-REDUCE-007)
+theorem	Nitpicking.BundleV1.reduceBundle_mergeBundleList_perm_of_valid	N-ary merge reduction is invariant under any permutation of compatible valid bundles (NPB1-VALID-004, NPB1-REDUCE-007)
+
+# Nitpicking.BundleV1.CommentDivergence (46 audited theorems)
+theorem	Nitpicking.BundleV1.mem_bundleAncestorChainFrom_iff	Computable bundleAncestorChainFrom matches declarative Causal Tree ancestor-or-self closure
+theorem	Nitpicking.BundleV1.mem_obsOpIds_iff	Computable obsOpIds is sound and complete for Obs(c) ancestor closure (NPB1-REDUCE-009)
+theorem	Nitpicking.BundleV1.mem_commentObsOpIds_iff	Computable commentObsOpIds is sound and complete for a comment's Obs(c) set
+theorem	Nitpicking.BundleV1.commentObsOpIds_eq_of_mem_iff	Comment Obs(c) set depends only on operation set membership
+theorem	Nitpicking.BundleV1.commentObsOpIds_perm	Comment Obs(c) set is invariant under operation list permutations
+theorem	Nitpicking.BundleV1.obsOpIds_strictlySortedUtf8	obsOpIds is deduplicated and strictly sorted in ascending unsigned UTF-8 order
+theorem	Nitpicking.BundleV1.computePossiblyDivergedSlots_strictlySortedUtf8	possibly_diverged_slots is deduplicated and strictly sorted in ascending unsigned UTF-8/ASCII order (NPB1-REDUCE-009)
+theorem	Nitpicking.BundleV1.obsOpIds_eq_of_mem_iff	obsOpIds depends only on operation set membership
+theorem	Nitpicking.BundleV1.computePossiblyDivergedSlots_eq_of_mem_iff	possibly_diverged_slots depends only on operation set membership (NPB1-REDUCE-007, NPB1-REDUCE-009)
+theorem	Nitpicking.BundleV1.obsOpIds_perm	obsOpIds is invariant under operation list permutations
+theorem	Nitpicking.BundleV1.computePossiblyDivergedSlots_perm	possibly_diverged_slots is invariant under operation list permutations (NPB1-REDUCE-007, NPB1-REDUCE-009)
+theorem	Nitpicking.BundleV1.computePossiblyDivergedSlots_earliestClose_hlc_tie_deterministic	Tied minimal-HLC close ops determine comment "state" divergence solely by that shared HLC
+theorem	Nitpicking.BundleV1.mem_computePossiblyDivergedSlots_of_observed_field	Part 1: observed off-winning-path field_update flags field:<name>
+theorem	Nitpicking.BundleV1.mem_computePossiblyDivergedSlots_of_observed_labelSet	Part 1: observed off-winning-path label_set flags lowercase label:<key>
+theorem	Nitpicking.BundleV1.mem_computePossiblyDivergedSlots_of_observed_labelRemove	Part 1: observed off-winning-path label_remove flags lowercase label:<key>
+theorem	Nitpicking.BundleV1.mem_computePossiblyDivergedSlots_of_observed_state	Part 1: observed overridden state_set or unobserved closure flags "state"
+theorem	Nitpicking.BundleV1.mem_computePossiblyDivergedSlots_of_observed_blocking_active_peer	Part 1: observed off-winning-path blocking_set with active peer flags blocking:<peer>
+theorem	Nitpicking.BundleV1.mem_computePossiblyDivergedSlots_of_observed_related_active_peer	Part 1: observed off-winning-path related_set with active peer flags related_to:<peer>
+theorem	Nitpicking.BundleV1.mem_computePossiblyDivergedSlots_of_observed_blocking_deleted_peer	Part 1: observed active blocking_set with deleted peer flags blocking:<peer>
+theorem	Nitpicking.BundleV1.mem_computePossiblyDivergedSlots_of_observed_related_deleted_peer	Part 1: observed present related_set with deleted peer flags related_to:<peer>
+theorem	Nitpicking.BundleV1.mem_computePossiblyDivergedSlots_of_unobserved_field	Part 2: unobserved earlier winning field_update flags field:<name>
+theorem	Nitpicking.BundleV1.mem_computePossiblyDivergedSlots_of_unobserved_label	Part 2: unobserved earlier winning label op flags lowercase label:<key>
+theorem	Nitpicking.BundleV1.mem_computePossiblyDivergedSlots_of_unobserved_state_open	Part 2: unobserved earlier winning state_set on non-closed ticket flags "state"
+theorem	Nitpicking.BundleV1.mem_computePossiblyDivergedSlots_of_unobserved_state_closed	Part 2: unobserved earlier earliest state_set("closed") flags "state"
+theorem	Nitpicking.BundleV1.mem_computePossiblyDivergedSlots_of_unobserved_blocking	Part 2: unobserved earlier winning blocking_set with active peer flags blocking:<peer>
+theorem	Nitpicking.BundleV1.mem_computePossiblyDivergedSlots_of_unobserved_related	Part 2: unobserved earlier winning related_set with active peer flags related_to:<peer>
+theorem	Nitpicking.BundleV1.divergedSlotForObservedRef_blocking_deleted_peer	Deleted-peer blocking_set flags blocking:<peer> iff direction is active (non-none)
+theorem	Nitpicking.BundleV1.divergedSlotForObservedRef_related_deleted_peer	Deleted-peer related_set flags related_to:<peer> iff state is present
+theorem	Nitpicking.BundleV1.unobservedBlockingDivergedSlots_omits_deleted_peer	Part 2 omits blocking slots whose peer ticket is deleted
+theorem	Nitpicking.BundleV1.unobservedRelatedDivergedSlots_omits_deleted_peer	Part 2 omits related_to slots whose peer ticket is deleted
+theorem	Nitpicking.BundleV1.computePossiblyDivergedSlots_eq_nil_of_dismissed	branch_dismiss targeting a comment clears possibly_diverged_slots to empty (NPB1-REDUCE-009)
+theorem	Nitpicking.BundleV1.reduceFieldSlot_cons_commentDismiss	Dismissing a comment leaves all scalar field slot outcomes unchanged (NPB1-REDUCE-008)
+theorem	Nitpicking.BundleV1.reduceStateSlot_cons_commentDismiss	Dismissing a comment leaves the lifecycle state slot outcome unchanged (NPB1-REDUCE-008)
+theorem	Nitpicking.BundleV1.reduceLabelSlot_cons_commentDismiss	Dismissing a comment leaves all label slot outcomes unchanged (NPB1-REDUCE-008)
+theorem	Nitpicking.BundleV1.reduceBlockingSlot_cons_commentDismiss	Dismissing a comment leaves all blocking slot outcomes unchanged (NPB1-REDUCE-008)
+theorem	Nitpicking.BundleV1.reduceRelatedSlot_cons_commentDismiss	Dismissing a comment leaves all related_to slot outcomes unchanged (NPB1-REDUCE-008)
+theorem	Nitpicking.BundleV1.computePossiblyDivergedSlots_cons_branchDismiss_other	Any branch_dismiss not targeting comment c leaves c's possibly_diverged_slots unchanged
+theorem	Nitpicking.BundleV1.computePossiblyDivergedSlots_cons_commentDismiss_other	Dismissing another comment leaves comment c's possibly_diverged_slots unchanged
+theorem	Nitpicking.BundleV1.reduceCommentsForTicket_cons_commentDismiss	Dismissing a comment preserves comment order/visibility and clears only that comment's divergence
+theorem	Nitpicking.BundleV1.reduceTicket_cons_commentDismiss	Dismissing a comment leaves every other reduced ticket field and slot unchanged
+theorem	Nitpicking.BundleV1.computePossiblyDivergedSlots_eq_nil_of_clean_history	Clean observed context with no unobserved earlier winning writes yields empty divergence
+theorem	Nitpicking.BundleV1.mem_obsOpIds_of_winningPath_le_hlc	Observing a winning-path node includes all earlier winning-path writes in Obs(c)
+theorem	Nitpicking.BundleV1.mem_obsOpIds_of_winningPath_end	Observing a slot's winning end includes the entire winning path in Obs(c)
+theorem	Nitpicking.BundleV1.computePossiblyDivergedSlots_eq_nil_of_observing_winning_prefix	Sequential comments observing a winning prefix never false-positive even after later edits
+theorem	Nitpicking.BundleV1.computePossiblyDivergedSlots_eq_nil_of_observing_winning_ends	Comments observing current winning ends and close state never false-positive
+theorem	Nitpicking.BundleV1.exDivOps_valid	Non-vacuity witness: concrete comment divergence and dismissal fixture satisfies ValidOps
+
+# Nitpicking.BundleV1.Differential (3 audited theorems)
+theorem	Nitpicking.BundleV1.checkValidOps_eq_ok_iff	Computable checkValidOps succeeds if and only if ValidOps holds (sound and complete)
+theorem	Nitpicking.BundleV1.checkValidBundle_isOk_iff	Computable checkValidBundle succeeds if and only if ValidBundle holds (sound and complete)
+theorem	Nitpicking.BundleV1.checkValidMergeUnion_sound	Passing checkValidMergeUnion implies all inputs are valid same-prefix bundles with a valid deduplicated union

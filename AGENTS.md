@@ -45,6 +45,8 @@ The repository combines the language-neutral component contracts under `specs/`,
 │   ├── lean-toolchain          # Pinned Lean 4 toolchain version for elan
 │   ├── lakefile.toml           # Zero-dependency Lake build configuration
 │   ├── README.md               # Formal verification overview and local workflow
+│   ├── THEOREMS.md             # Output reading guide and complete theorem catalog
+│   ├── scripts/                # Output formatter and standard-axiom auditor for make verify-formal
 │   ├── Nitpicking.lean         # Root module importing all formalization areas
 │   └── Nitpicking/             # Namespaced proof areas (BundleV1/, future Core/)
 └── specs/                      # Language-neutral contracts (source of truth)

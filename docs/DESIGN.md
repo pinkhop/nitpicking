@@ -189,9 +189,9 @@ The repository supports optional, machine-checked Lean 4 proofs and differential
 
 Formal verification lives in a standalone top-level Lake workspace under `formal/`, structured to accommodate multiple independent proof areas as coverage grows:
 
-- **Workspace Root:** `formal/lean-toolchain` pins the Lean 4 toolchain version for `elan`; `formal/lakefile.toml` configures the Lake package and compiler options; `formal/README.md` documents local setup and verification commands; and `formal/.lake/` holds local build artifacts and is gitignored (never committed).
+- **Workspace Root:** `formal/lean-toolchain` pins the Lean 4 toolchain version for `elan`; `formal/lakefile.toml` configures the Lake package and compiler options; `formal/README.md` documents local setup and verification commands; `formal/THEOREMS.md` explains how to read verification output and catalogs every proven theorem and differential check; `formal/scripts/` holds the `make verify-formal` output formatter and axiom auditor; and `formal/.lake/` holds local build artifacts and is gitignored (never committed).
 - **Multi-Area Namespace:** `formal/Nitpicking.lean` is the root aggregator importing every active proof area so a single `lake build` verifies all formalizations. Each subsystem lives under its own area module and directory:
-    - `formal/Nitpicking/BundleV1.lean` and `formal/Nitpicking/BundleV1/` (`Stamp.lean`, `Slot.lean`, `Validation.lean`, `Reduce.lean`, `Convergence.lean`, and `Differential.lean`) formalize the `bundle-format/v1` Causal Tree CRDT.
+    - `formal/Nitpicking/BundleV1.lean` and `formal/Nitpicking/BundleV1/` (`Stamp.lean`, `Slot.lean`, `Validation.lean`, `Reduce.lean`, `Convergence.lean`, `CommentDivergence.lean`, `Differential.lean`, and the standalone `OracleMain.lean` executable wrapper) formalize the `bundle-format/v1` Causal Tree CRDT.
     - Future high-invariant proof areas (such as `formal/Nitpicking/Core/` for leaf-only readiness, cycle-safe hierarchy walks, automated `workspace fix` post-conditions, or canonical CBOR framing) add sibling modules under `formal/Nitpicking/` and register themselves in `formal/Nitpicking.lean`. No separate Hybrid Logical Clock warm-up proof is required.
 
 ### Zero-Dependency Policy and Completeness Guardrails
@@ -215,7 +215,7 @@ Formal verification lives in a standalone top-level Lake workspace under `formal
 
 ### Local Opt-In Workflow
 
-- **`make verify-formal`:** Runs `cd formal && lake build`, checking every proof area imported by `formal/Nitpicking.lean` with warnings-as-errors, zero `sorry`, and standard-axiom checks.
+- **`make verify-formal`:** Runs `formal/scripts/verify-formal.sh`, which builds every proof area imported by `formal/Nitpicking.lean` via `cd formal && lake build` (`warningAsError = true`, zero `sorry`), formats each verified module and `#print axioms` check with a plain-English summary from `formal/scripts/theorem-descriptions.tsv`, and exits non-zero if any theorem depends on an axiom outside `{propext, Classical.choice, Quot.sound}`.
 - **`make verify-formal-diff`:** Builds the native Lean differential oracle and runs the opt-in Go differential harness against `internal/crdt`.
 - **Excluded from CI:** Both targets are strictly local and opt-in for contributors with `elan` and Lean 4 installed. They are intentionally excluded from `make ci` and GitHub Actions so routine pull requests do not re-prove unchanged specifications or require Lean toolchain provisioning in CI.
 

@@ -1,0 +1,13 @@
+name = "nitpicking"
+version = "0.1.0"
+defaultTargets = ["Nitpicking"]
+
+[leanOptions]
+warningAsError = true
+
+[[lean_lib]]
+name = "Nitpicking"
+
+[[lean_exe]]
+name = "crdt-oracle"
+root = "Nitpicking.BundleV1.OracleMain"

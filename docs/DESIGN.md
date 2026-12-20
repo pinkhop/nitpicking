@@ -179,3 +179,48 @@ All of the following steps run inside the command's transaction.
 - **Interactive Authoring (`--interactive`):** Implement inline `charmbracelet/huh` forms on `stderr` for `ticket create`, `ticket update`, `comment add`, and `state close`. Enable `huh`'s built-in `ExternalEditor(true)` (`ctrl+e`) only insofar as `huh` provides it out of the box; do not write custom `$EDITOR` handoff plumbing.
 - **Markdown Rendering:** Parse GFM ticket and comment prose with `github.com/yuin/goldmark` (with its GFM extension) and walk the AST with a lightweight custom TTY renderer enforcing the UI design's 96-column wrap cap, 2-space indent, preserved line breaks and link URLs, literal `<placeholder>` rendering, and `NO_COLOR` safety.
 - **Scope:** The UI design applies only to `nitpicking`. `nit` emits JSON and bare-invocation Markdown as the specifications define, with no styling.
+
+
+## Formal Verification (Lean 4)
+
+The repository supports optional, machine-checked Lean 4 proofs and differential verification under `formal/` for high-invariant domain algorithms, starting with the `bundle-format/v1` Causal Tree CRDT reduction. Like the rest of this document, everything under `formal/` is non-normative relative to [`specs/`](../specs/); where a formalization and a specification disagree, the specification governs, and any specification defect uncovered during proving is updated in `specs/` first.
+
+### Workspace Layout and Namespace Structure
+
+Formal verification lives in a standalone top-level Lake workspace under `formal/`, structured to accommodate multiple independent proof areas as coverage grows:
+
+- **Workspace Root:** `formal/lean-toolchain` pins the Lean 4 toolchain version for `elan`; `formal/lakefile.toml` configures the Lake package and compiler options; `formal/README.md` documents local setup and verification commands; `formal/THEOREMS.md` explains how to read verification output and catalogs every proven theorem and differential check; `formal/scripts/` holds the `make verify-formal` output formatter and axiom auditor; and `formal/.lake/` holds local build artifacts and is gitignored (never committed).
+- **Multi-Area Namespace:** `formal/Nitpicking.lean` is the root aggregator importing every active proof area so a single `lake build` verifies all formalizations. Each subsystem lives under its own area module and directory:
+    - `formal/Nitpicking/BundleV1.lean` and `formal/Nitpicking/BundleV1/` (`Stamp.lean`, `Slot.lean`, `Validation.lean`, `Reduce.lean`, `Convergence.lean`, `CommentDivergence.lean`, `Differential.lean`, and the standalone `OracleMain.lean` executable wrapper) formalize the `bundle-format/v1` Causal Tree CRDT.
+    - Future high-invariant proof areas (such as `formal/Nitpicking/Core/` for leaf-only readiness, cycle-safe hierarchy walks, automated `workspace fix` post-conditions, or canonical CBOR framing) add sibling modules under `formal/Nitpicking/` and register themselves in `formal/Nitpicking.lean`. No separate Hybrid Logical Clock warm-up proof is required.
+
+### Zero-Dependency Policy and Completeness Guardrails
+
+- **Zero External Dependencies:** Proof modules depend only on Lean 4 core and `Std`. External Lake packages — specifically Mathlib — are prohibited, keeping builds fast, deterministic, and free of third-party cache churn.
+- **Warnings as Errors and Zero `sorry`:** `formal/lakefile.toml` enables warnings-as-errors (`warningAsError`), so any unfinished `sorry` declaration fails `lake build`.
+- **Standard Axioms Only:** Key theorems are checked with `#print axioms` to confirm they rely exclusively on Lean's standard axioms (`propext`, `Classical.choice`, and `Quot.sound`), with zero `sorryAx` or custom axioms.
+- **Total Well-Founded Definitions:** Specification functions — including the generic slot walk (`NPB1-MODEL-004`) and comment ancestor walk (`NPB1-REDUCE-009`) — must be total and well-founded (never `partial`), proving termination from strict HLC monotonicity (`NPB1-VALID-002`).
+
+### Abstraction Boundary
+
+- **Modeled Verbatim:** Structural validity rules (`NPB1-VALID-002`–`004`, including unique `op_id`, parent existence, strict HLC monotonicity, deduplicated merge unions, and merge-union validity sufficiency) and full Causal Tree reduction (`NPB1-MODEL-003`–`004`, `NPB1-REDUCE-001`–`009`) are formalized verbatim against [`specs/bundle-format/v1/SPEC.md`](../specs/bundle-format/v1/SPEC.md). This covers the 4-tuple operation stamp strict total order, the polymorphic generic slot walk (`competingChildren`, `winningPath`, `winningEnd`, `losingEnds`, and `alternatives`), all ten `op_type` variants, tombstones, `"closed"` precedence, `branch_dismiss` semantics, endpoint deletion suppression, convergence across valid merge unions (commutativity, associativity, idempotence, and list-order invariance), and comment `possibly_diverged_slots` invariants.
+- **Left Abstract:** Lexical `NPB1-TYPE-*` syntax rules (such as Crockford Base32 identifier grammar, RFC 9839 Unicode Assignables, length ceilings, and timestamp range bounds) remain abstract in Lean, because Go unit and boundary tests already cover them thoroughly. Two reduction-affecting lexical rules are modeled verbatim as exceptions:
+    - Unsigned UTF-8 byte order on string components of the 4-tuple operation stamp (`NPB1-MODEL-003`).
+    - ASCII-only case-folding on label keys while preserving the winning operation's original key casing (`NPB1-REDUCE-004`).
+
+### Differential Oracle Strategy
+
+- **Native Lean Oracle:** `formal/Nitpicking/BundleV1/Differential.lean` compiles into a standalone native executable using Lean 4 core's built-in `Lean.Data.Json` (preserving the zero-dependency policy). It reads JSON operation sets and bundles from `stdin` and writes reduced slot outcomes and structural validation results to `stdout`.
+- **Go Cross-Check Harness:** An opt-in Go fuzz and boundary test harness drives the compiled oracle and compares its results against `internal/crdt`'s `crdt.Reduce`, `crdt.ValidateBundle`, and `crdt.ValidateMergeUnion`, catching translation drift between the specification, the proven Lean model, and the Go implementation.
+
+### Local Opt-In Workflow
+
+- **`make verify-formal`:** Runs `formal/scripts/verify-formal.sh`, which builds every proof area imported by `formal/Nitpicking.lean` via `cd formal && lake build` (`warningAsError = true`, zero `sorry`), formats each verified module and `#print axioms` check with a plain-English summary from `formal/scripts/theorem-descriptions.tsv`, and exits non-zero if any theorem depends on an axiom outside `{propext, Classical.choice, Quot.sound}`.
+- **`make verify-formal-diff`:** Builds the native Lean differential oracle and runs the opt-in Go differential harness against `internal/crdt`.
+- **Excluded from CI:** Both targets are strictly local and opt-in for contributors with `elan` and Lean 4 installed. They are intentionally excluded from `make ci` and GitHub Actions so routine pull requests do not re-prove unchanged specifications or require Lean toolchain provisioning in CI.
+
+### Out-of-Scope and Isolation Boundaries
+
+- **Specification Purity:** [`specs/`](../specs/) remains strictly prose, CDDL, and YAML; never embed Lean code or proof dependencies inside specification files.
+- **Zero Go Runtime or Build Coupling:** `formal/` stays outside `cmd/`, `internal/`, and `tests/`, with zero effect on `go.mod`, `go.sum`, `CGO_ENABLED=0` static builds, or the `nitpicking` and `nit` executables.
+- **Excluded Subsystems:** Do not formalize CLI flag parsing and command dispatch (`internal/driving/`), terminal UI rendering or interactive forms, SQLite WAL/FTS5/filesystem persistence and tamper-detection plumbing (`internal/adapters/driven/sqlite/`), or cryptographic primitives (SHA3-256, HMAC-SHA3-256, and HKDF-SHA3-256).

@@ -51,6 +51,20 @@ make ci
 
 Run `make help` to list every build, format, lint, security, and test target.
 
+### Optional Formal Verification (Lean 4)
+
+Contributors with [`elan`](https://github.com/leanprover/elan) installed can optionally run the machine-checked Lean 4 proofs for the `bundle-format/v1` Causal Tree CRDT and cross-check Go's `internal/crdt` engine against the compiled Lean differential oracle:
+
+```shell
+# Build and verify all Lean 4 proofs with plain-English theorem summaries and standard-axiom checks
+make verify-formal
+
+# Compile the native Lean crdt-oracle and cross-check Go's internal/crdt validation and reduction
+make verify-formal-diff
+```
+
+Both targets are strictly local and opt-in (excluded from `make ci` and GitHub Actions, with zero Go runtime or `go.mod` coupling). See [`formal/THEOREMS.md`](./formal/THEOREMS.md) for a guide to reading verification output and the complete catalog of proven theorems, or [`formal/README.md`](./formal/README.md) for workspace setup.
+
 
 ## Quick Start with `nitpicking`
 
@@ -157,6 +171,11 @@ If the ready queue is empty, `nit claim next` exits with code `6` (`no_ready_tic
 ├── docs/                       # Non-normative design documentation
 │   ├── DESIGN.md                   # Implementation design for the Go stack
 │   └── NITPICKING_UI_DESIGN.html   # Terminal UI specification and style guide for nitpicking
+├── formal/                     # Optional Lean 4 formal verification workspace (non-normative)
+│   ├── README.md               # Formal verification setup and local opt-in workflow
+│   ├── THEOREMS.md             # Guide to verification output and catalog of proven theorems
+│   ├── Nitpicking.lean         # Root module importing every active proof area
+│   └── Nitpicking/             # Namespaced proof areas (BundleV1/ CRDT proofs and crdt-oracle)
 └── specs/                      # Authoritative, language-neutral specifications
     ├── README.md               # Specification index and detailed nitpicking vs. nit comparison
     ├── AGENTS.md               # Agent navigation map for the specifications
@@ -168,7 +187,7 @@ If the ready queue is empty, `nit claim next` exits with code `6` (`no_ready_tic
 
 The `bundle-format/v1` specification package ([`specs/bundle-format/v1/`](./specs/bundle-format/v1/)) and the CLI specification package ([`specs/cli/`](./specs/cli/SPEC.md) and [`specs/EXAMPLES.md`](./specs/EXAMPLES.md)) are published at version `1.0.0` in Approved status under [`specs/`](./specs/). Both `nitpicking` and `nit` are implemented in pure Go (`CGO_ENABLED=0`, CLI version `0.5.0`, reporting `spec_version` `1.0.0` and `bundle_versions` `[1]`) at the repository root using Ports and Adapters — sharing one domain core, Causal Tree CRDT engine, Core Deterministic CBOR Sequence bundle codec, and SQLite storage adapter (WAL mode, FTS5 search indexes, SHA3-256 claim-token digests, and three-level HMAC-SHA3-256 tamper detection) as described in [`docs/DESIGN.md`](./docs/DESIGN.md) and [`docs/NITPICKING_UI_DESIGN.html`](./docs/NITPICKING_UI_DESIGN.html) (both non-normative relative to `specs/`).
 
-Start with [`specs/README.md`](./specs/README.md) for the specification index, or [`specs/bundle-format/CRDT-GUIDE.md`](./specs/bundle-format/CRDT-GUIDE.md) for an illustrated walkthrough of the Causal Tree CRDT.
+Start with [`specs/README.md`](./specs/README.md) for the specification index, [`specs/bundle-format/CRDT-GUIDE.md`](./specs/bundle-format/CRDT-GUIDE.md) for an illustrated walkthrough of the Causal Tree CRDT, or [`formal/THEOREMS.md`](./formal/THEOREMS.md) for the Lean 4 formal verification guide and theorem catalog.
 
 
 ## License

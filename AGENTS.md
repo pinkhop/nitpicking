@@ -12,7 +12,7 @@ This repository is developed using Specification-Driven Development: black-box b
 
 ## Repository Layout
 
-The repository combines the language-neutral component contracts under `specs/`, non-normative design documentation under `docs/`, and the single-module Go implementation at the repository root:
+The repository combines the language-neutral component contracts under `specs/`, non-normative design documentation under `docs/`, an optional Lean 4 formal verification workspace under `formal/`, and the single-module Go implementation at the repository root:
 
 ```text
 .
@@ -41,6 +41,14 @@ The repository combines the language-neutral component contracts under `specs/`,
 ├── docs/                       # Non-normative design documentation
 │   ├── DESIGN.md                   # Implementation design for the Go stack
 │   └── NITPICKING_UI_DESIGN.html   # Terminal UI specification and style guide for nitpicking
+├── formal/                     # Optional Lean 4 formal verification workspace (non-normative)
+│   ├── lean-toolchain          # Pinned Lean 4 toolchain version for elan
+│   ├── lakefile.toml           # Zero-dependency Lake build configuration
+│   ├── README.md               # Formal verification overview and local workflow
+│   ├── THEOREMS.md             # Output reading guide and complete theorem catalog
+│   ├── scripts/                # Output formatter and standard-axiom auditor for make verify-formal
+│   ├── Nitpicking.lean         # Root module importing all formalization areas
+│   └── Nitpicking/             # Namespaced proof areas (BundleV1/, future Core/)
 └── specs/                      # Language-neutral contracts (source of truth)
     ├── README.md               # Specification index and nitpicking vs. nit comparison
     ├── AGENTS.md               # Agent navigation map for the specifications
@@ -59,7 +67,7 @@ The repository combines the language-neutral component contracts under `specs/`,
             └── examples/
 ```
 
-The `bundle-format/v1` specification package (`specs/bundle-format/v1/`) is published at version `1.0.0` in Approved status, and the CLI specification package (`specs/cli/` and `specs/EXAMPLES.md`) is also published at version `1.0.0` in Approved status under `specs/`. Both `nitpicking` and `nit` are implemented in pure Go (`CGO_ENABLED=0`, initial CLI version `0.5.0`) at the repository root. [`docs/DESIGN.md`](docs/DESIGN.md) defines the private implementation mechanisms for this Go stack — Ports and Adapters architecture, SQLite (`zombiezen.com/go/sqlite`) with WAL mode and FTS5 search indexes, SHA3-256 claim-token digests, three-level HMAC-SHA3-256 tamper detection, and [`docs/NITPICKING_UI_DESIGN.html`](docs/NITPICKING_UI_DESIGN.html) for the `nitpicking` terminal UI; both documents are non-normative relative to `specs/`, and the specifications govern wherever they disagree.
+The `bundle-format/v1` specification package (`specs/bundle-format/v1/`) is published at version `1.0.0` in Approved status, and the CLI specification package (`specs/cli/` and `specs/EXAMPLES.md`) is also published at version `1.0.0` in Approved status under `specs/`. Both `nitpicking` and `nit` are implemented in pure Go (`CGO_ENABLED=0`, initial CLI version `0.5.0`) at the repository root. [`docs/DESIGN.md`](docs/DESIGN.md) defines the private implementation mechanisms for this Go stack — Ports and Adapters architecture, SQLite (`zombiezen.com/go/sqlite`) with WAL mode and FTS5 search indexes, SHA3-256 claim-token digests, three-level HMAC-SHA3-256 tamper detection, the optional Lean 4 formal verification workspace under `formal/` (zero external dependencies, local opt-in only), and [`docs/NITPICKING_UI_DESIGN.html`](docs/NITPICKING_UI_DESIGN.html) for the `nitpicking` terminal UI; both documents and `formal/` are non-normative relative to `specs/`, and the specifications govern wherever they disagree.
 
 
 ## Specification-Driven Development Workflow
@@ -71,7 +79,7 @@ The `bundle-format/v1` specification package (`specs/bundle-format/v1/`) is publ
     - `specs/cli/` holds one floor-not-ceiling specification owning the `.np/` workspace model, lenient CLI input parsing, bounded hierarchy and leaf-only readiness rules, local claim mechanics, HLC advancement, `MergeReport` conflict classification, diagnostics (`workspace doctor` reporting `healthy: true` if and only if zero `error`-severity findings exist), and the unified 45-leaf-command catalog (`NP-*`) across both CLIs. Cross-implementation exactness is intentionally not a goal for CLI surface conventions (argument-parsing habits, exact error `reason` tokens, or human presentation):
         - `nitpicking` is _the_ primary full, human-centric CLI exposing all 45 leaf commands, canonical authoring flags (`ticket create`, `ticket update`, `state close`, `comment add`), fixed exit codes (`0`–`7`, with exit `7` for `already_exists` on `workspace init`), and `bundle-format/v1` workflows — intentionally leaving presentation (layout, styling, display order, timestamp format including relative time, and default versus verbose detail), optional richer interactive or editor authoring mechanisms, and optional destructive-operation confirmation prompts (including overwriting existing bundle files) to each implementation, while requiring canonical `TicketID` and `CommentID` form whenever displayed.
         - `nit` is the lite, agent-safe, strictly non-interactive, JSON-only CLI exposing 35 non-destructive leaf commands over `nitpicking` ticket databases: day-to-day ticket authoring, state transitions, dependencies, labels, comments, queries, claims, read-only diagnostics, allowlisted structural fixes, built-in bare-invocation Markdown orientation, and floor-not-ceiling RFC 8259 JSON payloads and error envelopes (guaranteeing documented required fields, fixed error `category` values, and exit codes `0`–`6`, while permitting additive fields and implementation-chosen error `reason` tokens) — permanently excluding dangerous and privileged operations (`workspace init`, `workspace reset`, `ticket delete`, `claim break`, `state close-completed`, and `bundle` workflows).
-4.  **Conformance Verification:** Maintain unit, collaboration, boundary, and compiled-binary blackbox test suites (`make test-units`, `make test-boundaries`, `make test-blackbox`, and `make test-all`) alongside handcrafted verification against the specification contracts (`specs/cli/` and `specs/bundle-format/v1/SPEC.md`) and the normative, non-comprehensive example catalogs in `specs/` (treating examples as illustrations of behavioral facts to interpret and apply in the implementation's own terms, never as literal test-harness assertions).
+4.  **Conformance Verification:** Maintain unit, collaboration, boundary, and compiled-binary blackbox test suites (`make test-units`, `make test-boundaries`, `make test-blackbox`, and `make test-all`) alongside handcrafted verification against the specification contracts (`specs/cli/` and `specs/bundle-format/v1/SPEC.md`) and the normative, non-comprehensive example catalogs in `specs/` (treating examples as illustrations of behavioral facts to interpret and apply in the implementation's own terms, never as literal test-harness assertions). Optionally complement Go test suites with machine-checked Lean 4 proofs and differential oracle verification under `formal/` (`make verify-formal` and `make verify-formal-diff`); `formal/` is non-normative and `specs/` remains strictly free of Lean code.
 
 
 ## Go Implementation Architecture and Commands
@@ -89,6 +97,7 @@ Both executables live in one Go module (`github.com/pinkhop/nitpicking`, Go vers
     - `make lint` — check formatting and run `go vet`, `staticcheck`, `errcheck`, `ineffassign`, and `exhaustive` across `untagged`, `boundary`, and `blackbox` tag sets, plus `misspell` and `typos` (configured in [`_typos.toml`](_typos.toml)).
     - `make security` — run `gosec` across all three tag sets and `govulncheck`.
     - `make ci` — run the pull-request gate (`lint`, `security`, `test-all`, `build-linux`).
+    - `make verify-formal` / `make verify-formal-diff` — opt-in local Lean 4 proof verification (`cd formal && lake build`) and differential oracle cross-checking against `internal/crdt` (requires `elan` and Lean 4; intentionally excluded from `make ci` and GitHub Actions).
 
 
 ## Non-Negotiable Domain Invariants
@@ -111,5 +120,5 @@ Do not reintroduce deprecated concepts or violate these product boundaries:
 
 - **Formatting:** Follow [`.editorconfig`](.editorconfig) across all files (UTF-8, LF endings, final newline; 2-space default indent, 4-space Markdown indent, tabs for Go, Make, and Git config files).
 - **Self-Contained Repository Links:** Never reference, cite, or link to gitignored local-only files from committed documentation, specifications, or code.
-- **Toolchain Pins and Spell Checking:** Repository tools are pinned in [`mise.toml`](mise.toml) and [`mise.lock`](mise.lock), and intentional identifier exceptions for `typos` live in [`_typos.toml`](_typos.toml).
+- **Toolchain Pins and Spell Checking:** Go and quality tools are pinned in [`mise.toml`](mise.toml) and [`mise.lock`](mise.lock), the optional Lean 4 toolchain is pinned separately in `formal/lean-toolchain` for `elan` (with zero runtime or `go.mod` coupling), and intentional identifier exceptions for `typos` live in [`_typos.toml`](_typos.toml).
 - **Commits:** Format commit messages with Conventional Commits (`type(scope): subject`), keeping specification changes, conformance tests, and implementation changes cleanly separated.

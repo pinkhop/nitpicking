@@ -245,5 +245,8 @@ dist/
 # Coverage reports (created by `make coverage`)
 coverage/
 
+# Lean 4 / Lake build artifacts (created by `make verify-formal`)
+formal/.lake/
+
 cmd/explore/
 explore

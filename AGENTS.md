@@ -17,6 +17,11 @@ The repository combines the language-neutral component contracts under `specs/`,
 ```text
 .
 ├── .editorconfig               # Cross-editor formatting rules
+├── .nitpicking/                # Dogfooded backlog bundle (NP.npb) and project conventions
+│   ├── README.md               # Overview of the bundle snapshot and conventions
+│   ├── NP.npb                  # Portable CRDT bundle snapshot of this repository's backlog
+│   ├── TICKET_CONVENTIONS.md  # Default ticket authoring, labeling, and hygiene conventions
+│   └── WORKFLOW.md             # Default ticket-execution workflow for coding agents
 ├── _typos.toml                 # Project-specific typos spell-check ignores
 ├── AGENTS.md                   # Agent orientation and repository guardrails
 ├── LICENSE                     # Project license
@@ -80,6 +85,15 @@ The `bundle-format/v1` specification package (`specs/bundle-format/v1/`) is publ
         - `nitpicking` is _the_ primary full, human-centric CLI exposing all 45 leaf commands, canonical authoring flags (`ticket create`, `ticket update`, `state close`, `comment add`), fixed exit codes (`0`–`7`, with exit `7` for `already_exists` on `workspace init`), and `bundle-format/v1` workflows — intentionally leaving presentation (layout, styling, display order, timestamp format including relative time, and default versus verbose detail), optional richer interactive or editor authoring mechanisms, and optional destructive-operation confirmation prompts (including overwriting existing bundle files) to each implementation, while requiring canonical `TicketID` and `CommentID` form whenever displayed.
         - `nit` is the lite, agent-safe, strictly non-interactive, JSON-only CLI exposing 35 non-destructive leaf commands over `nitpicking` ticket databases: day-to-day ticket authoring, state transitions, dependencies, labels, comments, queries, claims, read-only diagnostics, allowlisted structural fixes, built-in bare-invocation Markdown orientation, and floor-not-ceiling RFC 8259 JSON payloads and error envelopes (guaranteeing documented required fields, fixed error `category` values, and exit codes `0`–`6`, while permitting additive fields and implementation-chosen error `reason` tokens) — permanently excluding dangerous and privileged operations (`workspace init`, `workspace reset`, `ticket delete`, `claim break`, `state close-completed`, and `bundle` workflows).
 4.  **Conformance Verification:** Maintain unit, collaboration, boundary, and compiled-binary blackbox test suites (`make test-units`, `make test-boundaries`, `make test-blackbox`, and `make test-all`) alongside handcrafted verification against the specification contracts (`specs/cli/` and `specs/bundle-format/v1/SPEC.md`) and the normative, non-comprehensive example catalogs in `specs/` (treating examples as illustrations of behavioral facts to interpret and apply in the implementation's own terms, never as literal test-harness assertions). Optionally complement Go test suites with machine-checked Lean 4 proofs and differential oracle verification under `formal/` (`make verify-formal` and `make verify-formal-diff`); `formal/` is non-normative and `specs/` remains strictly free of Lean code.
+
+
+## Issue Tracking with Nitpicking
+
+This repository tracks its own work using Nitpicking in the local, gitignored `.np/` workspace (with portable snapshots published in [`.nitpicking/NP.npb`](.nitpicking/NP.npb); see [`.nitpicking/README.md`](.nitpicking/README.md)).
+
+- **Getting Started with `nit`:** Coding agents interact with the ticket tracker through the agent-safe `nit` CLI. Run bare `nit` (with no arguments) to read its built-in orientation guide, safety rules, JSON conventions, and command reference before issuing tracker commands.
+- **Creating and Updating Tickets:** Follow [`.nitpicking/TICKET_CONVENTIONS.md`](.nitpicking/TICKET_CONVENTIONS.md) by default, unless instructed otherwise.
+- **Picking Up a Ticket:** Follow [`.nitpicking/WORKFLOW.md`](.nitpicking/WORKFLOW.md) by default, unless instructed otherwise.
 
 
 ## Go Implementation Architecture and Commands

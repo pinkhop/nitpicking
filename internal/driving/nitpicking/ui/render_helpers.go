@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 	"time"
+	"unicode"
 	"unicode/utf8"
 )
 
@@ -72,17 +73,50 @@ func renderBar10(count, total int, filledChar string, theme Theme, filledStyle a
 	return theme.S(theme.Dim, "[") + fillStr + track + theme.S(theme.Dim, "]")
 }
 
+func findCaseInsensitiveRuneIndex(textRunes, queryRunes []rune) int {
+	if len(queryRunes) == 0 {
+		return 0
+	}
+	if len(queryRunes) > len(textRunes) {
+		return -1
+	}
+	lowerQuery := make([]rune, len(queryRunes))
+	for i, r := range queryRunes {
+		lowerQuery[i] = unicode.ToLower(r)
+	}
+	limit := len(textRunes) - len(lowerQuery)
+	for i := range limit + 1 {
+		if unicode.ToLower(textRunes[i]) != lowerQuery[0] {
+			continue
+		}
+		matched := true
+		for j := 1; j < len(lowerQuery); j++ {
+			if unicode.ToLower(textRunes[i+j]) != lowerQuery[j] {
+				matched = false
+				break
+			}
+		}
+		if matched {
+			return i
+		}
+	}
+	return -1
+}
+
 func highlightSearchMatch(text, query string, theme Theme) string {
 	if !theme.Enabled || query == "" {
 		return text
 	}
-	lowerText := strings.ToLower(text)
-	lowerQuery := strings.ToLower(query)
-	idx := strings.Index(lowerText, lowerQuery)
+	textRunes := []rune(text)
+	queryRunes := []rune(query)
+	idx := findCaseInsensitiveRuneIndex(textRunes, queryRunes)
 	if idx < 0 {
 		return text
 	}
-	return text[:idx] + theme.S(theme.SearchMatch, text[idx:idx+len(query)]) + text[idx+len(query):]
+	matchEnd := idx + len(queryRunes)
+	return string(textRunes[:idx]) +
+		theme.S(theme.SearchMatch, string(textRunes[idx:matchEnd])) +
+		string(textRunes[matchEnd:])
 }
 
 func excerptAroundMatch(text, query string, maxLen int, theme Theme) string {
@@ -90,24 +124,35 @@ func excerptAroundMatch(text, query string, maxLen int, theme Theme) string {
 	if norm == "" {
 		return ""
 	}
-	lowerNorm := strings.ToLower(norm)
-	lowerQuery := strings.ToLower(query)
-	idx := strings.Index(lowerNorm, lowerQuery)
-	if idx < 0 || utf8.RuneCountInString(norm) <= maxLen {
+	if maxLen <= 0 {
+		return highlightSearchMatch(norm, query, theme)
+	}
+	normRunes := []rune(norm)
+	queryRunes := []rune(query)
+	idx := -1
+	if len(queryRunes) > 0 {
+		idx = findCaseInsensitiveRuneIndex(normRunes, queryRunes)
+	}
+	if idx < 0 || len(normRunes) <= maxLen {
 		clipped, _ := truncateDisplay(norm, maxLen, true)
 		return highlightSearchMatch(clipped, query, theme)
 	}
-	start := max(0, idx-20)
-	end := min(len(norm), start+maxLen)
+	matchLen := len(queryRunes)
+	lead := min(20, max(0, maxLen-matchLen)/2)
+	start := max(0, idx-lead)
+	end := min(len(normRunes), start+maxLen)
+	if end == len(normRunes) && matchLen <= maxLen {
+		start = max(0, end-maxLen)
+	}
 	prefix := ""
 	if start > 0 {
 		prefix = "…"
 	}
 	suffix := ""
-	if end < len(norm) {
+	if end < len(normRunes) {
 		suffix = "…"
 	}
-	slice := norm[start:end]
+	slice := string(normRunes[start:end])
 	return prefix + highlightSearchMatch(slice, query, theme) + suffix
 }
 

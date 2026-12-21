@@ -1,12 +1,12 @@
 metadata:
-  version: "1.0.1"
+  version: "1.0.2"
   version_date: "2026-12-20"
   status: "Approved"
   specification:
     title: "Nitpicking CLI (`nitpicking` and `nit`) — Specification"
     locations:
       - "specs/cli/SPEC.md"
-    version: "1.0.1"
+    version: "1.0.2"
     version_date: "2026-12-20"
 
 examples:
@@ -109,6 +109,49 @@ examples:
     because: >
       Under NP-CMD-BUNDLE-004 and NP-WRITES-001 item 2, restore replaces durable operations,
       clears all local claims, rotates replica_id, and advances HLC past (1700000005000, 2).
+
+  - id: bundle-restore-empty-bundle-resets-hlc-to-zero
+    summary: "nitpicking bundle restore of an empty bundle replaces durable state, clears local claims, rotates replica_id, and resets the workspace HLC to (0, 0)."
+    illustrates:
+      - NP-CMD-BUNDLE-004
+      - NP-WRITES-001
+      - NP-NITPICKING-008
+    given:
+      cwd: "/work/repo"
+      workspace:
+        prefix: "FOO"
+        replica_id: "rep-old-0000000000000001"
+        hlc: { physical_ms: 1700000005000, logical_counter: 3 }
+        operations:
+          - { op_id: "op-1", causal_parent: null, replica_id: "rep-old-0000000000000001", hlc: { physical_ms: 1700000005000, logical_counter: 3 }, wall_time_ms: 1700000005000, author: "alice", ticket_id: "FOO-zzzzzz", op_type: "ticket_create", payload: { title: "Old local ticket", description: "", acceptance_criteria: "", priority: "P2", state: "open", parent: null } }
+        claims:
+          "FOO-zzzzzz": { claim_author: "alice", claimed_at: "2026-12-01T09:00:00.000Z" }
+      bundle_file:
+        path: "/work/empty.npb"
+        bundle:
+          bundle_version: 1
+          prefix: "FOO"
+          operations: []
+    when:
+      cli: nitpicking
+      argv: [bundle, restore, /work/empty.npb]
+    then:
+      exit_status: 0
+      stderr_empty: true
+      stdout_contains_all: ["FOO", "/work/repo/.np"]
+      stdout_reports:
+        operation_count: 0
+        claims_cleared: true
+      observable_workspace:
+        operation_count: 0
+        claim_count: 0
+        replica_id_not_equal: "rep-old-0000000000000001"
+        hlc: { physical_ms: 0, logical_counter: 0 }
+    because: >
+      Under NP-CMD-BUNDLE-004 item 2 and NP-WRITES-001 item 2, bundle restore discards the prior
+      workspace HLC (1700000005000, 3) and starts from (0, 0), so restoring an empty bundle
+      clears durable operations and local claims, rotates replica_id, and leaves the workspace
+      HLC at (0, 0).
 
   - id: bundle-merge-committed-mutates-state-and-preserves-claims
     summary: "Committed nitpicking bundle merge integrates incoming operations, updates materialized state and HLC, preserves local claims on surviving tickets, and removes claims only on deleted tickets."

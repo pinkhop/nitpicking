@@ -1,12 +1,12 @@
 metadata:
-  version: "1.0.1"
+  version: "1.0.2"
   version_date: "2026-12-20"
   status: "Approved"
   specification:
     title: "Nitpicking CLI (`nitpicking` and `nit`) — Specification"
     locations:
       - "specs/cli/SPEC.md"
-    version: "1.0.1"
+    version: "1.0.2"
     version_date: "2026-12-20"
 
 examples:
@@ -230,7 +230,7 @@ examples:
           stderr_empty: true
           stdout_json:
             subset_object:
-              spec_version: "1.0.1"
+              spec_version: "1.0.2"
         - exit_status: 2
           stdout_empty: true
           stderr_json:

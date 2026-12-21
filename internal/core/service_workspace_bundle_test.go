@@ -132,6 +132,10 @@ func TestService_BundleRestore_EmptyBundle_EmptiesTheWorkspace(t *testing.T) {
 
 	// Given
 	svc, store := newSeededWorkspace(t, seedTicket{ID: "APP-aaaaaa", ClaimToken: "token-a"})
+	before := takeSnapshot(t, store)
+	if before.Info.HLC == (crdt.HLC{}) {
+		t.Fatalf("precondition failed: expected non-zero starting HLC, got %+v", before.Info.HLC)
+	}
 	path := writeBundle(t, store)
 
 	// When
@@ -145,6 +149,7 @@ func TestService_BundleRestore_EmptyBundle_EmptiesTheWorkspace(t *testing.T) {
 		t.Fatalf("expected no operations, got %d", len(after.Operations))
 	}
 	requireSame(t, "claims", []string{}, after.claimedIDs())
+	requireSame(t, "HLC reset to zero", crdt.HLC{}, after.Info.HLC)
 }
 
 func TestService_BundleMerge_RemovesClaimsOnlyForTicketsTheMergeDeletes(t *testing.T) {

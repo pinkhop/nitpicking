@@ -1,13 +1,13 @@
 metadata:
-  version: "1.0.0"
-  version_date: "2026-12-13"
+  version: "1.0.2"
+  version_date: "2026-12-20"
   status: "Approved"
   specification:
     title: "Nitpicking CLI (`nitpicking` and `nit`) — Specification"
     locations:
       - "specs/cli/SPEC.md"
-    version: "1.0.0"
-    version_date: "2026-12-13"
+    version: "1.0.2"
+    version_date: "2026-12-20"
 
 examples:
   - id: util-author-seeded-deterministic-and-workspace-free
@@ -72,7 +72,7 @@ examples:
       repeated invocations do not produce constant output.
 
   - id: util-version-spec-version-and-bundle-versions
-    summary: "version reports spec_version '1.0.0' and bundle_versions [1] in both nit JSON and nitpicking human output without requiring a workspace."
+    summary: "version reports spec_version '1.0.2' and bundle_versions [1] in both nit JSON and nitpicking human output without requiring a workspace."
     illustrates:
       - NP-CMD-VERSION-001
       - NP-FLAGS-010
@@ -93,18 +93,18 @@ examples:
           stderr_empty: true
           stdout_json:
             subset_object:
-              spec_version: "1.0.0"
+              spec_version: "1.0.2"
               bundle_versions: [1]
             required_non_empty_strings: [version, os, arch]
         - exit_status: 0
           stderr_empty: true
           stdout_reports:
-            spec_version: "1.0.0"
+            spec_version: "1.0.2"
             bundle_versions: [1]
     because: >
       Under NP-CMD-VERSION-001, NP-FLAGS-010, NP-FLAGS-001 item 3, NP-NIT-012, and NP-NITPICKING-008,
       version runs without inspecting or opening any workspace and reports the specification
-      edition version from the specification's edition metadata (1.0.0), supported bundle format versions ([1]),
+      edition version from the specification's edition metadata (1.0.2), supported bundle format versions ([1]),
       CLI version, os, and arch — as a floor-not-ceiling JSON object in nit and as
       human-readable facts (without requiring literal JSON array syntax) in nitpicking.
 

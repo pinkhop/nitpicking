@@ -12,3 +12,5 @@
 2.  **Unseeded Mode (`--seed` Omitted):** Output is intentionally non-reproducible; each invocation MUST draw from an unpredictable randomness source rather than a sequential or fixed-seed generator.
 3.  **Output (`nit`):** Write a JSON object (`NP-NIT-012`) to `stdout` containing at minimum `{"author": "<valid_author>"}`.
 4.  **Output (`nitpicking`):** Display the generated valid author string on `stdout` (`NP-NITPICKING-008`).
+
+**Note (Non-normative):** When generating human-readable author names from a word dictionary, prefer larger per-slot word lists over adding more word slots — expanding each slot's vocabulary improves perceived diversity and reduces visual collisions for humans more effectively than chaining additional slots drawn from small lists. For example, schemes such as `256 × 256 × 256` words or `256 × 256` words plus 3 Crockford Base32 characters yield concise, human-distinct names. It is up to each implementation whether to optimize for global uniqueness, high all-time uniqueness within a workspace, or simply minimizing collisions among concurrent sessions.

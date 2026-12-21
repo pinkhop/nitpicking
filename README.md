@@ -142,6 +142,12 @@ If the ready queue is empty, `nit claim next` exits with code `6` (`no_ready_tic
 
 For a working example of how this repository dogfoods Nitpicking — including our current ticket conventions, agent workflow, and an inspectable CRDT bundle of this project's own backlog — see [`.nitpicking/README.md`](./.nitpicking/README.md).
 
+### Optional: Keep Agents Away from `nitpicking`
+
+Agents should use `nit`, but nothing stops one from running `nitpicking` if it is installed on the same machine. If you want a guardrail, you can add a `PreToolUse` hook to your own agent configuration that denies `nitpicking` commands and leaves `nit` alone. [`docs/AGENT_HOOKS.md`](./docs/AGENT_HOOKS.md) has a script to copy and the configuration for Claude Code, Codex, and Antigravity.
+
+These hooks are strictly opt-in: Nitpicking does not install or manage them. They catch accidental use, but they are not a sandbox.
+
 
 ## Core Design Principles
 
@@ -175,7 +181,8 @@ For a working example of how this repository dogfoods Nitpicking — including o
 ├── cmd/                        # Executable entry points (nitpicking and nit)
 ├── internal/                   # Pure-Go Ports and Adapters core, CRDT, CBOR bundle codec, adapters, and UI
 ├── tests/                      # Compiled-binary blackbox test suite
-├── docs/                       # Non-normative design documentation
+├── docs/                       # Non-normative design documentation and guides
+│   ├── AGENT_HOOKS.md              # Opt-in guide to blocking nitpicking in coding agents
 │   ├── DESIGN.md                   # Implementation design for the Go stack
 │   └── NITPICKING_UI_DESIGN.html   # Terminal UI specification and style guide for nitpicking
 ├── formal/                     # Optional Lean 4 formal verification workspace (non-normative)
@@ -192,7 +199,7 @@ For a working example of how this repository dogfoods Nitpicking — including o
     └── bundle-format/          # Versioned binary CRDT bundle wire formats (v1: NPB1-*, v1.0.0 Approved)
 ```
 
-The `bundle-format/v1` specification package ([`specs/bundle-format/v1/`](./specs/bundle-format/v1/)) and the CLI specification package ([`specs/cli/`](./specs/cli/SPEC.md) and [`specs/EXAMPLES.md`](./specs/EXAMPLES.md)) are published at version `1.0.0` in Approved status under [`specs/`](./specs/). Both `nitpicking` and `nit` are implemented in pure Go (`CGO_ENABLED=0`, CLI version `0.5.0`, reporting `spec_version` `1.0.0` and `bundle_versions` `[1]`) at the repository root using Ports and Adapters — sharing one domain core, Causal Tree CRDT engine, Core Deterministic CBOR Sequence bundle codec, and SQLite storage adapter (WAL mode, FTS5 search indexes, SHA3-256 claim-token digests, and three-level HMAC-SHA3-256 tamper detection) as described in [`docs/DESIGN.md`](./docs/DESIGN.md) and [`docs/NITPICKING_UI_DESIGN.html`](./docs/NITPICKING_UI_DESIGN.html) (both non-normative relative to `specs/`).
+The `bundle-format/v1` specification package ([`specs/bundle-format/v1/`](./specs/bundle-format/v1/)) and the CLI specification package ([`specs/cli/`](./specs/cli/SPEC.md) and [`specs/EXAMPLES.md`](./specs/EXAMPLES.md)) are published at version `1.0.0` in Approved status under [`specs/`](./specs/). Both `nitpicking` and `nit` are implemented in pure Go (`CGO_ENABLED=0`, reporting their release version via the `version` command alongside `spec_version` `1.0.0` and `bundle_versions` `[1]`) at the repository root using Ports and Adapters — sharing one domain core, Causal Tree CRDT engine, Core Deterministic CBOR Sequence bundle codec, and SQLite storage adapter (WAL mode, FTS5 search indexes, SHA3-256 claim-token digests, and three-level HMAC-SHA3-256 tamper detection) as described in [`docs/DESIGN.md`](./docs/DESIGN.md) and [`docs/NITPICKING_UI_DESIGN.html`](./docs/NITPICKING_UI_DESIGN.html) (both non-normative relative to `specs/`).
 
 Start with [`specs/README.md`](./specs/README.md) for the specification index, [`specs/bundle-format/CRDT-GUIDE.md`](./specs/bundle-format/CRDT-GUIDE.md) for an illustrated walkthrough of the Causal Tree CRDT, [`formal/THEOREMS.md`](./formal/THEOREMS.md) for the Lean 4 formal verification guide and theorem catalog, or [`.nitpicking/README.md`](./.nitpicking/README.md) to explore this project's own backlog bundle and workflow conventions.
 

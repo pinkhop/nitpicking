@@ -224,3 +224,178 @@ func TestRenderBundleMerge_DryRun_ShowsTicketsChangedAndCounts(t *testing.T) {
 		t.Errorf("expected [DRY RUN] banner in output, got:\n%s", output)
 	}
 }
+
+func TestRenderBundleCombine_WithAnomalies_OmitsWorkspaceDoctorHint(t *testing.T) {
+	t.Parallel()
+
+	// Given
+	result := core.BundleCombineResult{
+		OutputPath:    "combined.npb",
+		FirstInput:    "alice.npb",
+		Prefix:        "AUTH",
+		BundleVersion: 1,
+		Report: core.MergeReport{
+			AddedCount:       2,
+			AlreadyPresent:   5,
+			LocalOnlyCount:   1,
+			TotalCombinedOps: 8,
+			Anomalies: []core.StructuralAnomaly{
+				{
+					CheckID:   "parent_cycle",
+					TicketIDs: []string{"AUTH-6c1y2z", "AUTH-6c1y3z"},
+				},
+			},
+		},
+	}
+	cfg := DisplayConfig{IsTTY: true, Color: false, Width: 80}
+	theme := NewTheme(false)
+
+	// When
+	output := RenderBundleCombine(result, cfg, theme)
+
+	// Then
+	if !strings.Contains(output, "Structural Anomalies (1)") {
+		t.Errorf("expected Structural Anomalies section in output, got:\n%s", output)
+	}
+	if strings.Contains(output, "workspace doctor") {
+		t.Errorf("expected combine output to omit workspace doctor hint, got:\n%s", output)
+	}
+	if strings.Contains(output, "Hint:") {
+		t.Errorf("expected combine output to omit Hint line, got:\n%s", output)
+	}
+}
+
+func TestRenderBundleCombine_NoAnomalies_OmitsAnomalyHint(t *testing.T) {
+	t.Parallel()
+
+	// Given
+	result := core.BundleCombineResult{
+		OutputPath:    "combined.npb",
+		FirstInput:    "alice.npb",
+		Prefix:        "AUTH",
+		BundleVersion: 1,
+		Report: core.MergeReport{
+			AddedCount:       3,
+			AlreadyPresent:   7,
+			LocalOnlyCount:   0,
+			TotalCombinedOps: 10,
+		},
+	}
+	cfg := DisplayConfig{IsTTY: true, Color: false, Width: 80}
+	theme := NewTheme(false)
+
+	// When
+	output := RenderBundleCombine(result, cfg, theme)
+
+	// Then
+	if strings.Contains(output, "Hint:") {
+		t.Errorf("expected combine output without anomalies to omit Hint line, got:\n%s", output)
+	}
+	if strings.Contains(output, "workspace doctor") {
+		t.Errorf("expected combine output without anomalies to omit workspace doctor hint, got:\n%s", output)
+	}
+}
+
+func TestRenderBundleMerge_CommittedWithAnomalies_ShowsWorkspaceDoctorHint(t *testing.T) {
+	t.Parallel()
+
+	// Given
+	result := core.BundleMergeResult{
+		InputPath:     "peer.npb",
+		WorkspacePath: "/tmp/example/.np",
+		DryRun:        false,
+		Report: core.MergeReport{
+			AddedCount:     2,
+			AlreadyPresent: 6,
+			LocalOnlyCount: 1,
+			TicketsChanged: 1,
+			Anomalies: []core.StructuralAnomaly{
+				{
+					CheckID:   "dangling_parent",
+					TicketIDs: []string{"AUTH-9a1b2c"},
+				},
+			},
+		},
+	}
+	cfg := DisplayConfig{IsTTY: true, Color: false, Width: 80}
+	theme := NewTheme(false)
+
+	// When
+	output := RenderBundleMerge(result, cfg, theme)
+
+	// Then
+	wantHint := "\nHint: Run nitpicking workspace doctor to inspect post-merge anomalies.\n"
+	if !strings.Contains(output, wantHint) {
+		t.Errorf("expected workspace doctor hint %q in output, got:\n%s", wantHint, output)
+	}
+	if !strings.Contains(output, "[MERGED]") {
+		t.Errorf("expected [MERGED] banner in output, got:\n%s", output)
+	}
+}
+
+func TestRenderBundleMerge_DryRunWithAnomalies_ShowsWorkspaceDoctorHint(t *testing.T) {
+	t.Parallel()
+
+	// Given
+	result := core.BundleMergeResult{
+		InputPath:     "peer.npb",
+		WorkspacePath: "/tmp/example/.np",
+		DryRun:        true,
+		Report: core.MergeReport{
+			AddedCount:     2,
+			AlreadyPresent: 6,
+			LocalOnlyCount: 1,
+			TicketsChanged: 1,
+			Anomalies: []core.StructuralAnomaly{
+				{
+					CheckID:   "parent_cycle",
+					TicketIDs: []string{"AUTH-6c1y2z", "AUTH-6c1y3z"},
+				},
+			},
+		},
+	}
+	cfg := DisplayConfig{IsTTY: true, Color: false, Width: 80}
+	theme := NewTheme(false)
+
+	// When
+	output := RenderBundleMerge(result, cfg, theme)
+
+	// Then
+	wantHint := "\nHint: Run nitpicking workspace doctor to inspect post-merge anomalies.\n"
+	if !strings.Contains(output, wantHint) {
+		t.Errorf("expected workspace doctor hint %q in output, got:\n%s", wantHint, output)
+	}
+	if !strings.Contains(output, "[DRY RUN]") {
+		t.Errorf("expected [DRY RUN] banner in output, got:\n%s", output)
+	}
+}
+
+func TestRenderBundleMerge_NoAnomalies_OmitsWorkspaceDoctorHint(t *testing.T) {
+	t.Parallel()
+
+	// Given
+	result := core.BundleMergeResult{
+		InputPath:     "peer.npb",
+		WorkspacePath: "/tmp/example/.np",
+		DryRun:        false,
+		Report: core.MergeReport{
+			AddedCount:     4,
+			AlreadyPresent: 10,
+			LocalOnlyCount: 0,
+			TicketsChanged: 2,
+		},
+	}
+	cfg := DisplayConfig{IsTTY: true, Color: false, Width: 80}
+	theme := NewTheme(false)
+
+	// When
+	output := RenderBundleMerge(result, cfg, theme)
+
+	// Then
+	if strings.Contains(output, "Hint:") {
+		t.Errorf("expected merge output without anomalies to omit Hint line, got:\n%s", output)
+	}
+	if strings.Contains(output, "workspace doctor") {
+		t.Errorf("expected merge output without anomalies to omit workspace doctor hint, got:\n%s", output)
+	}
+}

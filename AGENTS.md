@@ -43,7 +43,8 @@ The repository combines the language-neutral component contracts under `specs/`,
 │   └── driving/                # Driving CLI adapters: nit/, nitpicking/ (with ui/), shared/
 ├── tests/                      # End-to-end verification suites
 │   └── blackbox/               # Compiled-binary blackbox tests (-tags blackbox)
-├── docs/                       # Non-normative design documentation
+├── docs/                       # Non-normative design documentation and guides
+│   ├── AGENT_HOOKS.md              # Opt-in guide to blocking nitpicking in coding agents
 │   ├── DESIGN.md                   # Implementation design for the Go stack
 │   └── NITPICKING_UI_DESIGN.html   # Terminal UI specification and style guide for nitpicking
 ├── formal/                     # Optional Lean 4 formal verification workspace (non-normative)

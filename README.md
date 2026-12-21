@@ -142,6 +142,12 @@ If the ready queue is empty, `nit claim next` exits with code `6` (`no_ready_tic
 
 For a working example of how this repository dogfoods Nitpicking — including our current ticket conventions, agent workflow, and an inspectable CRDT bundle of this project's own backlog — see [`.nitpicking/README.md`](./.nitpicking/README.md).
 
+### Optional: Keep Agents Away from `nitpicking`
+
+Agents should use `nit`, but nothing stops one from running `nitpicking` if it is installed on the same machine. If you want a guardrail, you can add a `PreToolUse` hook to your own agent configuration that denies `nitpicking` commands and leaves `nit` alone. [`docs/AGENT_HOOKS.md`](./docs/AGENT_HOOKS.md) has a script to copy and the configuration for Claude Code, Codex, and Antigravity.
+
+These hooks are strictly opt-in: Nitpicking does not install or manage them. They catch accidental use, but they are not a sandbox.
+
 
 ## Core Design Principles
 
@@ -175,7 +181,8 @@ For a working example of how this repository dogfoods Nitpicking — including o
 ├── cmd/                        # Executable entry points (nitpicking and nit)
 ├── internal/                   # Pure-Go Ports and Adapters core, CRDT, CBOR bundle codec, adapters, and UI
 ├── tests/                      # Compiled-binary blackbox test suite
-├── docs/                       # Non-normative design documentation
+├── docs/                       # Non-normative design documentation and guides
+│   ├── AGENT_HOOKS.md              # Opt-in guide to blocking nitpicking in coding agents
 │   ├── DESIGN.md                   # Implementation design for the Go stack
 │   └── NITPICKING_UI_DESIGN.html   # Terminal UI specification and style guide for nitpicking
 ├── formal/                     # Optional Lean 4 formal verification workspace (non-normative)

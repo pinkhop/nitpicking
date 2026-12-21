@@ -14,7 +14,7 @@ This document instructs implementers of the Go stack that conforms to the specif
     - Interactive forms and terminal styling (`nitpicking`): [`charm.land/huh/v2`](https://pkg.go.dev/charm.land/huh/v2) and [`charm.land/lipgloss/v2`](https://pkg.go.dev/charm.land/lipgloss/v2).
     - GFM Markdown parsing (`nitpicking`): [`github.com/yuin/goldmark`](https://pkg.go.dev/github.com/yuin/goldmark) with its GFM extension, parsed to an AST and walked by a lightweight custom TTY renderer.
     - `bundle-format/v1` CBOR: a hand-rolled, minimal pure-Go Core Deterministic CBOR Sequence encoder and decoder implementing the exact wire subset in [`specs/bundle-format/v1/SPEC.md`](../specs/bundle-format/v1/SPEC.md) (enforcing `NPB1-HDR-002` `unsupported_version` precedence, Core Deterministic rules, closed integer maps, and RFC 9839 Unicode Assignables).
-- **Versioning and Provenance:** The initial CLI version is `0.5.0` (defined as a Go constant rather than injected via `-ldflags -X`), reporting `spec_version` `1.0.0` and `bundle_versions` `[1]` (`NP-CMD-VERSION-001`, `NP-FLAGS-010`). Compile with `-buildvcs=true` and read commit and dirty-tree provenance at run time via `runtime/debug.ReadBuildInfo()`.
+- **Versioning and Provenance:** Define the CLI release version as a Go constant in `internal/core/version.go` (rather than injecting it via `-ldflags -X`), and expose it through the `version` command alongside `spec_version` `1.0.0` and `bundle_versions` `[1]` (`NP-CMD-VERSION-001`, `NP-FLAGS-010`). Compile with `-buildvcs=true` and read commit and dirty-tree provenance at run time via `runtime/debug.ReadBuildInfo()`.
 
 
 ## Storage

@@ -140,6 +140,8 @@ EOF
 
 If the ready queue is empty, `nit claim next` exits with code `6` (`no_ready_ticket`), emitting a structured JSON error envelope with `category` and `reason` codes so scripts and agents can distinguish an idle queue cleanly from a missing workspace (exit `3`, `not_found`) or a claim conflict (exit `4`, `claim_conflict`). If an agent ever abandons a session without releasing its claim, you can inspect active claims with `nitpicking claim list` and clear the stuck lock with `nitpicking claim break <ticket_id>`.
 
+For a working example of how this repository dogfoods Nitpicking — including our current ticket conventions, agent workflow, and an inspectable CRDT bundle of this project's own backlog — see [`.nitpicking/README.md`](./.nitpicking/README.md).
+
 
 ## Core Design Principles
 
@@ -156,6 +158,11 @@ If the ready queue is empty, `nit claim next` exits with code `6` (`no_ready_tic
 ```text
 .
 ├── .editorconfig               # Cross-editor formatting rules
+├── .nitpicking/                # Dogfooded backlog bundle (NP.npb) and project conventions
+│   ├── README.md               # Guide to the bundle snapshot and published conventions
+│   ├── NP.npb                  # Portable CRDT bundle snapshot of this repository's backlog
+│   ├── TICKET_CONVENTIONS.md  # Current ticket authoring, labeling, and hygiene conventions
+│   └── WORKFLOW.md             # Current agent ticket-execution workflow
 ├── _typos.toml                 # Project-specific typos spell-check ignores
 ├── AGENTS.md                   # Coding-agent orientation and domain invariants
 ├── LICENSE                     # MIT License
@@ -187,7 +194,7 @@ If the ready queue is empty, `nit claim next` exits with code `6` (`no_ready_tic
 
 The `bundle-format/v1` specification package ([`specs/bundle-format/v1/`](./specs/bundle-format/v1/)) and the CLI specification package ([`specs/cli/`](./specs/cli/SPEC.md) and [`specs/EXAMPLES.md`](./specs/EXAMPLES.md)) are published at version `1.0.0` in Approved status under [`specs/`](./specs/). Both `nitpicking` and `nit` are implemented in pure Go (`CGO_ENABLED=0`, CLI version `0.5.0`, reporting `spec_version` `1.0.0` and `bundle_versions` `[1]`) at the repository root using Ports and Adapters — sharing one domain core, Causal Tree CRDT engine, Core Deterministic CBOR Sequence bundle codec, and SQLite storage adapter (WAL mode, FTS5 search indexes, SHA3-256 claim-token digests, and three-level HMAC-SHA3-256 tamper detection) as described in [`docs/DESIGN.md`](./docs/DESIGN.md) and [`docs/NITPICKING_UI_DESIGN.html`](./docs/NITPICKING_UI_DESIGN.html) (both non-normative relative to `specs/`).
 
-Start with [`specs/README.md`](./specs/README.md) for the specification index, [`specs/bundle-format/CRDT-GUIDE.md`](./specs/bundle-format/CRDT-GUIDE.md) for an illustrated walkthrough of the Causal Tree CRDT, or [`formal/THEOREMS.md`](./formal/THEOREMS.md) for the Lean 4 formal verification guide and theorem catalog.
+Start with [`specs/README.md`](./specs/README.md) for the specification index, [`specs/bundle-format/CRDT-GUIDE.md`](./specs/bundle-format/CRDT-GUIDE.md) for an illustrated walkthrough of the Causal Tree CRDT, [`formal/THEOREMS.md`](./formal/THEOREMS.md) for the Lean 4 formal verification guide and theorem catalog, or [`.nitpicking/README.md`](./.nitpicking/README.md) to explore this project's own backlog bundle and workflow conventions.
 
 
 ## License

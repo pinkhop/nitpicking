@@ -23,6 +23,16 @@
 CHANGELOG* merge=union
 
 ################################################################################
+# BINARY
+
+# Binary files tracked directly in Git (rather than via Git LFS) so any clone
+# can read them without git-lfs while preventing line-ending conversion, text
+# diffs, and text merges. Keep entries alphabetical.
+
+# Nitpicking issue tracker CRDT bundle snapshot (https://github.com/pinkhop/nitpicking)
+*.npb binary
+
+################################################################################
 # GIT-LFS
 
 # All binary files should be stored using git's Large File Storage technique,

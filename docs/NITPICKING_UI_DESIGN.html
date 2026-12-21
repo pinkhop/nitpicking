@@ -1156,11 +1156,18 @@
         <div class="pattern">
           <div class="pattern-head">
             <h3>Variant: Ready Leaf Ticket with <code>--include-comments</code></h3>
-            <span class="lineage">Shows <code>Ready: ✓ yes</code>, <code>Claimed: no</code>, <code>children: 0</code>, and full comment bodies</span>
+            <span class="lineage">Shows <code>Ready: ✓ yes</code>, <code>Claimed: no</code>, <code>children: 0</code>, and flush-left open-right comment rails</span>
           </div>
           <p>
-            When a ticket is ready and unclaimed, <code>Ready:</code> displays <code>✓ yes</code> in green and <code>Claimed:</code> displays <code>no</code> in dim text (preserving <code>child_count</code> as <code>children: 0</code> under <code>Relationships</code>). Passing <code>--include-comments</code> renders each comment's 2-space-indented body directly below its metadata header and omits the <code>--include-comments</code> hint.
+            When a ticket is ready and unclaimed, <code>Ready:</code> displays <code>✓ yes</code> in green and <code>Claimed:</code> displays <code>no</code> in dim text (preserving <code>child_count</code> as <code>children: 0</code> under <code>Relationships</code>). Passing <code>--include-comments</code> omits the <code>--include-comments</code> hint and delineates each comment with a flush-left, column-0 open-right rail so multi-paragraph Markdown bodies stay aligned on the column-2 prose axis shared by <code>Description</code>, <code>Acceptance Criteria</code>, and <code>Relationships</code>:
           </p>
+          <ul>
+            <li>Emit <strong>one blank line</strong> after the unchanged <code>Comments (&lt;N&gt;) ───…</code> header before the first comment, and <strong>one blank line</strong> between consecutive comments.</li>
+            <li>Start each comment at column 0 with a rounded elbow and author-first attribution (matching <code>comment show</code> and <code>comment search</code>, while preserving canonical <code>CommentID</code> per <code>NPB1-TYPE-004</code> / <code>NP-NITPICKING-006</code>): <code>╭─ &lt;author&gt; · &lt;timestamp&gt; · &lt;comment_id&gt;</code> (dim <code>╭─</code>, bold white <code>&lt;author&gt;</code>, dim <code>· &lt;timestamp&gt; · &lt;comment_id&gt;</code>).</li>
+            <li>When a comment has non-empty <code>possibly_diverged_slots</code>, render <code>│ possibly diverged: &lt;slots&gt;</code> directly beneath the <code>╭─</code> header at column 0 (dim <code>│</code>, yellow <code>possibly diverged:</code>).</li>
+            <li>Always emit <strong>one bare dim <code>│</code> spacer line</strong> (with no trailing space) between the comment metadata (<code>╭─ …</code>, or <code>│ possibly diverged: …</code> when present) and the first line of the comment body.</li>
+            <li>Render the comment body behind the dim column-0 left rail (<code>│ </code> prefix on content lines, bare <code>│</code> with no trailing space on blank paragraph lines) with no right border. <code>NO_COLOR</code> / plain output preserves the exact <code>╭─</code> / <code>│</code> structure without ANSI escapes, and piped non-TTY bodies remain unwrapped behind the rail.</li>
+          </ul>
           <div class="term-wrap"><div class="term-frame">
             <div class="term-bar"><span><span class="term-dots"><i></i><i></i><i></i></span>TTY · 80 columns</span><span><code>nitpicking ticket show AUTH-6m3n8p --include-comments</code></span></div>
             <pre class="term-ruler">12345678901234567890123456789012345678901234567890123456789012345678901234567890</pre>
@@ -1180,9 +1187,25 @@
 <span class="c-white b">Relationships</span> <span class="c-dim">──────────────────────────────────────────────────────────────────</span>
   <span class="c-dim">children:</span>  <span class="c-dim">0</span>
 
-<span class="c-white b">Comments (1)</span> <span class="c-dim">───────────────────────────────────────────────────────────────────</span>
-  <span class="c-dim">AUTH-6m3n8p-c3x8y1z</span>  <span class="c-white b">bob</span> <span class="c-dim">· 2026-12-05 18:04:11Z</span>
-  Verified clock skew boundary tests across +/-30s drift at 00:00:00Z.</pre>
+<span class="c-white b">Comments (3)</span> <span class="c-dim">───────────────────────────────────────────────────────────────────</span>
+
+<span class="c-dim">╭─</span> <span class="c-white b">bob</span> <span class="c-dim">· 2026-12-05 18:04:11Z · AUTH-6m3n8p-c3x8y1z</span>
+<span class="c-dim">│</span>
+<span class="c-dim">│</span> Verified clock skew boundary tests across +/-30s drift at 00:00:00Z.
+<span class="c-dim">│</span>
+<span class="c-dim">│</span> <span class="c-white b">Coverage Notes</span>
+<span class="c-dim">│</span>
+<span class="c-dim">│</span> - Covered exact -30s, +30s, and +/-31s rejection edges with fake clock.
+<span class="c-dim">│</span> - Verified zero wall-clock sleeps in the unit suite.
+
+<span class="c-dim">╭─</span> <span class="c-white b">brisk-heron-6cee3ef7</span> <span class="c-dim">· 2026-12-06 16:45:12Z · AUTH-6m3n8p-c9a4k7m</span>
+<span class="c-dim">│</span> <span class="c-yellow">possibly diverged:</span> description, acceptance_criteria
+<span class="c-dim">│</span>
+<span class="c-dim">│</span> Re-ran the boundary matrix after the tolerance window update; all pass.
+
+<span class="c-dim">╭─</span> <span class="c-white b">alice</span> <span class="c-dim">· 2026-12-07 10:12:33Z · AUTH-6m3n8p-c2p9v4q</span>
+<span class="c-dim">│</span>
+<span class="c-dim">│</span> Looks solid; ready to merge once CI is green.</pre>
           </div></div>
         </div>
       </section>

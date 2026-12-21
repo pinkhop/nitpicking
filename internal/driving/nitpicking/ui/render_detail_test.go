@@ -1,0 +1,279 @@
+package ui_test
+
+import (
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/google/go-cmp/cmp"
+
+	"github.com/pinkhop/nitpicking/internal/core"
+	"github.com/pinkhop/nitpicking/internal/crdt"
+	"github.com/pinkhop/nitpicking/internal/driving/nitpicking/ui"
+)
+
+func sampleTicketWithComments() (*core.TicketView, time.Time) {
+	now := time.Date(2026, 12, 15, 12, 0, 0, 0, time.UTC)
+	createdMS := time.Date(2026, 12, 1, 14, 22, 5, 0, time.UTC).UnixMilli()
+	c1MS := time.Date(2026, 12, 2, 9, 15, 0, 0, time.UTC).UnixMilli()
+	c2MS := time.Date(2026, 12, 6, 16, 45, 12, 0, time.UTC).UnixMilli()
+	c3MS := time.Date(2026, 12, 7, 10, 12, 33, 0, time.UTC).UnixMilli()
+
+	tv := &core.TicketView{
+		TicketID:    "AUTH-4c5d6e",
+		Title:       "Rotate signing keys without dropping sessions",
+		Priority:    crdt.PriorityP1,
+		State:       crdt.StateOpen,
+		Author:      "alice",
+		CreatedAtMS: createdMS,
+		Ready:       true,
+		ChildCount:  0,
+		Comments: []core.CommentView{
+			{
+				CommentID:   "AUTH-4c5d6e-c7k2m9p",
+				Author:      "alice",
+				CreatedAtMS: c1MS,
+				Body: strings.Join([]string{
+					"Confirmed with ops that the rotation window should default to 24 hours.",
+					"",
+					"## Rollout Notes",
+					"",
+					"- Rotate staging keys first and monitor JWT verification errors.",
+					"- Keep the retiring key active for one full TTL window.",
+				}, "\n"),
+			},
+			{
+				CommentID:             "AUTH-4c5d6e-c9a4k7m",
+				Author:                "brisk-heron-6cee3ef7",
+				CreatedAtMS:           c2MS,
+				PossiblyDivergedSlots: []string{"description", "acceptance_criteria"},
+				Body:                  "Dual-key verification is live on staging.",
+			},
+			{
+				CommentID:   "AUTH-4c5d6e-c2p9v4q",
+				Author:      "bob",
+				CreatedAtMS: c3MS,
+				Body:        "Approved for production rollout; proceed once CI is green.",
+			},
+		},
+	}
+	return tv, now
+}
+
+func commentsSection(t *testing.T, rendered string) string {
+	t.Helper()
+	idx := strings.Index(rendered, "Comments (")
+	if idx < 0 {
+		t.Fatalf("expected Comments section in output:\n%s", rendered)
+	}
+	return rendered[idx:]
+}
+
+func TestRenderTicketShow_IncludeComments_OpenRightRailPlain(t *testing.T) {
+	t.Parallel()
+
+	// Given
+	tv, now := sampleTicketWithComments()
+	cfg := ui.DisplayConfig{IsTTY: true, Color: false, Width: 80}
+	theme := ui.NewTheme(false)
+
+	// When
+	got := ui.RenderTicketShow(tv, true, now, cfg, theme)
+
+	// Then
+	if strings.Contains(got, "\x1b[") {
+		t.Fatalf("expected no ANSI escape sequences in NO_COLOR output, got:\n%q", got)
+	}
+	if strings.Contains(got, "Hint: Pass --include-comments") {
+		t.Fatalf("expected --include-comments hint to be omitted when comments are included, got:\n%s", got)
+	}
+
+	wantComments := strings.Join([]string{
+		"Comments (3) ───────────────────────────────────────────────────────────────────",
+		"",
+		"╭─ alice · 2026-12-02 09:15:00Z · AUTH-4c5d6e-c7k2m9p",
+		"│",
+		"│ Confirmed with ops that the rotation window should default to 24 hours.",
+		"│",
+		"│ Rollout Notes",
+		"│",
+		"│ - Rotate staging keys first and monitor JWT verification errors.",
+		"│ - Keep the retiring key active for one full TTL window.",
+		"",
+		"╭─ brisk-heron-6cee3ef7 · 2026-12-06 16:45:12Z · AUTH-4c5d6e-c9a4k7m",
+		"│ possibly diverged: description, acceptance_criteria",
+		"│",
+		"│ Dual-key verification is live on staging.",
+		"",
+		"╭─ bob · 2026-12-07 10:12:33Z · AUTH-4c5d6e-c2p9v4q",
+		"│",
+		"│ Approved for production rollout; proceed once CI is green.",
+		"",
+	}, "\n")
+
+	if diff := cmp.Diff(wantComments, commentsSection(t, got)); diff != "" {
+		t.Fatalf("comments section mismatch (-want +got):\n%s", diff)
+	}
+}
+
+func TestRenderTicketShow_IncludeComments_ColorStyling(t *testing.T) {
+	t.Parallel()
+
+	// Given
+	tv, now := sampleTicketWithComments()
+	// 74-character line: fits in 80 columns behind 2-col "│ " prefix without wrapping.
+	line74 := "Confirming that a seventy-four character line stays unwrapped in color TTY"
+	tv.Comments[2].Body = line74
+	cfg := ui.DisplayConfig{IsTTY: true, Color: true, Width: 80}
+	theme := ui.NewTheme(true)
+
+	// When
+	got := ui.RenderTicketShow(tv, true, now, cfg, theme)
+
+	// Then
+	if !strings.Contains(got, "\x1b[") {
+		t.Fatalf("expected ANSI escape sequences when color is enabled, got:\n%q", got)
+	}
+
+	dimElbow := theme.S(theme.Dim, "╭─")
+	dimRail := theme.S(theme.Dim, "│")
+	authorStyled := theme.S(theme.WhiteBold, "brisk-heron-6cee3ef7")
+	metaStyled := theme.S(theme.Dim, "· 2026-12-06 16:45:12Z · AUTH-4c5d6e-c9a4k7m")
+	wantHeader := dimElbow + " " + authorStyled + " " + metaStyled
+	wantAdvisory := dimRail + " " + theme.S(theme.Yellow, "possibly diverged:") + " description, acceptance_criteria"
+	wantSpacer := "\n" + dimRail + "\n"
+	wantBody := dimRail + " Dual-key verification is live on staging."
+	wantUnwrapped74 := dimRail + " " + line74 + "\n"
+
+	for _, want := range []string{wantHeader, wantAdvisory, wantSpacer, wantBody, wantUnwrapped74} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("expected styled fragment %q in output:\n%q", want, got)
+		}
+	}
+}
+
+func TestRenderTicketShow_IncludeComments_CodeBlockBlankLineHasNoTrailingSpaces(t *testing.T) {
+	t.Parallel()
+
+	// Given
+	now := time.Date(2026, 12, 15, 12, 0, 0, 0, time.UTC)
+	createdMS := time.Date(2026, 12, 2, 9, 15, 0, 0, time.UTC).UnixMilli()
+	tv := &core.TicketView{
+		TicketID:    "AUTH-4c5d6e",
+		Title:       "Code block blank line test",
+		Priority:    crdt.PriorityP2,
+		State:       crdt.StateOpen,
+		Author:      "alice",
+		CreatedAtMS: createdMS,
+		Ready:       true,
+		Comments: []core.CommentView{
+			{
+				CommentID:   "AUTH-4c5d6e-c7k2m9p",
+				Author:      "alice",
+				CreatedAtMS: createdMS,
+				Body:        "```go\nfunc a() {}\n\nfunc b() {}\n```",
+			},
+		},
+	}
+	cfg := ui.DisplayConfig{IsTTY: true, Color: false, Width: 80}
+	theme := ui.NewTheme(false)
+
+	// When
+	got := ui.RenderTicketShow(tv, true, now, cfg, theme)
+
+	// Then
+	wantComments := strings.Join([]string{
+		"Comments (1) ───────────────────────────────────────────────────────────────────",
+		"",
+		"╭─ alice · 2026-12-02 09:15:00Z · AUTH-4c5d6e-c7k2m9p",
+		"│",
+		"│   func a() {}",
+		"│",
+		"│   func b() {}",
+		"",
+	}, "\n")
+
+	if diff := cmp.Diff(wantComments, commentsSection(t, got)); diff != "" {
+		t.Fatalf("code block comments section mismatch (-want +got):\n%s", diff)
+	}
+}
+
+func TestRenderTicketShow_IncludeComments_PipedNonTTYUnwrappedBehindRail(t *testing.T) {
+	t.Parallel()
+
+	// Given
+	now := time.Date(2026, 12, 15, 12, 0, 0, 0, time.UTC)
+	createdMS := time.Date(2026, 12, 2, 9, 15, 0, 0, time.UTC).UnixMilli()
+	longLine := "This is a deliberately long single line in a piped comment body that exceeds eighty and even ninety-six columns without wrapping."
+	tv := &core.TicketView{
+		TicketID:    "AUTH-4c5d6e",
+		Title:       "Piped comment test",
+		Priority:    crdt.PriorityP2,
+		State:       crdt.StateOpen,
+		Author:      "alice",
+		CreatedAtMS: createdMS,
+		Ready:       true,
+		Comments: []core.CommentView{
+			{
+				CommentID:   "AUTH-4c5d6e-c7k2m9p",
+				Author:      "alice",
+				CreatedAtMS: createdMS,
+				Body:        longLine + "\n\nSecond paragraph.",
+			},
+		},
+	}
+	cfg := ui.DisplayConfig{IsTTY: false, Color: false, Width: 40}
+	theme := ui.NewTheme(false)
+
+	// When
+	got := ui.RenderTicketShow(tv, true, now, cfg, theme)
+
+	// Then
+	wantComments := strings.Join([]string{
+		"Comments (1) ───────────────────────────",
+		"",
+		"╭─ alice · 2026-12-02 09:15:00Z · AUTH-4c5d6e-c7k2m9p",
+		"│",
+		"│ " + longLine,
+		"│",
+		"│ Second paragraph.",
+		"",
+	}, "\n")
+
+	if diff := cmp.Diff(wantComments, commentsSection(t, got)); diff != "" {
+		t.Fatalf("piped comments section mismatch (-want +got):\n%s", diff)
+	}
+}
+
+func TestRenderTicketShow_SummaryMode_Unchanged(t *testing.T) {
+	t.Parallel()
+
+	// Given
+	tv, now := sampleTicketWithComments()
+	cfg := ui.DisplayConfig{IsTTY: true, Color: false, Width: 80}
+	theme := ui.NewTheme(false)
+
+	// When
+	got := ui.RenderTicketShow(tv, false, now, cfg, theme)
+
+	// Then
+	wantComments := strings.Join([]string{
+		"Comments (3) ───────────────────────────────────────────────────────────────────",
+		"  AUTH-4c5d6e-c7k2m9p  alice · 2026-12-02 09:15:00Z",
+		"  AUTH-4c5d6e-c9a4k7m  brisk-heron-6cee3ef7 · 2026-12-06 16:45:12Z",
+		"  possibly diverged: description, acceptance_criteria",
+		"  AUTH-4c5d6e-c2p9v4q  bob · 2026-12-07 10:12:33Z",
+		"Hint: Pass --include-comments to display full comment bodies.",
+		"",
+	}, "\n")
+
+	if diff := cmp.Diff(wantComments, commentsSection(t, got)); diff != "" {
+		t.Fatalf("summary comments section mismatch (-want +got):\n%s", diff)
+	}
+	if strings.Contains(got, "╭─") {
+		t.Fatalf("expected no rail elbow in summary mode, got:\n%s", got)
+	}
+	if strings.Contains(got, "Confirmed with ops") {
+		t.Fatalf("expected comment bodies omitted in summary mode, got:\n%s", got)
+	}
+}

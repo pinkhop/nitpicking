@@ -5,6 +5,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"charm.land/lipgloss/v2"
 	"github.com/yuin/goldmark"
 	"github.com/yuin/goldmark/ast"
 	"github.com/yuin/goldmark/extension"
@@ -40,7 +41,7 @@ func RenderMarkdown(src string, cfg DisplayConfig, theme Theme, basePrefix, blan
 	doc := md.Parser().Parse(text.NewReader(srcBytes))
 
 	wrapWidth := max(40, min(cfg.Width, 96))
-	contentWidth := max(20, wrapWidth-utf8.RuneCountInString(basePrefix))
+	contentWidth := max(20, wrapWidth-lipgloss.Width(basePrefix))
 
 	r := &mdTTYRenderer{
 		src:          srcBytes,
@@ -130,6 +131,14 @@ func (r *mdTTYRenderer) renderCodeLines(lines *text.Segments, indent string) {
 	for i := range lines.Len() {
 		seg := lines.At(i)
 		line := strings.TrimRight(string(seg.Value(r.src)), "\r\n")
+		if line == "" {
+			if indent == "" {
+				r.writeBlank()
+			} else {
+				r.writeLine(strings.TrimRight(indent, " "), "")
+			}
+			continue
+		}
 		r.writeLine(indent+"  ", r.theme.S(r.theme.CodeMD, line))
 	}
 }

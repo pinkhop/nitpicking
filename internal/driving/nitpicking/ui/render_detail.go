@@ -105,22 +105,34 @@ func RenderTicketShow(tv *core.TicketView, includeComments bool, now time.Time, 
 	if len(tv.Comments) > 0 {
 		sb.WriteByte('\n')
 		sb.WriteString(theme.SectionHeader(fmt.Sprintf("Comments (%d)", len(tv.Comments)), ruleW) + "\n")
-		for i, c := range tv.Comments {
-			if i > 0 && includeComments {
+		if includeComments {
+			rail := theme.S(theme.Dim, "│")
+			elbow := theme.S(theme.Dim, "╭─")
+			for _, c := range tv.Comments {
 				sb.WriteByte('\n')
+				fmt.Fprintf(&sb, "%s %s %s\n",
+					elbow,
+					theme.S(theme.WhiteBold, c.Author),
+					theme.S(theme.Dim, fmt.Sprintf("· %s · %s", formatUTCSecond(c.CreatedAtMS), c.CommentID)))
+				if len(c.PossiblyDivergedSlots) > 0 {
+					fmt.Fprintf(&sb, "%s %s %s\n",
+						rail,
+						theme.S(theme.Yellow, "possibly diverged:"),
+						strings.Join(c.PossiblyDivergedSlots, ", "))
+				}
+				sb.WriteString(rail + "\n")
+				sb.WriteString(RenderMarkdown(c.Body, cfg, theme, rail+" ", rail))
 			}
-			fmt.Fprintf(&sb, "  %s  %s %s\n",
-				theme.S(theme.Dim, c.CommentID),
-				theme.S(theme.WhiteBold, c.Author),
-				theme.S(theme.Dim, "· "+formatUTCSecond(c.CreatedAtMS)))
-			if len(c.PossiblyDivergedSlots) > 0 {
-				fmt.Fprintf(&sb, "  %s %s\n", theme.S(theme.Yellow, "possibly diverged:"), strings.Join(c.PossiblyDivergedSlots, ", "))
+		} else {
+			for _, c := range tv.Comments {
+				fmt.Fprintf(&sb, "  %s  %s %s\n",
+					theme.S(theme.Dim, c.CommentID),
+					theme.S(theme.WhiteBold, c.Author),
+					theme.S(theme.Dim, "· "+formatUTCSecond(c.CreatedAtMS)))
+				if len(c.PossiblyDivergedSlots) > 0 {
+					fmt.Fprintf(&sb, "  %s %s\n", theme.S(theme.Yellow, "possibly diverged:"), strings.Join(c.PossiblyDivergedSlots, ", "))
+				}
 			}
-			if includeComments {
-				sb.WriteString(RenderMarkdown(c.Body, cfg, theme, "  ", ""))
-			}
-		}
-		if !includeComments {
 			sb.WriteString(theme.S(theme.Dim, "Hint: Pass --include-comments to display full comment bodies.") + "\n")
 		}
 	}

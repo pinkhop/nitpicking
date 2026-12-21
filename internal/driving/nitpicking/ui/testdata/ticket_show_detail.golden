@@ -18,6 +18,8 @@ Relationships ──────────────────────
   blocked_by:  APP-999999
 
 Comments (1) ───────────────────────────────────────────────────────────────────
-  APP-111111-c000001  alice · 2026-12-15 11:30:00Z
-  possibly diverged: title
-  Initial note.
+
+╭─ alice · 2026-12-15 11:30:00Z · APP-111111-c000001
+│ possibly diverged: title
+│
+│ Initial note.

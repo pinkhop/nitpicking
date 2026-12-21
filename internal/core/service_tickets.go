@@ -286,7 +286,11 @@ func (s *Service) TicketUpdate(ctx context.Context, req TicketUpdateRequest) (Ti
 	var newParent *string
 	if req.ParentSet && req.Parent != nil {
 		if *req.Parent == "" {
-			return TicketUpdateResult{}, NewError(CategoryValidationError, "invalid_value", "Invalid parent", "parent cannot be empty string; use null or --clear-parent")
+			detail := "parent cannot be empty string; pass null to clear parent"
+			if req.Shared.Mode == ModeNitpicking {
+				detail = "parent cannot be empty string; use --clear-parent"
+			}
+			return TicketUpdateResult{}, NewError(CategoryValidationError, "invalid_value", "Invalid parent", detail)
 		}
 		pPref, pNorm, err := ParseTicketID(*req.Parent)
 		if err != nil {

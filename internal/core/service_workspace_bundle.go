@@ -130,6 +130,10 @@ func (s *Service) WorkspaceDoctor(ctx context.Context, shared SharedOptions) (Do
 		if unreadableErr.Kind == StorageLockTimeout {
 			return DoctorReport{}, TranslateStorageErrorForMode(unreadableErr, shared.Mode)
 		}
+		remediation := "Workspace storage cannot be opened or repaired via nit; ensure a valid .np/ workspace exists or escalate to a human operator."
+		if shared.Mode == ModeNitpicking {
+			remediation = "Ensure a valid .np/ workspace exists or restore from a known good bundle."
+		}
 		return DoctorReport{
 			WorkspacePath: targetPath,
 			Healthy:       false,
@@ -140,7 +144,7 @@ func (s *Service) WorkspaceDoctor(ctx context.Context, shared SharedOptions) (Do
 				TicketIDs:    []string{},
 				Message:      unreadableErr.Error(),
 				WhyItMatters: "Workspace storage cannot be opened or verified.",
-				Remediation:  "Ensure a valid .np/ workspace exists or restore from a known good bundle.",
+				Remediation:  remediation,
 				Fixable:      false,
 			}},
 		}, nil
@@ -154,6 +158,10 @@ func (s *Service) WorkspaceDoctor(ctx context.Context, shared SharedOptions) (Do
 		if integrity.OpenError.Kind == StorageLockTimeout {
 			return DoctorReport{}, TranslateStorageErrorForMode(integrity.OpenError, shared.Mode)
 		}
+		remediation := "Workspace storage cannot be opened or repaired via nit; escalate to a human operator."
+		if shared.Mode == ModeNitpicking {
+			remediation = "Restore from a valid bundle or re-initialize the workspace."
+		}
 		return DoctorReport{
 			WorkspacePath: targetPath,
 			Healthy:       false,
@@ -164,7 +172,7 @@ func (s *Service) WorkspaceDoctor(ctx context.Context, shared SharedOptions) (Do
 				TicketIDs:    []string{},
 				Message:      integrity.OpenError.Error(),
 				WhyItMatters: "Workspace storage cannot be opened or verified.",
-				Remediation:  "Restore from a valid bundle or re-initialize the workspace.",
+				Remediation:  remediation,
 				Fixable:      false,
 			}},
 		}, nil
@@ -193,6 +201,10 @@ func (s *Service) WorkspaceDoctor(ctx context.Context, shared SharedOptions) (Do
 
 	var findings []DoctorFinding
 	for _, tf := range integrity.TableFailures {
+		remediation := "Workspace storage integrity cannot be repaired via nit; escalate to a human operator."
+		if shared.Mode == ModeNitpicking {
+			remediation = "Restore from a known good bundle or inspect storage integrity."
+		}
 		findings = append(findings, DoctorFinding{
 			CheckID:      "workspace_integrity",
 			Category:     "integrity",
@@ -200,7 +212,7 @@ func (s *Service) WorkspaceDoctor(ctx context.Context, shared SharedOptions) (Do
 			TicketIDs:    []string{},
 			Message:      fmt.Sprintf("table %s failed integrity verification (%d failing row(s), %d failing bucket(s))", tf.TableName, tf.FailingRows, tf.FailingBuckets),
 			WhyItMatters: "Out-of-band modification or corruption was detected in workspace storage.",
-			Remediation:  "Restore from a known good bundle or inspect storage integrity.",
+			Remediation:  remediation,
 			Fixable:      false,
 		})
 	}

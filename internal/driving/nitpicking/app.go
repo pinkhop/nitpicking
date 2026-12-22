@@ -25,7 +25,7 @@ func Run(
 	args []string,
 ) int {
 	cfg := ui.ResolveDisplayConfig(streams, env)
-	theme := ui.NewTheme(cfg.Color)
+	theme := ui.NewThemeForConfig(cfg)
 	formatErr := func(ce *core.Error) []byte {
 		return []byte(ui.RenderError(ce, cfg))
 	}

@@ -10,7 +10,7 @@ Description ──────────────────────�
   Check flags and exit codes.
 
 Acceptance Criteria ────────────────────────────────────────────────────────────
-  - All commands covered
+  • All commands covered
 
 Relationships ──────────────────────────────────────────────────────────────────
   parent:      APP-000000

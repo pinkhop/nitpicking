@@ -205,6 +205,44 @@ func TestUI_GoldenTablesAndDetailViews(t *testing.T) {
 		// Then
 		checkGolden(t, "bundle_compare_detail.golden", got)
 	})
+
+	t.Run("markdown codex layout", func(t *testing.T) {
+		t.Parallel()
+
+		// Given
+		src := strings.Join([]string{
+			"Nitpicking Overview",
+			"===================",
+			"",
+			"Local-first issue tracking with `CRDT` merges, **bold emphasis**, *italic prose*, and ~~old caps~~ removed. See [spec](https://example.com/spec) and <ticket_id>.",
+			"",
+			"## Highlights",
+			"",
+			"- Full TTY width wrapping with exact hanging indentation across long bullet lines.",
+			"- Collision-free local claims with one-time `claim_token` secrets.",
+			"",
+			"1. Initialize `.np/` with `nitpicking workspace init APP`.",
+			"2. Claim ready leaf work with `nit claim next`.",
+			"",
+			"> Keep non-TTY piped output verbatim and unwrapped.",
+			"",
+			"```sh",
+			"make build && make test-all",
+			"```",
+			"",
+			"| Dimension | nitpicking | nit |",
+			"| --- | --- | --- |",
+			"| Audience | Human developers | Autonomous agents |",
+			"| Output | Styled TTY with `lipgloss/v2` and GFM Markdown | Strict RFC 8259 JSON on `stdout` and `stderr` |",
+			"",
+		}, "\n")
+
+		// When
+		got := ui.RenderMarkdown(src, cfg, theme, "  ", "")
+
+		// Then
+		checkGolden(t, "markdown_codex_layout.golden", got)
+	})
 }
 
 func TestRenderBundleCompare_RelationLines(t *testing.T) {

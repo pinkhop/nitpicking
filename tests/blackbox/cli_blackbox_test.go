@@ -760,3 +760,118 @@ func TestBlackbox_Nit_NP_NIT_011_EmptyParentAndCorruptDoctor(t *testing.T) {
 		}
 	})
 }
+
+func runCLIWithEnv(t *testing.T, bin, cwd, stdin string, extraEnv []string, args ...string) (code int, stdout, stderr string) {
+	t.Helper()
+	cmd := exec.CommandContext(t.Context(), bin, args...) // #nosec G204 -- test invokes built dist binaries
+	cmd.Dir = cwd
+	cmd.Env = append(os.Environ(), extraEnv...)
+	if stdin != "" {
+		cmd.Stdin = strings.NewReader(stdin)
+	}
+	var outBuf, errBuf bytes.Buffer
+	cmd.Stdout = &outBuf
+	cmd.Stderr = &errBuf
+	err := cmd.Run()
+	if err != nil {
+		var ee *exec.ExitError
+		if errors.As(err, &ee) {
+			code = ee.ExitCode()
+		} else {
+			t.Fatalf("exec %s %v: %v", bin, args, err)
+		}
+	}
+	return code, outBuf.String(), errBuf.String()
+}
+
+func TestBlackbox_NitpickingMarkdownRendering_PipedColorAndNoColor(t *testing.T) {
+	nitpickingBin := binPath(t, "nitpicking")
+	nitBin := binPath(t, "nit")
+
+	// Given: a workspace with a ticket containing rich GFM Markdown (headings, inline code, lists, table)
+	dir := t.TempDir()
+	if code, _, errOut := runCLI(t, nitpickingBin, dir, "", "workspace", "init", "APP"); code != 0 {
+		t.Fatalf("precondition failed: init: code=%d err=%q", code, errOut)
+	}
+	desc := strings.Join([]string{
+		"## Overview",
+		"",
+		"Use `claim_token` carefully with **bold** rules.",
+		"",
+		"- First bullet",
+		"- Second bullet",
+		"",
+		"| Criterion | Met? | Notes |",
+		"| --- | --- | --- |",
+		"| Wrap tables | Yes | Keeps compact columns narrow while wrapping long narrative notes cleanly across lines |",
+	}, "\n")
+	payload, err := json.Marshal(map[string]any{
+		"title":       "Markdown rendering test",
+		"priority":    "P2",
+		"description": desc,
+	})
+	if err != nil {
+		t.Fatalf("precondition failed: marshal payload: %v", err)
+	}
+	code, out, errOut := runCLI(t, nitBin, dir, string(payload), "ticket", "create", "--author", "agent-1")
+	if code != 0 {
+		t.Fatalf("precondition failed: create ticket: code=%d err=%q", code, errOut)
+	}
+	var created struct {
+		TicketID string `json:"ticket_id"`
+	}
+	if err := json.Unmarshal([]byte(out), &created); err != nil {
+		t.Fatalf("precondition failed: unmarshal ticket: %v", err)
+	}
+
+	t.Run("piped output keeps verbatim unwrapped Markdown without ANSI", func(t *testing.T) {
+		// When
+		code, out, errOut := runCLIWithEnv(t, nitpickingBin, dir, "", []string{"CLICOLOR_FORCE=0"}, "ticket", "show", created.TicketID)
+
+		// Then
+		if code != 0 || errOut != "" {
+			t.Fatalf("ticket show piped failed: code=%d err=%q", code, errOut)
+		}
+		if strings.Contains(out, "\x1b[") {
+			t.Fatalf("expected no ANSI codes in piped output, got:\n%q", out)
+		}
+		if !strings.Contains(out, "| Wrap tables | Yes | Keeps compact columns narrow while wrapping long narrative notes cleanly across lines |") {
+			t.Fatalf("expected verbatim unwrapped Markdown table when piped, got:\n%s", out)
+		}
+	})
+
+	t.Run("CLICOLOR_FORCE with xterm-256color renders Codex-style Markdown with 256-color accents", func(t *testing.T) {
+		// When
+		code, out, errOut := runCLIWithEnv(t, nitpickingBin, dir, "", []string{"CLICOLOR_FORCE=1", "TERM=xterm-256color", "NO_COLOR="}, "ticket", "show", created.TicketID)
+
+		// Then
+		if code != 0 || errOut != "" {
+			t.Fatalf("ticket show color failed: code=%d err=%q", code, errOut)
+		}
+		if !strings.Contains(out, "38;5;117") {
+			t.Fatalf("expected H2 Bright Sky 256-color escape, got:\n%q", out)
+		}
+		if !strings.Contains(out, "38;5;115") || strings.Contains(out, "`claim_token`") {
+			t.Fatalf("expected inline code styled with 115 and backticks stripped, got:\n%q", out)
+		}
+		if !strings.Contains(out, "• ") || !strings.Contains(out, "First bullet") || !strings.Contains(out, "━") {
+			t.Fatalf("expected bullet list and heavy table header rule, got:\n%s", out)
+		}
+	})
+
+	t.Run("NO_COLOR=1 overrides CLICOLOR_FORCE and keeps piped verbatim output", func(t *testing.T) {
+		// When
+		code, out, errOut := runCLIWithEnv(t, nitpickingBin, dir, "", []string{"CLICOLOR_FORCE=1", "NO_COLOR=1"}, "ticket", "show", created.TicketID)
+
+		// Then
+		if code != 0 || errOut != "" {
+			t.Fatalf("ticket show NO_COLOR failed: code=%d err=%q", code, errOut)
+		}
+		if strings.Contains(out, "\x1b[") {
+			t.Fatalf("expected no ANSI codes under NO_COLOR=1, got:\n%q", out)
+		}
+		if !strings.Contains(out, "`claim_token`") {
+			t.Fatalf("expected literal backticks retained under NO_COLOR=1, got:\n%s", out)
+		}
+	})
+}

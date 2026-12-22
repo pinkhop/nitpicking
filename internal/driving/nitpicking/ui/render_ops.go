@@ -496,10 +496,18 @@ func RenderBundleRestore(res core.BundleRestoreResult, theme Theme) string {
 	return sb.String()
 }
 
+type mergeReportRenderOptions struct {
+	includeTicketsChanged bool
+	includeDoctorHint     bool
+}
+
 // RenderBundleMerge / RenderBundleCombine
 func RenderBundleMerge(res core.BundleMergeResult, cfg DisplayConfig, theme Theme) string {
 	var sb strings.Builder
-	renderMergeReportBody(&sb, res.Report, res.InputPath, "workspace", cfg, theme)
+	renderMergeReportBody(&sb, res.Report, res.InputPath, "workspace", mergeReportRenderOptions{
+		includeTicketsChanged: true,
+		includeDoctorHint:     true,
+	}, cfg, theme)
 	if res.DryRun {
 		fmt.Fprintf(&sb, "%s %s\n", theme.S(theme.BannerDryRun, "[DRY RUN]"), theme.S(theme.Yellow, "No workspace state or local claims were modified."))
 	} else {
@@ -517,12 +525,15 @@ func RenderBundleCombine(res core.BundleCombineResult, cfg DisplayConfig, theme 
 		theme.S(theme.Dim, "Bundle version:"), res.BundleVersion,
 		theme.S(theme.Dim, "·"),
 		theme.S(theme.Dim, "Total operations:"), res.Report.TotalCombinedOps)
-	renderMergeReportBody(&sb, res.Report, "other inputs", res.FirstInput, cfg, theme)
+	renderMergeReportBody(&sb, res.Report, "other inputs", res.FirstInput, mergeReportRenderOptions{
+		includeTicketsChanged: false,
+		includeDoctorHint:     false,
+	}, cfg, theme)
 	fmt.Fprintf(&sb, "%s %s\n", theme.S(theme.BannerOK, "[COMBINED]"), theme.S(theme.Green, "Wrote "+res.OutputPath+"; no workspace was modified."))
 	return sb.String()
 }
 
-func renderMergeReportBody(sb *strings.Builder, rep core.MergeReport, incomingLabel, baseLabel string, cfg DisplayConfig, theme Theme) {
+func renderMergeReportBody(sb *strings.Builder, rep core.MergeReport, incomingLabel, baseLabel string, opts mergeReportRenderOptions, cfg DisplayConfig, theme Theme) {
 	ruleW := min(cfg.Width, 80)
 	if len(rep.Conflicts) > 0 {
 		sb.WriteString(theme.SectionHeader(fmt.Sprintf("Conflicts (%d)", len(rep.Conflicts)), ruleW) + "\n")
@@ -585,10 +596,15 @@ func renderMergeReportBody(sb *strings.Builder, rep core.MergeReport, incomingLa
 	fmt.Fprintf(sb, "  %s  added from %s\n", addedStr, incomingLabel)
 	fmt.Fprintf(sb, "  %5d  already in %s\n", rep.AlreadyPresent, baseLabel)
 	fmt.Fprintf(sb, "  %s\n", theme.S(theme.Dim, fmt.Sprintf("%5d  in %s only", rep.LocalOnlyCount, baseLabel)))
-	fmt.Fprintf(sb, "  %s\n", theme.S(theme.Dim, fmt.Sprintf("Tickets changed: %d  ·  Conflicts: %d  ·  Structural Anomalies: %d",
-		rep.TicketsChanged, len(rep.Conflicts), len(rep.Anomalies))))
-	if len(rep.Anomalies) > 0 {
-		sb.WriteString(theme.S(theme.Dim, "Hint: Run nitpicking workspace doctor to inspect post-merge anomalies.") + "\n")
+	countsSummary := fmt.Sprintf("Conflicts: %d  ·  Structural Anomalies: %d", len(rep.Conflicts), len(rep.Anomalies))
+	if opts.includeTicketsChanged {
+		countsSummary = fmt.Sprintf("Tickets changed: %d  ·  %s", rep.TicketsChanged, countsSummary)
+	}
+	// strings.Builder writes never fail; discard the returned byte count and error.
+	_, _ = fmt.Fprintf(sb, "  %s\n", theme.S(theme.Dim, countsSummary))
+	if opts.includeDoctorHint && len(rep.Anomalies) > 0 {
+		// strings.Builder writes never fail; discard the returned byte count and error.
+		_, _ = sb.WriteString(theme.S(theme.Dim, "Hint: Run nitpicking workspace doctor to inspect post-merge anomalies.") + "\n")
 	}
 }
 

@@ -1,8 +1,10 @@
 package core_test
 
 import (
+	"context"
 	"encoding/hex"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/pinkhop/nitpicking/internal/adapters/driven/memory"
@@ -1029,4 +1031,161 @@ func TestService_BundleCompare_ModeNit_IsRefused(t *testing.T) {
 			t.Fatalf("expected validation_error, got %v", refusal)
 		}
 	})
+}
+
+type integrityStubStore struct {
+	*memory.Store
+	inspectIntegrity func(context.Context, string) (core.IntegrityReport, error)
+}
+
+func (s *integrityStubStore) InspectIntegrity(ctx context.Context, wsPath string) (core.IntegrityReport, error) {
+	if s.inspectIntegrity != nil {
+		return s.inspectIntegrity(ctx, wsPath)
+	}
+	return s.Store.InspectIntegrity(ctx, wsPath)
+}
+
+func TestService_WorkspaceDoctor_IntegrityFindings_ModeSpecificRemediation(t *testing.T) {
+	t.Parallel()
+
+	nitForbidden := []string{
+		"nitpicking",
+		"bundle",
+		"restore",
+		"re-initialize",
+		"initialize",
+		"workspace init",
+		"workspace reset",
+	}
+
+	paths := []struct {
+		name           string
+		setup          func(t *testing.T) *core.Service
+		wantHumanTerms []string
+	}{
+		{
+			name: "discover unreadable error",
+			setup: func(t *testing.T) *core.Service {
+				t.Helper()
+				_, store := newSeededWorkspace(t, seedTicket{ID: "APP-aaaaaa"})
+				store.MarkCorrupt(workspacePath, &core.StorageError{Kind: core.StorageWorkspaceCorrupt, Message: "corrupt replica"})
+				return newTestService(store)
+			},
+			wantHumanTerms: []string{"bundle"},
+		},
+		{
+			name: "inspect open error",
+			setup: func(t *testing.T) *core.Service {
+				t.Helper()
+				_, store := newSeededWorkspace(t, seedTicket{ID: "APP-aaaaaa"})
+				stub := &integrityStubStore{
+					Store: store,
+					inspectIntegrity: func(context.Context, string) (core.IntegrityReport, error) {
+						return core.IntegrityReport{
+							OpenError: &core.StorageError{Kind: core.StorageWorkspaceCorrupt, Message: "open failed"},
+						}, nil
+					},
+				}
+				return core.NewService(stub, store, fixedClock{}, cryptoRNG{})
+			},
+			wantHumanTerms: []string{"bundle", "re-initialize"},
+		},
+		{
+			name: "inspect table failures",
+			setup: func(t *testing.T) *core.Service {
+				t.Helper()
+				_, store := newSeededWorkspace(t, seedTicket{ID: "APP-aaaaaa"})
+				stub := &integrityStubStore{
+					Store: store,
+					inspectIntegrity: func(context.Context, string) (core.IntegrityReport, error) {
+						return core.IntegrityReport{
+							TableFailures: []core.IntegrityTableFailure{{
+								TableName:      "operations",
+								FailingRows:    1,
+								FailingBuckets: 1,
+							}},
+						}, nil
+					},
+				}
+				return core.NewService(stub, store, fixedClock{}, cryptoRNG{})
+			},
+			wantHumanTerms: []string{"bundle"},
+		},
+	}
+
+	for _, p := range paths {
+		t.Run(p.name, func(t *testing.T) {
+			t.Parallel()
+
+			for _, mode := range []core.ClientMode{core.ModeNit, core.ModeUnspecified} {
+				modeName := "nit"
+				if mode == core.ModeUnspecified {
+					modeName = "unspecified"
+				}
+				t.Run(modeName, func(t *testing.T) {
+					t.Parallel()
+
+					// Given
+					svc := p.setup(t)
+					shared := core.SharedOptions{Mode: mode, CWD: projectDir}
+
+					// When
+					rep, err := svc.WorkspaceDoctor(t.Context(), shared)
+					// Then
+					if err != nil {
+						t.Fatalf("WorkspaceDoctor: %v", err)
+					}
+					if rep.Healthy {
+						t.Fatalf("expected unhealthy report, got %+v", rep)
+					}
+					if len(rep.Findings) != 1 {
+						t.Fatalf("expected 1 finding, got %+v", rep.Findings)
+					}
+					f := rep.Findings[0]
+					if f.CheckID != "workspace_integrity" || f.Severity != "error" || f.Fixable {
+						t.Fatalf("unexpected finding metadata: %+v", f)
+					}
+					lower := strings.ToLower(f.Remediation)
+					for _, tok := range nitForbidden {
+						if strings.Contains(lower, tok) {
+							t.Fatalf("mode %v remediation leaked %q: %q", mode, tok, f.Remediation)
+						}
+					}
+					if !strings.Contains(lower, "human operator") {
+						t.Fatalf("expected mode %v remediation to escalate to human operator, got %q", mode, f.Remediation)
+					}
+				})
+			}
+
+			t.Run("nitpicking", func(t *testing.T) {
+				t.Parallel()
+
+				// Given
+				svc := p.setup(t)
+
+				// When
+				rep, err := svc.WorkspaceDoctor(t.Context(), human())
+				// Then
+				if err != nil {
+					t.Fatalf("WorkspaceDoctor: %v", err)
+				}
+				if rep.Healthy {
+					t.Fatalf("expected unhealthy report, got %+v", rep)
+				}
+				if len(rep.Findings) != 1 {
+					t.Fatalf("expected 1 finding, got %+v", rep.Findings)
+				}
+				f := rep.Findings[0]
+				if f.CheckID != "workspace_integrity" || f.Severity != "error" || f.Fixable {
+					t.Fatalf("unexpected finding metadata: %+v", f)
+				}
+				lower := strings.ToLower(f.Remediation)
+				for _, want := range p.wantHumanTerms {
+					if !strings.Contains(lower, want) {
+						t.Fatalf("expected ModeNitpicking remediation to contain %q, got %q", want, f.Remediation)
+					}
+				}
+			})
+		})
+	}
 }

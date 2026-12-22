@@ -6,6 +6,7 @@ require (
 	charm.land/huh/v2 v2.0.3
 	charm.land/lipgloss/v2 v2.1.1
 	github.com/google/go-cmp v0.7.0
+	github.com/pinkhop/renderdag-go v0.1.0
 	github.com/urfave/cli/v3 v3.15.2
 	github.com/yuin/goldmark v1.8.7
 	golang.org/x/term v0.49.0

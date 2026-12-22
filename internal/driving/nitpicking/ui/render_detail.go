@@ -105,22 +105,34 @@ func RenderTicketShow(tv *core.TicketView, includeComments bool, now time.Time, 
 	if len(tv.Comments) > 0 {
 		sb.WriteByte('\n')
 		sb.WriteString(theme.SectionHeader(fmt.Sprintf("Comments (%d)", len(tv.Comments)), ruleW) + "\n")
-		for i, c := range tv.Comments {
-			if i > 0 && includeComments {
+		if includeComments {
+			rail := theme.S(theme.Dim, "│")
+			elbow := theme.S(theme.Dim, "╭─")
+			for _, c := range tv.Comments {
 				sb.WriteByte('\n')
+				fmt.Fprintf(&sb, "%s %s %s\n",
+					elbow,
+					theme.S(theme.WhiteBold, c.Author),
+					theme.S(theme.Dim, fmt.Sprintf("· %s · %s", formatUTCSecond(c.CreatedAtMS), c.CommentID)))
+				if len(c.PossiblyDivergedSlots) > 0 {
+					fmt.Fprintf(&sb, "%s %s %s\n",
+						rail,
+						theme.S(theme.Yellow, "possibly diverged:"),
+						strings.Join(c.PossiblyDivergedSlots, ", "))
+				}
+				sb.WriteString(rail + "\n")
+				sb.WriteString(RenderMarkdown(c.Body, cfg, theme, rail+" ", rail))
 			}
-			fmt.Fprintf(&sb, "  %s  %s %s\n",
-				theme.S(theme.Dim, c.CommentID),
-				theme.S(theme.WhiteBold, c.Author),
-				theme.S(theme.Dim, "· "+formatUTCSecond(c.CreatedAtMS)))
-			if len(c.PossiblyDivergedSlots) > 0 {
-				fmt.Fprintf(&sb, "  %s %s\n", theme.S(theme.Yellow, "possibly diverged:"), strings.Join(c.PossiblyDivergedSlots, ", "))
+		} else {
+			for _, c := range tv.Comments {
+				fmt.Fprintf(&sb, "  %s  %s %s\n",
+					theme.S(theme.Dim, c.CommentID),
+					theme.S(theme.WhiteBold, c.Author),
+					theme.S(theme.Dim, "· "+formatUTCSecond(c.CreatedAtMS)))
+				if len(c.PossiblyDivergedSlots) > 0 {
+					fmt.Fprintf(&sb, "  %s %s\n", theme.S(theme.Yellow, "possibly diverged:"), strings.Join(c.PossiblyDivergedSlots, ", "))
+				}
 			}
-			if includeComments {
-				sb.WriteString(RenderMarkdown(c.Body, cfg, theme, "  ", ""))
-			}
-		}
-		if !includeComments {
 			sb.WriteString(theme.S(theme.Dim, "Hint: Pass --include-comments to display full comment bodies.") + "\n")
 		}
 	}
@@ -385,6 +397,10 @@ func RenderRelSummary(res core.RelSummaryResult, cfg DisplayConfig, theme Theme)
 
 	sb.WriteString(theme.SectionHeader(fmt.Sprintf("Hierarchies (%d)", len(res.Hierarchies)), ruleW) + "\n")
 	for i, h := range res.Hierarchies {
+		if i > 0 {
+			// strings.Builder.WriteByte never returns a non-nil error.
+			_ = sb.WriteByte('\n')
+		}
 		flags := ""
 		if h.HasDanglingParent {
 			flags += "  " + theme.S(theme.YellowBold, "[dangling_parent]")
@@ -403,18 +419,7 @@ func RenderRelSummary(res core.RelSummaryResult, cfg DisplayConfig, theme Theme)
 	}
 
 	sb.WriteByte('\n')
-	sb.WriteString(theme.SectionHeader(fmt.Sprintf("Blocking Chains (%d) [blocker ─▶ blocked]", len(res.BlockingChains)), ruleW) + "\n")
-	for i, b := range res.BlockingChains {
-		cyc := ""
-		if b.BlockerCycle {
-			cyc = theme.S(theme.RedBold, "[blocker_cycle] ")
-		}
-		var parts []string
-		for _, e := range b.Edges {
-			parts = append(parts, fmt.Sprintf("%s %s %s", theme.S(theme.Cyan, e.BlockerID), theme.S(theme.Red, "─▶"), theme.S(theme.Cyan, e.BlockedID)))
-		}
-		fmt.Fprintf(&sb, "  #%d  %s%s\n", i+1, cyc, strings.Join(parts, "  "))
-	}
+	sb.WriteString(renderBlockingChains(res.BlockingChains, ruleW, cfg, theme))
 
 	sb.WriteByte('\n')
 	sb.WriteString(theme.SectionHeader(fmt.Sprintf("Related Clusters (%d)", len(res.RelatedClusters)), ruleW) + "\n")

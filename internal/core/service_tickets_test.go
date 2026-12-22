@@ -910,3 +910,66 @@ func TestService_TicketUpdate_InvalidInputs_AreRejectedWithoutMutation(t *testin
 		})
 	}
 }
+
+func TestService_TicketUpdate_EmptyParent_ModeSpecificDetail(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name string
+		mode core.ClientMode
+	}{
+		{name: "nit mode", mode: core.ModeNit},
+		{name: "unspecified mode", mode: core.ModeUnspecified},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			// Given
+			svc, store := newSeededWorkspace(t, seedTicket{ID: "APP-aaaaaa"})
+			before := takeSnapshot(t, store)
+			shared := core.SharedOptions{Mode: tc.mode, Author: "alice", CWD: projectDir}
+
+			// When
+			_, err := svc.TicketUpdate(t.Context(), core.TicketUpdateRequest{
+				Shared:    shared,
+				TicketID:  "APP-aaaaaa",
+				ParentSet: true,
+				Parent:    new(""),
+			})
+
+			// Then
+			requireRefused(t, err, core.CategoryValidationError, before, takeSnapshot(t, store))
+			refusal := asRefusal(t, err)
+			combined := strings.ToLower(refusal.Title + " " + refusal.Detail + " " + refusal.Hint)
+			if strings.Contains(combined, "--clear-parent") || strings.Contains(combined, "nitpicking") {
+				t.Fatalf("mode %v leaked companion-CLI text: %q", tc.mode, combined)
+			}
+			if !strings.Contains(strings.ToLower(refusal.Detail), "null") {
+				t.Fatalf("expected mode %v detail to mention null, got %q", tc.mode, refusal.Detail)
+			}
+		})
+	}
+
+	t.Run("nitpicking mode", func(t *testing.T) {
+		t.Parallel()
+
+		// Given
+		svc, store := newSeededWorkspace(t, seedTicket{ID: "APP-aaaaaa"})
+		before := takeSnapshot(t, store)
+
+		// When
+		_, err := svc.TicketUpdate(t.Context(), core.TicketUpdateRequest{
+			Shared:    human(),
+			TicketID:  "APP-aaaaaa",
+			ParentSet: true,
+			Parent:    new(""),
+		})
+
+		// Then
+		requireRefused(t, err, core.CategoryValidationError, before, takeSnapshot(t, store))
+		refusal := asRefusal(t, err)
+		if !strings.Contains(refusal.Detail, "--clear-parent") {
+			t.Fatalf("expected ModeNitpicking detail to mention --clear-parent, got %q", refusal.Detail)
+		}
+	})
+}

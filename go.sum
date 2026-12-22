@@ -68,6 +68,8 @@ github.com/muesli/cancelreader v0.2.2 h1:3I4Kt4BQjOR54NavqnDogx/MIoWBFa0StPA8ELU
 github.com/muesli/cancelreader v0.2.2/go.mod h1:3XuTXfFS2VjM+HTLZY9Ak0l6eUKfijIfMUZ4EgX0QYo=
 github.com/ncruces/go-strftime v1.2.1 h1:jx1Vc1RRtQte545XZ6QqvYZApf0wehMS4LAiDo/ODVo=
 github.com/ncruces/go-strftime v1.2.1/go.mod h1:yVaq7iwCN09vHRrKBrrflXT0M9tTMG2KmZ9Fj7xeG/g=
+github.com/pinkhop/renderdag-go v0.1.0 h1:ZdjEiC8xaqKlAaWmjHaYBO+OH0NmuGe6n0SaIrp2jwc=
+github.com/pinkhop/renderdag-go v0.1.0/go.mod h1:guGDIBxqDboyarTw4H6k8oLnPoA0Tb2Z5TG8IXMtQmc=
 github.com/remyoudompheng/bigfft v0.0.0-20230129092748-24d4a6f8daec h1:W09IVJc94icq4NjY3clb7Lk8O1qJ8BdBEF8z0ibU0rE=
 github.com/remyoudompheng/bigfft v0.0.0-20230129092748-24d4a6f8daec/go.mod h1:qqbHyh8v60DhA7CoWK5oRCqLrMHRGoxYCSS9EjAz6Eo=
 github.com/rivo/uniseg v0.4.8-0.20261110175422-3a370411ca06 h1:e3d0GqpC//2tTV8c43tVSNmUS/NaR0JUXyqigUuc6Co=

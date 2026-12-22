@@ -10,7 +10,8 @@ import (
 
 // Theme provides semantic Lip Gloss styles adhering to NITPICKING_UI_DESIGN.html.
 type Theme struct {
-	Enabled bool
+	Enabled  bool
+	Color256 bool
 
 	CyanBold    lipgloss.Style
 	Cyan        lipgloss.Style
@@ -38,17 +39,38 @@ type Theme struct {
 	BannerOK     lipgloss.Style
 	SearchMatch  lipgloss.Style
 	FocusLine    lipgloss.Style
-	HeadingMD    lipgloss.Style
-	CodeMD       lipgloss.Style
+
+	// Scoped Markdown palette (Bright Glacier 256-color with 16-color neutral fallback)
+	MDH1          lipgloss.Style
+	MDH2          lipgloss.Style
+	MDH3          lipgloss.Style
+	MDH4          lipgloss.Style
+	MDBold        lipgloss.Style
+	MDItalic      lipgloss.Style
+	MDStrike      lipgloss.Style
+	MDCode        lipgloss.Style
+	MDCodeBlock   lipgloss.Style
+	MDLink        lipgloss.Style
+	MDQuote       lipgloss.Style
+	MDBullet      lipgloss.Style
+	MDOrdered     lipgloss.Style
+	MDTableHeader lipgloss.Style
+	MDTableRule   lipgloss.Style
 }
 
-// NewTheme builds a Theme with color enabled or disabled.
+// NewTheme builds a Theme with color enabled (256-color capable) or disabled.
 func NewTheme(enabled bool) Theme {
-	if !enabled {
-		return Theme{Enabled: false}
+	return NewThemeForConfig(DisplayConfig{Color: enabled, Color256: enabled})
+}
+
+// NewThemeForConfig builds a Theme honoring both Color and Color256 capabilities.
+func NewThemeForConfig(cfg DisplayConfig) Theme {
+	if !cfg.Color {
+		return Theme{Enabled: false, Color256: false}
 	}
-	return Theme{
+	t := Theme{
 		Enabled:     true,
+		Color256:    cfg.Color256,
 		CyanBold:    lipgloss.NewStyle().Foreground(lipgloss.Color("6")).Bold(true),
 		Cyan:        lipgloss.NewStyle().Foreground(lipgloss.Color("6")),
 		MagentaBold: lipgloss.NewStyle().Foreground(lipgloss.Color("5")).Bold(true),
@@ -73,9 +95,35 @@ func NewTheme(enabled bool) Theme {
 		BannerOK:     lipgloss.NewStyle().Foreground(lipgloss.Color("2")).Background(lipgloss.Color("22")).Bold(true),
 		SearchMatch:  lipgloss.NewStyle().Foreground(lipgloss.Color("11")).Background(lipgloss.Color("58")).Bold(true),
 		FocusLine:    lipgloss.NewStyle().Background(lipgloss.Color("17")),
-		HeadingMD:    lipgloss.NewStyle().Foreground(lipgloss.Color("15")).Bold(true),
-		CodeMD:       lipgloss.NewStyle().Faint(true),
+
+		MDBold:      lipgloss.NewStyle().Foreground(lipgloss.Color("15")).Bold(true),
+		MDItalic:    lipgloss.NewStyle().Italic(true),
+		MDStrike:    lipgloss.NewStyle().Faint(true).Strikethrough(true),
+		MDCodeBlock: lipgloss.NewStyle().Faint(true),
+		MDLink:      lipgloss.NewStyle().Foreground(lipgloss.Color("4")).Underline(true),
+		MDQuote:     lipgloss.NewStyle().Faint(true),
+		MDBullet:    lipgloss.NewStyle().Faint(true),
+		MDTableRule: lipgloss.NewStyle().Faint(true),
 	}
+
+	if cfg.Color256 {
+		t.MDH1 = lipgloss.NewStyle().Foreground(lipgloss.Color("15")).Bold(true).Underline(true)
+		t.MDH2 = lipgloss.NewStyle().Foreground(lipgloss.Color("117")).Bold(true)
+		t.MDH3 = lipgloss.NewStyle().Foreground(lipgloss.Color("159")).Bold(true).Italic(true)
+		t.MDH4 = lipgloss.NewStyle().Foreground(lipgloss.Color("153")).Italic(true)
+		t.MDCode = lipgloss.NewStyle().Foreground(lipgloss.Color("115"))
+		t.MDOrdered = lipgloss.NewStyle().Foreground(lipgloss.Color("117"))
+		t.MDTableHeader = lipgloss.NewStyle().Foreground(lipgloss.Color("153")).Bold(true)
+	} else {
+		t.MDH1 = lipgloss.NewStyle().Foreground(lipgloss.Color("15")).Bold(true).Underline(true)
+		t.MDH2 = lipgloss.NewStyle().Foreground(lipgloss.Color("15")).Bold(true)
+		t.MDH3 = lipgloss.NewStyle().Foreground(lipgloss.Color("15")).Bold(true).Italic(true)
+		t.MDH4 = lipgloss.NewStyle().Faint(true).Italic(true)
+		t.MDCode = lipgloss.NewStyle().Faint(true)
+		t.MDOrdered = lipgloss.NewStyle().Faint(true)
+		t.MDTableHeader = lipgloss.NewStyle().Foreground(lipgloss.Color("15")).Bold(true)
+	}
+	return t
 }
 
 func (t Theme) S(st lipgloss.Style, text string) string {
@@ -127,6 +175,6 @@ func (t Theme) Rule(width int) string {
 
 func (t Theme) SectionHeader(title string, width int) string {
 	w := max(40, min(width, 100))
-	rem := max(3, w-len(title)-1)
+	rem := max(3, w-len([]rune(title))-1)
 	return t.S(t.WhiteBold, title) + " " + t.S(t.Dim, strings.Repeat("─", rem))
 }

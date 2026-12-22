@@ -1,6 +1,8 @@
 package ui
 
 import (
+	"strings"
+
 	"golang.org/x/term"
 
 	"github.com/pinkhop/nitpicking/internal/driving/shared"
@@ -10,6 +12,7 @@ import (
 type DisplayConfig struct {
 	IsTTY      bool
 	Color      bool
+	Color256   bool
 	ErrColor   bool
 	Accessible bool
 	Width      int
@@ -34,6 +37,7 @@ func ResolveDisplayConfig(streams shared.IOStreams, env shared.EnvLookup) Displa
 
 	isTTY := streams.StdoutIsTTY || (colorForce && !noColor && !termDumb)
 	color := isTTY && !noColor && !termDumb
+	color256 := color && supports256Color(getEnv("TERM"), getEnv("COLORTERM"))
 	errColor := (streams.StderrIsTTY || colorForce) && !noColor && !termDumb
 
 	width := 80
@@ -52,9 +56,27 @@ func ResolveDisplayConfig(streams shared.IOStreams, env shared.EnvLookup) Displa
 	return DisplayConfig{
 		IsTTY:      isTTY,
 		Color:      color,
+		Color256:   color256,
 		ErrColor:   errColor,
 		Accessible: accessible,
 		Width:      width,
 		ErrWidth:   errWidth,
 	}
+}
+
+func supports256Color(termName, colorTerm string) bool {
+	ct := strings.ToLower(strings.TrimSpace(colorTerm))
+	if ct == "truecolor" || ct == "24bit" {
+		return true
+	}
+	t := strings.ToLower(strings.TrimSpace(termName))
+	if t == "" {
+		return true
+	}
+	for _, token := range []string{"256color", "direct", "kitty", "alacritty", "wezterm", "ghostty", "foot", "contour"} {
+		if strings.Contains(t, token) {
+			return true
+		}
+	}
+	return false
 }

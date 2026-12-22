@@ -1,0 +1,37 @@
+Hierarchies (1) ────────────────────────────────────────────────────────────────
+  #1  AUTH-0r0t1v (3 tickets)
+      AUTH-2d4f8h -> AUTH-0r0t1v
+      AUTH-4c5d6e -> AUTH-0r0t1v
+
+Blocking Chains (3) [blocker v blocked] ────────────────────────────────────────
+  #1  o  AUTH-8z2v4w
+      |
+      v
+      o  AUTH-0r0t1v
+  --------------------------------
+  #2  o     AUTH-7k2m9p
+      |\
+      | \
+      |  v
+      |  o  AUTH-2d4f8h
+      | /
+      |/
+      v
+      o  AUTH-4c5d6e
+      |
+      v
+      o  AUTH-9p1q2r
+  --------------------------------
+  #3  o  AUTH-8c1d2e
+      |
+      v
+      o  AUTH-8c1d3e
+      |
+      v
+      @  AUTH-8c1d2e [cycle]
+
+Related Clusters (1) ───────────────────────────────────────────────────────────
+  #1  AUTH-3x8y1z ↔ AUTH-4c5d6e ↔ AUTH-9p1q2r
+
+Active tickets only (open, deferred)
+Hint: Pass --include-closed to include closed tickets.

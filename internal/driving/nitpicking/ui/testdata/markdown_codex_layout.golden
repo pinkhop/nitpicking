@@ -1,0 +1,24 @@
+  # Nitpicking Overview
+
+  Local-first issue tracking with `CRDT` merges, bold emphasis, italic prose,
+  and old caps removed. See spec (https://example.com/spec) and <ticket_id>.
+
+  ## Highlights
+
+  • Full TTY width wrapping with exact hanging indentation across long bullet
+    lines.
+  • Collision-free local claims with one-time `claim_token` secrets.
+
+  1. Initialize `.np/` with `nitpicking workspace init APP`.
+  2. Claim ready leaf work with `nit claim next`.
+
+  > Keep non-TTY piped output verbatim and unwrapped.
+
+    make build && make test-all
+
+   Dimension    nitpicking                       nit
+  ━━━━━━━━━━━  ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━  ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+   Audience     Human developers                 Autonomous agents
+  ───────────  ───────────────────────────────  ────────────────────────────────
+   Output       Styled TTY with `lipgloss/v2`    Strict RFC 8259 JSON on
+                and GFM Markdown                 `stdout` and `stderr`

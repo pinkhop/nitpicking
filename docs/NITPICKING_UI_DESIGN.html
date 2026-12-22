@@ -643,6 +643,11 @@
                 <td>Scoped event-category accents for <code>ticket history</code>: <code>green bold</code> (<code>+ ticket_create</code>), <code>rose bold</code> (<code>→ state_set</code>), <code>white bold</code> (<code>~ field_update</code>), <code>blue bold</code> (<code># label_*</code>), <code>indigo bold</code> (<code>⇄ blocking_set</code> / <code>related_set</code>), <code>orange bold</code> (<code>≡ comment_add</code>)</td>
                 <td>Scoped exclusively to <code>ticket history</code>; prevents collisions with <code>cyan</code> IDs, <code>magenta</code> claims, <code>yellow</code> <code>P1</code>/<code>deferred</code>, and <code>red</code> blockers/errors; degrades to distinct glyphs on 16-color and <code>NO_COLOR</code> terminals (see <a href="#sec-degradation">Section 20</a>)</td>
               </tr>
+              <tr>
+                <td><strong>Scoped Markdown Palette</strong> (GFM prose)</td>
+                <td>Bright Glacier 256-color accents scoped exclusively to rendered GFM prose (<code>ticket show</code>, <code>ticket history</code>, <code>comment show</code>): H1 <code>15</code> white bold+underline, H2 <code>117</code> bright sky bold, H3 <code>159</code> bright ice bold+italic, H4–H6 <code>153</code> soft sky italic, inline <code>`code`</code> <code>115</code> soft mint (backticks stripped), ordered markers <code>117</code> bright sky, table headers <code>153</code> soft sky bold, links <code>blue</code> underline, and <code>dim</code> for code blocks, <code>&gt; </code> blockquotes, <code>• </code> bullets, and table rules</td>
+                <td>Scoped exclusively to GFM prose so headings and inline code never collide with <code>cyan</code> IDs, <code>magenta</code> claims, <code>green</code> open/ready, <code>yellow</code> <code>P1</code>/deferred, or <code>red</code> blockers/errors; degrades to neutral typography with literal inline-code backticks retained on 16-color and <code>NO_COLOR</code> terminals (see <a href="#sec-degradation">Section 20</a>)</td>
+              </tr>
             </tbody>
           </table>
 
@@ -658,8 +663,8 @@
             <tbody>
               <tr>
                 <td>Boolean &amp; Node Glyphs</td>
-                <td><code>✓</code> = <code>ready</code> true; <code>●</code> = <code>claimed</code> true; <code>-</code> = absent boolean; <code>·</code> = metadata/footer/help separator; <code>▶</code> = focused item; <code>[x]</code>/<code>[ ]</code> = multi-select; audit rail: <code>+</code> create, <code>→</code> state, <code>~</code> field, <code>#</code> label, <code>⇄</code> rel, <code>≡</code> comment</td>
-                <td>Keep glyph roles unambiguous by context: <code>·</code> is separator only (never absent boolean), <code>●</code> is claimed only (never timeline or bullet), <code>✓</code> is ready only (never winner, checkbox, or <code>Created</code>); <code>→</code> serves transitions and <code>state_set</code>; <code>+</code> serves <code>ticket_create</code>, label/rel additions, <code>+N added</code>, and <code>(+N children)</code>; <code>ticket history</code> uses its own 6 event glyphs</td>
+                <td><code>✓</code> = <code>ready</code> true; <code>●</code> = <code>claimed</code> true; <code>■</code> = blocking-chain node (<code>rel summary</code>); <code>↻</code> = cycle back-edge target (<code>rel summary</code>); <code>-</code> = absent boolean; <code>·</code> = metadata/footer/help separator; <code>▶</code> = focused item; <code>[x]</code>/<code>[ ]</code> = multi-select; audit rail: <code>+</code> create, <code>→</code> state, <code>~</code> field, <code>#</code> label, <code>⇄</code> rel, <code>≡</code> comment</td>
+                <td>Keep glyph roles unambiguous by context: <code>·</code> is separator only (never absent boolean), <code>●</code> is claimed only (never timeline, bullet, or DAG node), <code>■</code>/<code>↻</code> belong to <code>rel summary</code> blocking-chain DAGs (degrading to <code>o</code>/<code>@</code> in <code>ASCIILarge</code>), <code>✓</code> is ready only (never winner, checkbox, or <code>Created</code>); <code>→</code> serves transitions and <code>state_set</code>; <code>+</code> serves <code>ticket_create</code>, label/rel additions, <code>+N added</code>, and <code>(+N children)</code>; <code>ticket history</code> uses its own 6 event glyphs</td>
               </tr>
               <tr>
                 <td>Proportion &amp; Stacked Bars</td>
@@ -668,13 +673,13 @@
               </tr>
               <tr>
                 <td>Connectors &amp; Rules</td>
-                <td><code>─▶</code> (<code>red</code>) blocking, <code>↔</code> (<code>blue</code>) related, <code>→</code> (<code>green</code>/<code>yellow</code>) transition, <code>───</code> (<code>dim</code>) all hairline rules</td>
-                <td>Use single-line <code>───</code> everywhere (no <code>═══</code> dividers); avoid ad-hoc arrow glyphs like <code>▲</code> or <code>⊘</code></td>
+                <td><code>─▶</code> (<code>red</code>) blocking, <code>▼</code> (<code>dim</code>) downward blocking arrival cue in <code>rel summary</code>, <code>↔</code> (<code>blue</code>) related, <code>→</code> (<code>green</code>/<code>yellow</code>) transition, <code>───</code> (<code>dim</code>) section/panel hairline rules, <code>┄┄┄</code> (<code>dim</code>) chain separator in <code>rel summary</code>; GFM Markdown tables use per-column <code>━</code> beneath headers and <code>─</code> between body rows (both <code>dim</code>, no vertical borders)</td>
+                <td>Use single-line <code>───</code> for chrome dividers (no <code>═══</code> dividers), light <code>┄┄┄</code> between blocking-chain components (<code>---</code> in <code>ASCIILarge</code>), and borderless <code>━</code>/<code>─</code> per-column rules for GFM tables; avoid ad-hoc arrow glyphs like <code>▲</code> or <code>⊘</code></td>
               </tr>
               <tr>
                 <td>Pills &amp; Anomaly Tokens</td>
-                <td>Bracketed pills: <code>[DRY RUN]</code>, <code>[UNHEALTHY]</code>, <code>[HEALTHY]</code>, <code>[MERGED]</code>, <code>[COMBINED]</code>; exact tokens: <code>[dangling_parent]</code>, <code>[parent_cycle]</code>, <code>[blocker_cycle]</code></td>
-                <td>Bracketed pills remain legible under <code>NO_COLOR</code>; anomaly tokens always use their canonical spelling (<code>NP-FLAGS-005</code>)</td>
+                <td>Bracketed pills: <code>[DRY RUN]</code>, <code>[UNHEALTHY]</code>, <code>[HEALTHY]</code>, <code>[MERGED]</code>, <code>[COMBINED]</code>, <code>[cycle]</code> (<code>rel summary</code> cycle ghost row); exact tokens: <code>[dangling_parent]</code>, <code>[parent_cycle]</code>, <code>[blocker_cycle]</code></td>
+                <td>Bracketed pills remain legible under <code>NO_COLOR</code>; anomaly tokens always use their canonical spelling (<code>NP-FLAGS-005</code>). Post-merge <code>blocker_cycle</code> diagnostics keep their exact token in <code>workspace doctor</code>; <code>rel summary</code> flags broken back-edges directly on the repeated target row with <code>↻ &lt;ticket_id&gt; [cycle]</code> (<code>@</code> in <code>ASCIILarge</code>).</td>
               </tr>
               <tr>
                 <td>Row Geometry &amp; Timestamps</td>
@@ -1110,7 +1115,7 @@
             <span class="lineage">Inspired by <code>gh issue view</code> and <code>systemctl status</code></span>
           </div>
           <p>
-            Leads with a crisp title banner, followed by a compact, scannable metadata grid (two balanced columns at 80 chars, collapsing to one if a field is long), subtle horizontal section dividers, borderless wrapped prose for <code>Description</code> and <code>Acceptance Criteria</code>, grouped relationships, and chronological comment summaries (canonical <code>CommentID</code>, author, and timestamp by default; pass <code>--include-comments</code> for full bodies). Empty optional sections are omitted cleanly. Ticket <code>description</code>, <code>acceptance_criteria</code>, <code>closing_reason</code>, and comment <code>body</code> are treated as GitHub Flavored Markdown (GFM): on a TTY they render as word-wrapped GFM (capped at 96 columns, preserving section indentation, hanging list indents, single line breaks, link URLs, and literal <code>&lt;placeholder&gt;</code> text), while piped output emits verbatim UTF-8.
+            Leads with a crisp title banner, followed by a compact, scannable metadata grid (two balanced columns at 80 chars, collapsing to one if a field is long), subtle horizontal section dividers, borderless wrapped prose for <code>Description</code> and <code>Acceptance Criteria</code>, grouped relationships, and chronological comment summaries (canonical <code>CommentID</code>, author, and timestamp by default; pass <code>--include-comments</code> for full bodies). Empty optional sections are omitted cleanly. Ticket <code>description</code>, <code>acceptance_criteria</code>, <code>closing_reason</code>, and comment <code>body</code> are treated as GitHub Flavored Markdown (GFM): on a TTY they render using Codex-style layout and the Scoped Markdown Palette, wrapping prose, lists, blockquotes, and tables to the full available TTY width (minus active prefix/rail/indent, with depth-prefixed <code>#</code> headings across ATX and Setext syntax, ANSI-styled bold/italic/strikethrough/inline code, <code>• </code> / <code>1. </code> hanging-indent lists, <code>&gt; </code> blockquotes, 2-space indented code blocks, width-aware row-ruled tables with stacked key-value fallback on very narrow TTYs, preserved single line breaks, visible link URLs, and literal <code>&lt;placeholder&gt;</code> text), while piped output emits verbatim UTF-8.
           </p>
           <div class="term-wrap"><div class="term-frame">
             <div class="term-bar"><span><span class="term-dots"><i></i><i></i><i></i></span>TTY · 80 columns</span><span><code>nitpicking ticket show AUTH-4c5d6e</code></span></div>
@@ -1156,11 +1161,18 @@
         <div class="pattern">
           <div class="pattern-head">
             <h3>Variant: Ready Leaf Ticket with <code>--include-comments</code></h3>
-            <span class="lineage">Shows <code>Ready: ✓ yes</code>, <code>Claimed: no</code>, <code>children: 0</code>, and full comment bodies</span>
+            <span class="lineage">Shows <code>Ready: ✓ yes</code>, <code>Claimed: no</code>, <code>children: 0</code>, and flush-left open-right comment rails</span>
           </div>
           <p>
-            When a ticket is ready and unclaimed, <code>Ready:</code> displays <code>✓ yes</code> in green and <code>Claimed:</code> displays <code>no</code> in dim text (preserving <code>child_count</code> as <code>children: 0</code> under <code>Relationships</code>). Passing <code>--include-comments</code> renders each comment's 2-space-indented body directly below its metadata header and omits the <code>--include-comments</code> hint.
+            When a ticket is ready and unclaimed, <code>Ready:</code> displays <code>✓ yes</code> in green and <code>Claimed:</code> displays <code>no</code> in dim text (preserving <code>child_count</code> as <code>children: 0</code> under <code>Relationships</code>). Passing <code>--include-comments</code> omits the <code>--include-comments</code> hint and delineates each comment with a flush-left, column-0 open-right rail so multi-paragraph Markdown bodies stay aligned on the column-2 prose axis shared by <code>Description</code>, <code>Acceptance Criteria</code>, and <code>Relationships</code>:
           </p>
+          <ul>
+            <li>Emit <strong>one blank line</strong> after the unchanged <code>Comments (&lt;N&gt;) ───…</code> header before the first comment, and <strong>one blank line</strong> between consecutive comments.</li>
+            <li>Start each comment at column 0 with a rounded elbow and author-first attribution (matching <code>comment show</code> and <code>comment search</code>, while preserving canonical <code>CommentID</code> per <code>NPB1-TYPE-004</code> / <code>NP-NITPICKING-006</code>): <code>╭─ &lt;author&gt; · &lt;timestamp&gt; · &lt;comment_id&gt;</code> (dim <code>╭─</code>, bold white <code>&lt;author&gt;</code>, dim <code>· &lt;timestamp&gt; · &lt;comment_id&gt;</code>).</li>
+            <li>When a comment has non-empty <code>possibly_diverged_slots</code>, render <code>│ possibly diverged: &lt;slots&gt;</code> directly beneath the <code>╭─</code> header at column 0 (dim <code>│</code>, yellow <code>possibly diverged:</code>).</li>
+            <li>Always emit <strong>one bare dim <code>│</code> spacer line</strong> (with no trailing space) between the comment metadata (<code>╭─ …</code>, or <code>│ possibly diverged: …</code> when present) and the first line of the comment body.</li>
+            <li>Render the comment body behind the dim column-0 left rail (<code>│ </code> prefix on content lines, bare <code>│</code> with no trailing space on blank paragraph lines) with no right border. <code>NO_COLOR</code> / plain output preserves the exact <code>╭─</code> / <code>│</code> structure without ANSI escapes, and piped non-TTY bodies remain unwrapped behind the rail.</li>
+          </ul>
           <div class="term-wrap"><div class="term-frame">
             <div class="term-bar"><span><span class="term-dots"><i></i><i></i><i></i></span>TTY · 80 columns</span><span><code>nitpicking ticket show AUTH-6m3n8p --include-comments</code></span></div>
             <pre class="term-ruler">12345678901234567890123456789012345678901234567890123456789012345678901234567890</pre>
@@ -1180,9 +1192,25 @@
 <span class="c-white b">Relationships</span> <span class="c-dim">──────────────────────────────────────────────────────────────────</span>
   <span class="c-dim">children:</span>  <span class="c-dim">0</span>
 
-<span class="c-white b">Comments (1)</span> <span class="c-dim">───────────────────────────────────────────────────────────────────</span>
-  <span class="c-dim">AUTH-6m3n8p-c3x8y1z</span>  <span class="c-white b">bob</span> <span class="c-dim">· 2026-12-05 18:04:11Z</span>
-  Verified clock skew boundary tests across +/-30s drift at 00:00:00Z.</pre>
+<span class="c-white b">Comments (3)</span> <span class="c-dim">───────────────────────────────────────────────────────────────────</span>
+
+<span class="c-dim">╭─</span> <span class="c-white b">bob</span> <span class="c-dim">· 2026-12-05 18:04:11Z · AUTH-6m3n8p-c3x8y1z</span>
+<span class="c-dim">│</span>
+<span class="c-dim">│</span> Verified clock skew boundary tests across +/-30s drift at 00:00:00Z.
+<span class="c-dim">│</span>
+<span class="c-dim">│</span> <span class="c-white b">Coverage Notes</span>
+<span class="c-dim">│</span>
+<span class="c-dim">│</span> - Covered exact -30s, +30s, and +/-31s rejection edges with fake clock.
+<span class="c-dim">│</span> - Verified zero wall-clock sleeps in the unit suite.
+
+<span class="c-dim">╭─</span> <span class="c-white b">brisk-heron-6cee3ef7</span> <span class="c-dim">· 2026-12-06 16:45:12Z · AUTH-6m3n8p-c9a4k7m</span>
+<span class="c-dim">│</span> <span class="c-yellow">possibly diverged:</span> description, acceptance_criteria
+<span class="c-dim">│</span>
+<span class="c-dim">│</span> Re-ran the boundary matrix after the tolerance window update; all pass.
+
+<span class="c-dim">╭─</span> <span class="c-white b">alice</span> <span class="c-dim">· 2026-12-07 10:12:33Z · AUTH-6m3n8p-c2p9v4q</span>
+<span class="c-dim">│</span>
+<span class="c-dim">│</span> Looks solid; ready to merge once CI is green.</pre>
           </div></div>
         </div>
       </section>
@@ -1243,16 +1271,16 @@
       <section id="sec-graph">
         <h2>7. Topology Summaries &amp; Full Graphs: <code>rel summary</code> and <code>rel graph</code></h2>
         <p>
-          <strong>Scope &amp; Requirements:</strong> <code>rel summary</code> groups active tickets (<code>open</code> and <code>deferred</code> by default; pass <code>--include-closed</code> for <code>closed</code> tickets) into three distinct topologies — parent hierarchies, blocking chains (directed DAGs with possible cycles), and symmetric <code>related_to</code> clusters. <code>rel graph</code> dumps every visible node alongside its active edges across three edge types. 2D ASCII graph art collapses on real workspaces in 80 columns.
+          <strong>Scope &amp; Requirements:</strong> <code>rel summary</code> groups active tickets (<code>open</code> and <code>deferred</code> by default; pass <code>--include-closed</code> for <code>closed</code> tickets) into three distinct topologies — parent hierarchies, blocking chains (directed DAGs with possible post-merge cycles), and symmetric <code>related_to</code> clusters. <code>rel graph</code> dumps every visible node alongside its active edges across three edge types. Blocking chains render compactly as vertical rail DAGs backed by <code>renderdag-go</code>, keeping canonical IDs deduplicated and legible in 80 columns.
         </p>
 
         <div class="pattern">
           <div class="pattern-head">
             <h3>Sectioned Topology Digest (<code>rel summary</code>) &amp; Node-Grouped Adjacency List (<code>rel graph</code>)</h3>
-            <span class="lineage">Inspired by <code>cargo tree</code> (<code>(*)</code> deduplication)</span>
+            <span class="lineage">Powered by <code>renderdag-go</code> vertical rail DAGs</span>
           </div>
           <p>
-            For <code>rel summary</code>, renders each hierarchy as a compact mini-tree, each blocking chain as wrapped directional flows (<code>blocker ─▶ blocked</code> in the section header; long chains wrap onto indented <code>  ─▶</code> continuation lines so they never look like separate branches, diamond joins use <code>(*)</code>, and cycles carry <code>[blocker_cycle]</code>), and each related cluster as a wrapped <code>↔</code> list. For <code>rel graph</code>, prints each node in canonical ID order with its active edges indented right underneath — scaling smoothly to hundreds of tickets in 80 columns.
+            For <code>rel summary</code>, renders each hierarchy as a compact mini-tree, each blocking chain as a vertical <code>renderdag-go</code> rail DAG (canonical <code>TicketID</code>s only; <code>BoxDrawingRenderer</code> curved glyphs with <code>MinRowHeight: 2</code>; <code>dim</code> rails and downward <code>▼</code> arrival cues injected above non-entry nodes; <code>cyan</code> <code>■</code> node glyphs and IDs preserving <code>●</code> strictly for <code>claimed</code>; outgoing links ordered furthest-downstream-first so spine edges stay straight on the left; inline <code>#N</code> on row 0 with subtle <code>┄┄┄</code> dividers between chains; post-merge cycles broken deterministically into one shared ghost target row per unique target rendered with <code>red bold</code> <code>↻</code> and <code>[cycle]</code> with no <code>[blocker_cycle]</code> header badge; trailing blank padding trimmed per chain), and each related cluster as a wrapped <code>↔</code> list. When <code>NO_COLOR</code>, non-TTY, <code>TERM=dumb</code>, or <code>ACCESSIBLE=1</code> applies, blocking chains switch to <code>ASCIILargeRenderer</code> (<code>MinRowHeight: 2</code>, zero ANSI escapes) using pure ASCII glyphs (<code>o</code> nodes, <code>v</code> arrival cues, <code>@</code> cycle ghost nodes, <code>---</code> chain dividers, and <code>[blocker v blocked]</code> header). For <code>rel graph</code>, prints each node in canonical ID order with its active edges indented right underneath — scaling smoothly to hundreds of tickets in 80 columns.
           </p>
           <div class="term-wrap"><div class="term-frame">
             <div class="term-bar"><span><span class="term-dots"><i></i><i></i><i></i></span>TTY · 80 columns</span><span><code>nitpicking rel summary</code> &amp; <code>nitpicking rel graph</code></span></div>
@@ -1265,21 +1293,39 @@
       <span class="c-dim">├─</span> <span class="c-cyan">AUTH-3x8y1z</span>
       <span class="c-dim">└─</span> <span class="c-cyan">AUTH-4c5d6e</span>
          <span class="c-dim">└─</span> <span class="c-cyan">AUTH-4c5d7e</span>
+
   <span class="c-dim">#2</span>  <span class="c-cyan">AUTH-8z2v4w</span> <span class="c-yellow b">[dangling_parent]</span> <span class="c-cyan">AUTH-dead00</span> <span class="c-dim">(2 tickets)</span>
       <span class="c-dim">└─</span> <span class="c-cyan">AUTH-8z2v5w</span>
 
-<span class="c-white b">Blocking Chains (4)</span> <span class="c-dim">[blocker ─▶ blocked] ───────────────────────────────────────</span>
-  <span class="c-dim">#1</span>  <span class="c-cyan">AUTH-8z2v4w</span> <span class="c-red">─▶</span> <span class="c-cyan">AUTH-0r0t1v</span>
-  <span class="c-dim">#2</span>  <span class="c-cyan">AUTH-7k2m9p</span> <span class="c-red">─▶</span> <span class="c-cyan">AUTH-2d4f8h</span> <span class="c-red">─▶</span> <span class="c-cyan">AUTH-4c5d6e</span> <span class="c-red">─▶</span> <span class="c-cyan">AUTH-9p1q2r</span>
-      <span class="c-cyan">AUTH-7k2m9p</span> <span class="c-red">─▶</span> <span class="c-cyan">AUTH-4c5d6e</span> <span class="c-dim">(*)</span>
-  <span class="c-dim">#3</span>  <span class="c-cyan">AUTH-8a0001</span> <span class="c-red">─▶</span> <span class="c-cyan">AUTH-8b0002</span> <span class="c-red">─▶</span> <span class="c-cyan">AUTH-8c0003</span> <span class="c-red">─▶</span> <span class="c-cyan">AUTH-8d0004</span> <span class="c-red">─▶</span> <span class="c-cyan">AUTH-8e0005</span>
-        <span class="c-red">─▶</span> <span class="c-cyan">AUTH-8f0006</span> <span class="c-red">─▶</span> <span class="c-cyan">AUTH-8g0007</span> <span class="c-red">─▶</span> <span class="c-cyan">AUTH-8h0008</span>
-  <span class="c-dim">#4</span>  <span class="c-red b">[blocker_cycle]</span> <span class="c-cyan">AUTH-8c1d2e</span> <span class="c-red">─▶</span> <span class="c-cyan">AUTH-8c1d3e</span> <span class="c-red">─▶</span> <span class="c-cyan">AUTH-8c1d2e</span>
+<span class="c-white b">Blocking Chains (3)</span> <span class="c-dim">[blocker ▼ blocked] ────────────────────────────────────────</span>
+  <span class="c-dim">#1</span>  <span class="c-cyan">■</span>  <span class="c-cyan">AUTH-8z2v4w</span>
+      <span class="c-dim">│</span>
+      <span class="c-dim">▼</span>
+      <span class="c-cyan">■</span>  <span class="c-cyan">AUTH-0r0t1v</span>
+  <span class="c-dim">┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄</span>
+  <span class="c-dim">#2</span>  <span class="c-cyan">■</span>    <span class="c-cyan">AUTH-7k2m9p</span>
+      <span class="c-dim">├─╮</span>
+      <span class="c-dim">│ ▼</span>
+      <span class="c-dim">│</span> <span class="c-cyan">■</span>  <span class="c-cyan">AUTH-2d4f8h</span>
+      <span class="c-dim">├─╯</span>
+      <span class="c-dim">▼</span>
+      <span class="c-cyan">■</span>  <span class="c-cyan">AUTH-4c5d6e</span>
+      <span class="c-dim">│</span>
+      <span class="c-dim">▼</span>
+      <span class="c-cyan">■</span>  <span class="c-cyan">AUTH-9p1q2r</span>
+  <span class="c-dim">┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄</span>
+  <span class="c-dim">#3</span>  <span class="c-cyan">■</span>  <span class="c-cyan">AUTH-8c1d2e</span>
+      <span class="c-dim">│</span>
+      <span class="c-dim">▼</span>
+      <span class="c-cyan">■</span>  <span class="c-cyan">AUTH-8c1d3e</span>
+      <span class="c-dim">│</span>
+      <span class="c-dim">▼</span>
+      <span class="c-red b">↻</span>  <span class="c-cyan">AUTH-8c1d2e</span> <span class="c-red b">[cycle]</span>
 
 <span class="c-white b">Related Clusters (1)</span> <span class="c-dim">───────────────────────────────────────────────────────────</span>
   <span class="c-dim">#1</span>  <span class="c-cyan">AUTH-3x8y1z</span> <span class="c-blue">↔</span> <span class="c-cyan">AUTH-4c5d6e</span> <span class="c-blue">↔</span> <span class="c-cyan">AUTH-9p1q2r</span>
 
-<span class="c-dim">Active tickets only (open, deferred)  ·  (*) chain already shown above</span>
+<span class="c-dim">Active tickets only (open, deferred)</span>
 <span class="c-dim">Hint: Pass --include-closed to include closed tickets.</span>
 
 <span class="c-prompt">$</span> nitpicking rel graph
@@ -1313,7 +1359,7 @@
 <span class="c-dim">      Pass --include-closed to include closed tickets.</span></pre>
           </div></div>
           <div class="rationale">
-            <div class="rationale-box"><strong>Layout Rules</strong>Conveys genuine topological structure (trees, chains, diamond joins via <code>(*)</code>, cycles) without ever risking unreadable 2D ASCII line crossings.</div>
+            <div class="rationale-box"><strong>Layout Rules</strong>Renders blocking chains as vertical <code>renderdag-go</code> rail DAGs with canonical IDs only (no duplicated nodes on branching or diamond joins), furthest-downstream-first link ordering, <code>▼</code> arrival cues, <code>┄┄┄</code> component separators, and shared <code>↻ &lt;ticket_id&gt; [cycle]</code> ghost targets for post-merge cycles.</div>
             <div class="rationale-box"><strong>Edge Cases &amp; Constraints</strong>In <code>rel graph</code>, each symmetric <code>related_to</code> edge is rendered once on the smaller canonical ID (matching the one canonical edge per pair in <code>NP-CMD-REL-004</code>).</div>
           </div>
         </div>
@@ -1629,7 +1675,7 @@ only in second       5  <span class="c-dim">2026-12-06 16:05:00Z (2h ago)</span>
             <span class="lineage">Inspired by <code>jj log</code> and <code>git log</code></span>
           </div>
           <p>
-            Connects every durable event along a clean left-hand vertical rail (<code>│</code>) anchored by per-category glyphs (<code>+</code>, <code>→</code>, <code>~</code>, <code>#</code>, <code>⇄</code>, <code>≡</code>) and a scoped Audit Event Palette. Line 1 aligns <code>&lt;glyph&gt; &lt;op_type&gt;</code>, UTC timestamp, muted <code>op_id</code>, and author; subsequent lines format structured fields or GFM prose (<code>description</code>, <code>acceptance_criteria</code>, and comment bodies including <code>closing_reason</code>) cleanly along the rail — rendered as word-wrapped GFM on a TTY (capped at 96 columns, with blank rail lines omitting trailing spaces) and verbatim UTF-8 when piped, while <code>--oneline</code> normalizes CRLF, CR, and LF line breaks to spaces (see <a href="#sec-degradation">Section 20</a> for ANSI 16-color and <code>NO_COLOR</code> fallback mappings).
+            Connects every durable event along a clean left-hand vertical rail (<code>│</code>) anchored by per-category glyphs (<code>+</code>, <code>→</code>, <code>~</code>, <code>#</code>, <code>⇄</code>, <code>≡</code>) and a scoped Audit Event Palette. Line 1 aligns <code>&lt;glyph&gt; &lt;op_type&gt;</code>, UTC timestamp, muted <code>op_id</code>, and author; subsequent lines format structured fields or GFM prose (<code>description</code>, <code>acceptance_criteria</code>, and comment bodies including <code>closing_reason</code>) cleanly along the rail — rendered as word-wrapped GFM to the full available TTY width (minus the active rail prefix, with blank rail lines omitting trailing spaces) and verbatim UTF-8 when piped, while <code>--oneline</code> normalizes CRLF, CR, and LF line breaks to spaces (see <a href="#sec-degradation">Section 20</a> for ANSI 16-color and <code>NO_COLOR</code> fallback mappings).
           </p>
           <div class="term-wrap"><div class="term-frame">
             <div class="term-bar"><span><span class="term-dots"><i></i><i></i><i></i></span>TTY · 80 columns</span><span><code>nitpicking ticket history AUTH-4c5d6e</code></span></div>
@@ -2433,7 +2479,7 @@ AUTH-9p1q2r<span class="c-dim">⇥</span>P1<span class="c-dim">⇥</span>open<sp
             <tr>
               <td><strong>Wide (&gt;80 cols, e.g. 120)</strong></td>
               <td>Fixed left columns remain fixed; fluid <code>TITLE</code> expands to full terminal width, eliminating truncation and omitting the truncation <code>Hint:</code>.</td>
-              <td>Prose paragraphs cap at 96 columns (with <code>───</code> hairline rules up to 100 columns) so long descriptions remain comfortable to read while unbreakable tokens (<code>claim_token</code>, <code>op_id</code>) never wrap.</td>
+              <td>GFM prose, lists, blockquotes, and tables wrap to the full available TTY width (minus active prefix/rail/indent, with <code>───</code> chrome hairline rules up to 100 columns) so wide terminals use the viewport cleanly while unbreakable tokens (<code>claim_token</code>, <code>op_id</code>) never wrap.</td>
             </tr>
           </tbody>
         </table>
@@ -2544,10 +2590,104 @@ AUTH-9p1q2r<span class="c-dim">⇥</span>P1<span class="c-dim">⇥</span>open<sp
 
       <!-- SECTION 20: 16-COLOR & NO_COLOR DEGRADATION -->
       <section id="sec-degradation">
-        <h2>20. Color Degradation: <code>ticket history</code> in 16-Color &amp; <code>NO_COLOR</code></h2>
+        <h2>20. Color Degradation: Scoped Palettes in 16-Color &amp; <code>NO_COLOR</code></h2>
         <p>
-          <strong>Scope &amp; Requirements:</strong> <code>ticket history</code> uses three extended 256-color/truecolor accents (<code>rose</code>, <code>indigo</code>, <code>orange</code>) in its scoped Audit Event Palette (<a href="#sec-history">Section 12</a>). On basic 16-color ANSI terminals, those hues MUST NOT fall back to <code>magenta</code> (reserved for claims), <code>yellow</code> (<code>P1</code>/deferred/caution), <code>red</code> (blockers/errors), or <code>cyan</code> (ticket IDs).
+          <strong>Scope &amp; Requirements:</strong> Two scoped palettes use extended 256-color/truecolor accents: <code>ticket history</code>'s Audit Event Palette (<a href="#sec-history">Section 12</a>) and the GFM Markdown Palette (<a href="#sec-show">Section 5</a>). On basic 16-color ANSI terminals, extended accents MUST NOT fall back to <code>magenta</code> (reserved for claims), <code>yellow</code> (<code>P1</code>/deferred/caution), <code>red</code> (blockers/errors), or <code>cyan</code> (ticket IDs).
         </p>
+
+        <h3>Scoped Markdown Palette (Bright Glacier) Degradation</h3>
+        <table class="doc-table">
+          <thead>
+            <tr>
+              <th>Markdown Role</th>
+              <th>Truecolor / 256-Color</th>
+              <th>ANSI 16-Color Fallback</th>
+              <th><code>NO_COLOR</code> / Piped</th>
+              <th>Typography &amp; Fallback Rule</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>H1 (<code># </code>)</td>
+              <td><code>15</code> white <code>bold underline</code></td>
+              <td><code>white bold underline</code></td>
+              <td><code># Heading</code></td>
+              <td>Always prefixed with AST depth <code># </code> (ATX and Setext).</td>
+            </tr>
+            <tr>
+              <td>H2 (<code>## </code>)</td>
+              <td><code>117</code> bright sky <code>bold</code></td>
+              <td><code>white bold</code></td>
+              <td><code>## Heading</code></td>
+              <td>Always prefixed with AST depth <code>## </code>.</td>
+            </tr>
+            <tr>
+              <td>H3 (<code>### </code>)</td>
+              <td><code>159</code> bright ice <code>bold italic</code></td>
+              <td><code>white bold italic</code></td>
+              <td><code>### Heading</code></td>
+              <td>Always prefixed with AST depth <code>### </code>.</td>
+            </tr>
+            <tr>
+              <td>H4–H6 (<code>#### </code>…)</td>
+              <td><code>153</code> soft sky <code>italic</code></td>
+              <td><code>dim italic</code></td>
+              <td><code>#### Heading</code></td>
+              <td>Always prefixed with AST depth <code>#</code> markers.</td>
+            </tr>
+            <tr>
+              <td>Inline <code>**bold**</code> / <code>*italic*</code> / <code>~~strike~~</code></td>
+              <td><code>15</code> white <code>bold</code> / default <code>italic</code> / <code>dim strikethrough</code></td>
+              <td><code>white bold</code> / <code>italic</code> / <code>dim strikethrough</code></td>
+              <td>plain text</td>
+              <td>ANSI-aware display-width wrapping preserves active inline styles across line breaks.</td>
+            </tr>
+            <tr>
+              <td>Inline <code>`code`</code></td>
+              <td><code>115</code> soft mint (backticks stripped)</td>
+              <td><code>dim</code> (backticks <strong>retained</strong>)</td>
+              <td><code>`code`</code> (backticks <strong>retained</strong>)</td>
+              <td>Retaining backticks on 16-color and <code>NO_COLOR</code> preserves code legibility without colliding with <code>cyan</code> IDs.</td>
+            </tr>
+            <tr>
+              <td>Code Blocks</td>
+              <td><code>dim</code> (2-space indented)</td>
+              <td><code>dim</code> (2-space indented)</td>
+              <td>plain (2-space indented)</td>
+              <td>Indented 2 spaces inside active prefix/rail.</td>
+            </tr>
+            <tr>
+              <td>Links</td>
+              <td><code>blue underline</code></td>
+              <td><code>blue underline</code></td>
+              <td><code>label (dest)</code></td>
+              <td>Matches <code>blue</code> informational-link semantics; keeps visible destination URLs.</td>
+            </tr>
+            <tr>
+              <td>Blockquote <code>&gt; </code></td>
+              <td><code>dim</code></td>
+              <td><code>dim</code></td>
+              <td><code>&gt; </code></td>
+              <td>Distinct from <code>│</code> comment and history timeline rails.</td>
+            </tr>
+            <tr>
+              <td>List Markers (<code>• </code> / <code>1. </code>)</td>
+              <td><code>• </code> <code>dim</code> / <code>1. </code> <code>117</code> bright sky</td>
+              <td><code>dim</code></td>
+              <td><code>• </code> / <code>1. </code></td>
+              <td>Exact hanging indent aligned under first character after marker; compact tight lists, blank-separated loose lists.</td>
+            </tr>
+            <tr>
+              <td>Table Header &amp; Rules</td>
+              <td>Header <code>153</code> soft sky <code>bold</code>; <code>━</code> / <code>─</code> rules <code>dim</code></td>
+              <td>Header <code>white bold</code>; <code>━</code> / <code>─</code> rules <code>dim</code></td>
+              <td>Plain header; <code>━</code> / <code>─</code> rules</td>
+              <td>1-space cell padding, 2-space column gap, no vertical borders, stacked key-value fallback on very narrow TTYs.</td>
+            </tr>
+          </tbody>
+        </table>
+
+        <h3>Audit Event Palette (<code>ticket history</code>) Degradation</h3>
 
         <table class="doc-table">
           <thead>

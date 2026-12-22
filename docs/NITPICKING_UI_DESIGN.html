@@ -663,8 +663,8 @@
             <tbody>
               <tr>
                 <td>Boolean &amp; Node Glyphs</td>
-                <td><code>✓</code> = <code>ready</code> true; <code>●</code> = <code>claimed</code> true; <code>-</code> = absent boolean; <code>·</code> = metadata/footer/help separator; <code>▶</code> = focused item; <code>[x]</code>/<code>[ ]</code> = multi-select; audit rail: <code>+</code> create, <code>→</code> state, <code>~</code> field, <code>#</code> label, <code>⇄</code> rel, <code>≡</code> comment</td>
-                <td>Keep glyph roles unambiguous by context: <code>·</code> is separator only (never absent boolean), <code>●</code> is claimed only (never timeline or bullet), <code>✓</code> is ready only (never winner, checkbox, or <code>Created</code>); <code>→</code> serves transitions and <code>state_set</code>; <code>+</code> serves <code>ticket_create</code>, label/rel additions, <code>+N added</code>, and <code>(+N children)</code>; <code>ticket history</code> uses its own 6 event glyphs</td>
+                <td><code>✓</code> = <code>ready</code> true; <code>●</code> = <code>claimed</code> true; <code>■</code> = blocking-chain node (<code>rel summary</code>); <code>↻</code> = cycle back-edge target (<code>rel summary</code>); <code>-</code> = absent boolean; <code>·</code> = metadata/footer/help separator; <code>▶</code> = focused item; <code>[x]</code>/<code>[ ]</code> = multi-select; audit rail: <code>+</code> create, <code>→</code> state, <code>~</code> field, <code>#</code> label, <code>⇄</code> rel, <code>≡</code> comment</td>
+                <td>Keep glyph roles unambiguous by context: <code>·</code> is separator only (never absent boolean), <code>●</code> is claimed only (never timeline, bullet, or DAG node), <code>■</code>/<code>↻</code> belong to <code>rel summary</code> blocking-chain DAGs (degrading to <code>o</code>/<code>@</code> in <code>ASCIILarge</code>), <code>✓</code> is ready only (never winner, checkbox, or <code>Created</code>); <code>→</code> serves transitions and <code>state_set</code>; <code>+</code> serves <code>ticket_create</code>, label/rel additions, <code>+N added</code>, and <code>(+N children)</code>; <code>ticket history</code> uses its own 6 event glyphs</td>
               </tr>
               <tr>
                 <td>Proportion &amp; Stacked Bars</td>
@@ -673,13 +673,13 @@
               </tr>
               <tr>
                 <td>Connectors &amp; Rules</td>
-                <td><code>─▶</code> (<code>red</code>) blocking, <code>↔</code> (<code>blue</code>) related, <code>→</code> (<code>green</code>/<code>yellow</code>) transition, <code>───</code> (<code>dim</code>) section/panel hairline rules; GFM Markdown tables use per-column <code>━</code> beneath headers and <code>─</code> between body rows (both <code>dim</code>, no vertical borders)</td>
-                <td>Use single-line <code>───</code> for chrome dividers (no <code>═══</code> dividers) and borderless <code>━</code>/<code>─</code> per-column rules for GFM tables; avoid ad-hoc arrow glyphs like <code>▲</code> or <code>⊘</code></td>
+                <td><code>─▶</code> (<code>red</code>) blocking, <code>▼</code> (<code>dim</code>) downward blocking arrival cue in <code>rel summary</code>, <code>↔</code> (<code>blue</code>) related, <code>→</code> (<code>green</code>/<code>yellow</code>) transition, <code>───</code> (<code>dim</code>) section/panel hairline rules, <code>┄┄┄</code> (<code>dim</code>) chain separator in <code>rel summary</code>; GFM Markdown tables use per-column <code>━</code> beneath headers and <code>─</code> between body rows (both <code>dim</code>, no vertical borders)</td>
+                <td>Use single-line <code>───</code> for chrome dividers (no <code>═══</code> dividers), light <code>┄┄┄</code> between blocking-chain components (<code>---</code> in <code>ASCIILarge</code>), and borderless <code>━</code>/<code>─</code> per-column rules for GFM tables; avoid ad-hoc arrow glyphs like <code>▲</code> or <code>⊘</code></td>
               </tr>
               <tr>
                 <td>Pills &amp; Anomaly Tokens</td>
-                <td>Bracketed pills: <code>[DRY RUN]</code>, <code>[UNHEALTHY]</code>, <code>[HEALTHY]</code>, <code>[MERGED]</code>, <code>[COMBINED]</code>; exact tokens: <code>[dangling_parent]</code>, <code>[parent_cycle]</code>, <code>[blocker_cycle]</code></td>
-                <td>Bracketed pills remain legible under <code>NO_COLOR</code>; anomaly tokens always use their canonical spelling (<code>NP-FLAGS-005</code>)</td>
+                <td>Bracketed pills: <code>[DRY RUN]</code>, <code>[UNHEALTHY]</code>, <code>[HEALTHY]</code>, <code>[MERGED]</code>, <code>[COMBINED]</code>, <code>[cycle]</code> (<code>rel summary</code> cycle ghost row); exact tokens: <code>[dangling_parent]</code>, <code>[parent_cycle]</code>, <code>[blocker_cycle]</code></td>
+                <td>Bracketed pills remain legible under <code>NO_COLOR</code>; anomaly tokens always use their canonical spelling (<code>NP-FLAGS-005</code>). Post-merge <code>blocker_cycle</code> diagnostics keep their exact token in <code>workspace doctor</code>; <code>rel summary</code> flags broken back-edges directly on the repeated target row with <code>↻ &lt;ticket_id&gt; [cycle]</code> (<code>@</code> in <code>ASCIILarge</code>).</td>
               </tr>
               <tr>
                 <td>Row Geometry &amp; Timestamps</td>
@@ -1271,16 +1271,16 @@
       <section id="sec-graph">
         <h2>7. Topology Summaries &amp; Full Graphs: <code>rel summary</code> and <code>rel graph</code></h2>
         <p>
-          <strong>Scope &amp; Requirements:</strong> <code>rel summary</code> groups active tickets (<code>open</code> and <code>deferred</code> by default; pass <code>--include-closed</code> for <code>closed</code> tickets) into three distinct topologies — parent hierarchies, blocking chains (directed DAGs with possible cycles), and symmetric <code>related_to</code> clusters. <code>rel graph</code> dumps every visible node alongside its active edges across three edge types. 2D ASCII graph art collapses on real workspaces in 80 columns.
+          <strong>Scope &amp; Requirements:</strong> <code>rel summary</code> groups active tickets (<code>open</code> and <code>deferred</code> by default; pass <code>--include-closed</code> for <code>closed</code> tickets) into three distinct topologies — parent hierarchies, blocking chains (directed DAGs with possible post-merge cycles), and symmetric <code>related_to</code> clusters. <code>rel graph</code> dumps every visible node alongside its active edges across three edge types. Blocking chains render compactly as vertical rail DAGs backed by <code>renderdag-go</code>, keeping canonical IDs deduplicated and legible in 80 columns.
         </p>
 
         <div class="pattern">
           <div class="pattern-head">
             <h3>Sectioned Topology Digest (<code>rel summary</code>) &amp; Node-Grouped Adjacency List (<code>rel graph</code>)</h3>
-            <span class="lineage">Inspired by <code>cargo tree</code> (<code>(*)</code> deduplication)</span>
+            <span class="lineage">Powered by <code>renderdag-go</code> vertical rail DAGs</span>
           </div>
           <p>
-            For <code>rel summary</code>, renders each hierarchy as a compact mini-tree, each blocking chain as wrapped directional flows (<code>blocker ─▶ blocked</code> in the section header; long chains wrap onto indented <code>  ─▶</code> continuation lines so they never look like separate branches, diamond joins use <code>(*)</code>, and cycles carry <code>[blocker_cycle]</code>), and each related cluster as a wrapped <code>↔</code> list. For <code>rel graph</code>, prints each node in canonical ID order with its active edges indented right underneath — scaling smoothly to hundreds of tickets in 80 columns.
+            For <code>rel summary</code>, renders each hierarchy as a compact mini-tree, each blocking chain as a vertical <code>renderdag-go</code> rail DAG (canonical <code>TicketID</code>s only; <code>BoxDrawingRenderer</code> curved glyphs with <code>MinRowHeight: 2</code>; <code>dim</code> rails and downward <code>▼</code> arrival cues injected above non-entry nodes; <code>cyan</code> <code>■</code> node glyphs and IDs preserving <code>●</code> strictly for <code>claimed</code>; outgoing links ordered furthest-downstream-first so spine edges stay straight on the left; inline <code>#N</code> on row 0 with subtle <code>┄┄┄</code> dividers between chains; post-merge cycles broken deterministically into one shared ghost target row per unique target rendered with <code>red bold</code> <code>↻</code> and <code>[cycle]</code> with no <code>[blocker_cycle]</code> header badge; trailing blank padding trimmed per chain), and each related cluster as a wrapped <code>↔</code> list. When <code>NO_COLOR</code>, non-TTY, <code>TERM=dumb</code>, or <code>ACCESSIBLE=1</code> applies, blocking chains switch to <code>ASCIILargeRenderer</code> (<code>MinRowHeight: 2</code>, zero ANSI escapes) using pure ASCII glyphs (<code>o</code> nodes, <code>v</code> arrival cues, <code>@</code> cycle ghost nodes, <code>---</code> chain dividers, and <code>[blocker v blocked]</code> header). For <code>rel graph</code>, prints each node in canonical ID order with its active edges indented right underneath — scaling smoothly to hundreds of tickets in 80 columns.
           </p>
           <div class="term-wrap"><div class="term-frame">
             <div class="term-bar"><span><span class="term-dots"><i></i><i></i><i></i></span>TTY · 80 columns</span><span><code>nitpicking rel summary</code> &amp; <code>nitpicking rel graph</code></span></div>
@@ -1296,18 +1296,35 @@
   <span class="c-dim">#2</span>  <span class="c-cyan">AUTH-8z2v4w</span> <span class="c-yellow b">[dangling_parent]</span> <span class="c-cyan">AUTH-dead00</span> <span class="c-dim">(2 tickets)</span>
       <span class="c-dim">└─</span> <span class="c-cyan">AUTH-8z2v5w</span>
 
-<span class="c-white b">Blocking Chains (4)</span> <span class="c-dim">[blocker ─▶ blocked] ───────────────────────────────────────</span>
-  <span class="c-dim">#1</span>  <span class="c-cyan">AUTH-8z2v4w</span> <span class="c-red">─▶</span> <span class="c-cyan">AUTH-0r0t1v</span>
-  <span class="c-dim">#2</span>  <span class="c-cyan">AUTH-7k2m9p</span> <span class="c-red">─▶</span> <span class="c-cyan">AUTH-2d4f8h</span> <span class="c-red">─▶</span> <span class="c-cyan">AUTH-4c5d6e</span> <span class="c-red">─▶</span> <span class="c-cyan">AUTH-9p1q2r</span>
-      <span class="c-cyan">AUTH-7k2m9p</span> <span class="c-red">─▶</span> <span class="c-cyan">AUTH-4c5d6e</span> <span class="c-dim">(*)</span>
-  <span class="c-dim">#3</span>  <span class="c-cyan">AUTH-8a0001</span> <span class="c-red">─▶</span> <span class="c-cyan">AUTH-8b0002</span> <span class="c-red">─▶</span> <span class="c-cyan">AUTH-8c0003</span> <span class="c-red">─▶</span> <span class="c-cyan">AUTH-8d0004</span> <span class="c-red">─▶</span> <span class="c-cyan">AUTH-8e0005</span>
-        <span class="c-red">─▶</span> <span class="c-cyan">AUTH-8f0006</span> <span class="c-red">─▶</span> <span class="c-cyan">AUTH-8g0007</span> <span class="c-red">─▶</span> <span class="c-cyan">AUTH-8h0008</span>
-  <span class="c-dim">#4</span>  <span class="c-red b">[blocker_cycle]</span> <span class="c-cyan">AUTH-8c1d2e</span> <span class="c-red">─▶</span> <span class="c-cyan">AUTH-8c1d3e</span> <span class="c-red">─▶</span> <span class="c-cyan">AUTH-8c1d2e</span>
+<span class="c-white b">Blocking Chains (3)</span> <span class="c-dim">[blocker ▼ blocked] ────────────────────────────────────────</span>
+  <span class="c-dim">#1</span>  <span class="c-cyan">■</span>  <span class="c-cyan">AUTH-8z2v4w</span>
+      <span class="c-dim">│</span>
+      <span class="c-dim">▼</span>
+      <span class="c-cyan">■</span>  <span class="c-cyan">AUTH-0r0t1v</span>
+  <span class="c-dim">┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄</span>
+  <span class="c-dim">#2</span>  <span class="c-cyan">■</span>    <span class="c-cyan">AUTH-7k2m9p</span>
+      <span class="c-dim">├─╮</span>
+      <span class="c-dim">│ ▼</span>
+      <span class="c-dim">│</span> <span class="c-cyan">■</span>  <span class="c-cyan">AUTH-2d4f8h</span>
+      <span class="c-dim">├─╯</span>
+      <span class="c-dim">▼</span>
+      <span class="c-cyan">■</span>  <span class="c-cyan">AUTH-4c5d6e</span>
+      <span class="c-dim">│</span>
+      <span class="c-dim">▼</span>
+      <span class="c-cyan">■</span>  <span class="c-cyan">AUTH-9p1q2r</span>
+  <span class="c-dim">┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄</span>
+  <span class="c-dim">#3</span>  <span class="c-cyan">■</span>  <span class="c-cyan">AUTH-8c1d2e</span>
+      <span class="c-dim">│</span>
+      <span class="c-dim">▼</span>
+      <span class="c-cyan">■</span>  <span class="c-cyan">AUTH-8c1d3e</span>
+      <span class="c-dim">│</span>
+      <span class="c-dim">▼</span>
+      <span class="c-red b">↻</span>  <span class="c-cyan">AUTH-8c1d2e</span> <span class="c-red b">[cycle]</span>
 
 <span class="c-white b">Related Clusters (1)</span> <span class="c-dim">───────────────────────────────────────────────────────────</span>
   <span class="c-dim">#1</span>  <span class="c-cyan">AUTH-3x8y1z</span> <span class="c-blue">↔</span> <span class="c-cyan">AUTH-4c5d6e</span> <span class="c-blue">↔</span> <span class="c-cyan">AUTH-9p1q2r</span>
 
-<span class="c-dim">Active tickets only (open, deferred)  ·  (*) chain already shown above</span>
+<span class="c-dim">Active tickets only (open, deferred)</span>
 <span class="c-dim">Hint: Pass --include-closed to include closed tickets.</span>
 
 <span class="c-prompt">$</span> nitpicking rel graph
@@ -1341,7 +1358,7 @@
 <span class="c-dim">      Pass --include-closed to include closed tickets.</span></pre>
           </div></div>
           <div class="rationale">
-            <div class="rationale-box"><strong>Layout Rules</strong>Conveys genuine topological structure (trees, chains, diamond joins via <code>(*)</code>, cycles) without ever risking unreadable 2D ASCII line crossings.</div>
+            <div class="rationale-box"><strong>Layout Rules</strong>Renders blocking chains as vertical <code>renderdag-go</code> rail DAGs with canonical IDs only (no duplicated nodes on branching or diamond joins), furthest-downstream-first link ordering, <code>▼</code> arrival cues, <code>┄┄┄</code> component separators, and shared <code>↻ &lt;ticket_id&gt; [cycle]</code> ghost targets for post-merge cycles.</div>
             <div class="rationale-box"><strong>Edge Cases &amp; Constraints</strong>In <code>rel graph</code>, each symmetric <code>related_to</code> edge is rendered once on the smaller canonical ID (matching the one canonical edge per pair in <code>NP-CMD-REL-004</code>).</div>
           </div>
         </div>

@@ -415,18 +415,7 @@ func RenderRelSummary(res core.RelSummaryResult, cfg DisplayConfig, theme Theme)
 	}
 
 	sb.WriteByte('\n')
-	sb.WriteString(theme.SectionHeader(fmt.Sprintf("Blocking Chains (%d) [blocker ─▶ blocked]", len(res.BlockingChains)), ruleW) + "\n")
-	for i, b := range res.BlockingChains {
-		cyc := ""
-		if b.BlockerCycle {
-			cyc = theme.S(theme.RedBold, "[blocker_cycle] ")
-		}
-		var parts []string
-		for _, e := range b.Edges {
-			parts = append(parts, fmt.Sprintf("%s %s %s", theme.S(theme.Cyan, e.BlockerID), theme.S(theme.Red, "─▶"), theme.S(theme.Cyan, e.BlockedID)))
-		}
-		fmt.Fprintf(&sb, "  #%d  %s%s\n", i+1, cyc, strings.Join(parts, "  "))
-	}
+	sb.WriteString(renderBlockingChains(res.BlockingChains, ruleW, cfg, theme))
 
 	sb.WriteByte('\n')
 	sb.WriteString(theme.SectionHeader(fmt.Sprintf("Related Clusters (%d)", len(res.RelatedClusters)), ruleW) + "\n")

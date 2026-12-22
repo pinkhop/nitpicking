@@ -175,6 +175,6 @@ func (t Theme) Rule(width int) string {
 
 func (t Theme) SectionHeader(title string, width int) string {
 	w := max(40, min(width, 100))
-	rem := max(3, w-len(title)-1)
+	rem := max(3, w-len([]rune(title))-1)
 	return t.S(t.WhiteBold, title) + " " + t.S(t.Dim, strings.Repeat("─", rem))
 }

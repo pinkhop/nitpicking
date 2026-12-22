@@ -139,6 +139,58 @@ func TestUI_GoldenTablesAndDetailViews(t *testing.T) {
 		checkGolden(t, "ticket_show_detail.golden", got)
 	})
 
+	t.Run("rel summary detail", func(t *testing.T) {
+		t.Parallel()
+
+		// Given
+		res := core.RelSummaryResult{
+			Hierarchies: []core.HierarchyComponent{
+				{
+					RootIDs:   []string{"AUTH-0r0t1v"},
+					MemberIDs: []string{"AUTH-0r0t1v", "AUTH-2d4f8h", "AUTH-4c5d6e"},
+					Edges: []core.HierarchyEdge{
+						{ChildID: "AUTH-2d4f8h", ParentID: "AUTH-0r0t1v"},
+						{ChildID: "AUTH-4c5d6e", ParentID: "AUTH-0r0t1v"},
+					},
+				},
+			},
+			BlockingChains: []core.BlockingChainComponent{
+				{
+					MemberIDs: []string{"AUTH-0r0t1v", "AUTH-8z2v4w"},
+					Edges: []core.BlockingEdge{
+						{BlockerID: "AUTH-8z2v4w", BlockedID: "AUTH-0r0t1v"},
+					},
+				},
+				{
+					MemberIDs: []string{"AUTH-2d4f8h", "AUTH-4c5d6e", "AUTH-7k2m9p", "AUTH-9p1q2r"},
+					Edges: []core.BlockingEdge{
+						{BlockerID: "AUTH-2d4f8h", BlockedID: "AUTH-4c5d6e"},
+						{BlockerID: "AUTH-4c5d6e", BlockedID: "AUTH-9p1q2r"},
+						{BlockerID: "AUTH-7k2m9p", BlockedID: "AUTH-2d4f8h"},
+						{BlockerID: "AUTH-7k2m9p", BlockedID: "AUTH-4c5d6e"},
+					},
+				},
+				{
+					MemberIDs:    []string{"AUTH-8c1d2e", "AUTH-8c1d3e"},
+					BlockerCycle: true,
+					Edges: []core.BlockingEdge{
+						{BlockerID: "AUTH-8c1d2e", BlockedID: "AUTH-8c1d3e"},
+						{BlockerID: "AUTH-8c1d3e", BlockedID: "AUTH-8c1d2e"},
+					},
+				},
+			},
+			RelatedClusters: []core.RelatedCluster{
+				{MemberIDs: []string{"AUTH-3x8y1z", "AUTH-4c5d6e", "AUTH-9p1q2r"}},
+			},
+		}
+
+		// When
+		got := ui.RenderRelSummary(res, cfg, theme)
+
+		// Then
+		checkGolden(t, "rel_summary_detail.golden", got)
+	})
+
 	t.Run("rel tree detail", func(t *testing.T) {
 		t.Parallel()
 

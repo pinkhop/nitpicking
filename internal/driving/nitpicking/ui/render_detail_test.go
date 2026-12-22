@@ -277,3 +277,153 @@ func TestRenderTicketShow_SummaryMode_Unchanged(t *testing.T) {
 		t.Fatalf("expected comment bodies omitted in summary mode, got:\n%s", got)
 	}
 }
+
+func hierarchiesSection(t *testing.T, rendered string) string {
+	t.Helper()
+	idx := strings.Index(rendered, "Blocking Chains (")
+	if idx < 0 {
+		t.Fatalf("expected Blocking Chains section in output:\n%s", rendered)
+	}
+	return rendered[:idx]
+}
+
+func TestRenderRelSummary_Hierarchies_BlankLineBetweenComponents(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name        string
+		hierarchies []core.HierarchyComponent
+		want        string
+	}{
+		{
+			name:        "zero hierarchies",
+			hierarchies: nil,
+			want: strings.Join([]string{
+				"Hierarchies (0) ────────────────────────────────────────────────────────────────",
+				"",
+				"",
+			}, "\n"),
+		},
+		{
+			name: "single hierarchy",
+			hierarchies: []core.HierarchyComponent{
+				{
+					RootIDs:   []string{"AUTH-0r0t1v"},
+					MemberIDs: []string{"AUTH-0r0t1v", "AUTH-2d4f8h"},
+					Edges: []core.HierarchyEdge{
+						{ChildID: "AUTH-2d4f8h", ParentID: "AUTH-0r0t1v"},
+					},
+				},
+			},
+			want: strings.Join([]string{
+				"Hierarchies (1) ────────────────────────────────────────────────────────────────",
+				"  #1  AUTH-0r0t1v (2 tickets)",
+				"      AUTH-2d4f8h -> AUTH-0r0t1v",
+				"",
+				"",
+			}, "\n"),
+		},
+		{
+			name: "multiple hierarchies separated by one blank line",
+			hierarchies: []core.HierarchyComponent{
+				{
+					RootIDs:   []string{"AUTH-0r0t1v"},
+					MemberIDs: []string{"AUTH-0r0t1v", "AUTH-2d4f8h", "AUTH-4c5d6e"},
+					Edges: []core.HierarchyEdge{
+						{ChildID: "AUTH-2d4f8h", ParentID: "AUTH-0r0t1v"},
+						{ChildID: "AUTH-4c5d6e", ParentID: "AUTH-0r0t1v"},
+					},
+				},
+				{
+					RootIDs:   []string{"AUTH-592dz5"},
+					MemberIDs: []string{"AUTH-592dz5", "AUTH-51z324"},
+					Edges: []core.HierarchyEdge{
+						{ChildID: "AUTH-51z324", ParentID: "AUTH-592dz5"},
+					},
+				},
+				{
+					RootIDs:           []string{"AUTH-8z2v4w"},
+					MemberIDs:         []string{"AUTH-8z2v4w", "AUTH-8z2v5w"},
+					HasDanglingParent: true,
+					Edges: []core.HierarchyEdge{
+						{ChildID: "AUTH-8z2v5w", ParentID: "AUTH-8z2v4w", Dangling: true},
+					},
+				},
+			},
+			want: strings.Join([]string{
+				"Hierarchies (3) ────────────────────────────────────────────────────────────────",
+				"  #1  AUTH-0r0t1v (3 tickets)",
+				"      AUTH-2d4f8h -> AUTH-0r0t1v",
+				"      AUTH-4c5d6e -> AUTH-0r0t1v",
+				"",
+				"  #2  AUTH-592dz5 (2 tickets)",
+				"      AUTH-51z324 -> AUTH-592dz5",
+				"",
+				"  #3  AUTH-8z2v4w (2 tickets)  [dangling_parent]",
+				"      AUTH-8z2v5w -> AUTH-8z2v4w [dangling_parent]",
+				"",
+				"",
+			}, "\n"),
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			// Given
+			res := core.RelSummaryResult{Hierarchies: tc.hierarchies}
+			cfg := ui.DisplayConfig{IsTTY: false, Color: false, Width: 80}
+			theme := ui.NewTheme(false)
+
+			// When
+			got := ui.RenderRelSummary(res, cfg, theme)
+
+			// Then
+			if strings.Contains(got, "\x1b[") {
+				t.Fatalf("expected no ANSI escape sequences in plain output, got:\n%q", got)
+			}
+			if diff := cmp.Diff(tc.want, hierarchiesSection(t, got)); diff != "" {
+				t.Fatalf("hierarchies section mismatch (-want +got):\n%s", diff)
+			}
+		})
+	}
+}
+
+func TestRenderRelSummary_Hierarchies_ColorPreservesBlankLineBetweenComponents(t *testing.T) {
+	t.Parallel()
+
+	// Given
+	res := core.RelSummaryResult{
+		Hierarchies: []core.HierarchyComponent{
+			{
+				RootIDs:   []string{"AUTH-0r0t1v"},
+				MemberIDs: []string{"AUTH-0r0t1v", "AUTH-2d4f8h"},
+				Edges: []core.HierarchyEdge{
+					{ChildID: "AUTH-2d4f8h", ParentID: "AUTH-0r0t1v"},
+				},
+			},
+			{
+				RootIDs:   []string{"AUTH-592dz5"},
+				MemberIDs: []string{"AUTH-592dz5", "AUTH-51z324"},
+				Edges: []core.HierarchyEdge{
+					{ChildID: "AUTH-51z324", ParentID: "AUTH-592dz5"},
+				},
+			},
+		},
+	}
+	cfg := ui.DisplayConfig{IsTTY: true, Color: true, Width: 80}
+	theme := ui.NewTheme(true)
+
+	// When
+	got := ui.RenderRelSummary(res, cfg, theme)
+
+	// Then
+	if !strings.Contains(got, "\x1b[") {
+		t.Fatalf("expected ANSI escape sequences when color is enabled, got:\n%q", got)
+	}
+	wantSep := "      " + theme.S(theme.Cyan, "AUTH-2d4f8h") + " -> " + theme.S(theme.Cyan, "AUTH-0r0t1v") + "\n\n  #2  "
+	if !strings.Contains(got, wantSep) {
+		t.Fatalf("expected single blank line between #1 and #2 in colored output:\ngot:  %q\nwant substring: %q", got, wantSep)
+	}
+}

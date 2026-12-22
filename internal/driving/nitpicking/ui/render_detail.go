@@ -397,6 +397,10 @@ func RenderRelSummary(res core.RelSummaryResult, cfg DisplayConfig, theme Theme)
 
 	sb.WriteString(theme.SectionHeader(fmt.Sprintf("Hierarchies (%d)", len(res.Hierarchies)), ruleW) + "\n")
 	for i, h := range res.Hierarchies {
+		if i > 0 {
+			// strings.Builder.WriteByte never returns a non-nil error.
+			_ = sb.WriteByte('\n')
+		}
 		flags := ""
 		if h.HasDanglingParent {
 			flags += "  " + theme.S(theme.YellowBold, "[dangling_parent]")

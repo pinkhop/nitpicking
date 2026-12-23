@@ -3,6 +3,7 @@ package core_test
 import (
 	"context"
 	"encoding/hex"
+	"math"
 	"slices"
 	"strings"
 	"testing"
@@ -439,6 +440,82 @@ func TestService_FutureOperation_WithinALargerTolerance_IsAccepted(t *testing.T)
 				t.Fatalf("expected a tolerance of 100 seconds to accept the bundle, got %v", err)
 			}
 		})
+	}
+}
+
+func TestService_FutureOperation_WithVeryLargeTolerance_IsAccepted(t *testing.T) {
+	t.Parallel()
+
+	tolerances := []struct {
+		name      string
+		tolerance int64
+	}{
+		{"18446744073709552", 18446744073709552},
+		{"9223372036854775807", math.MaxInt64},
+	}
+	for _, reader := range bundleReaders {
+		for _, tc := range tolerances {
+			t.Run(reader.name+"/"+tc.name, func(t *testing.T) {
+				t.Parallel()
+
+				// Given: the operation is 5 seconds ahead of the local clock.
+				svc, store := newSeededWorkspace(t)
+				ops := seedOperations(seedTicket{ID: "APP-bbbbbb"})
+				ops[0].HLC.PhysicalMS = nowMS + 5_000
+				path := writeBundle(t, store, ops...)
+
+				// When
+				err := reader.run(t, svc, human(), path, tc.tolerance)
+				// Then
+				if err != nil {
+					t.Fatalf("expected tolerance %d to accept the bundle, got %v", tc.tolerance, err)
+				}
+			})
+		}
+	}
+}
+
+func TestService_OperationPastCeiling_WithVeryLargeTolerance_IsRejected(t *testing.T) {
+	t.Parallel()
+
+	tolerances := []struct {
+		name      string
+		tolerance int64
+	}{
+		{"18446744073709552", 18446744073709552},
+		{"9223372036854775807", math.MaxInt64},
+	}
+	pastCeiling := []struct {
+		name   string
+		mutate func(op *crdt.Operation)
+	}{
+		{"wall_time_ms", func(op *crdt.Operation) { op.WallTimeMS = uint64(core.MaxSupportedTimestampMS) + 1 }},
+		{"hlc_physical_ms", func(op *crdt.Operation) { op.HLC.PhysicalMS = uint64(core.MaxSupportedTimestampMS) + 1 }},
+	}
+	for _, reader := range bundleReaders {
+		for _, tol := range tolerances {
+			for _, field := range pastCeiling {
+				t.Run(reader.name+"/"+tol.name+"/"+field.name, func(t *testing.T) {
+					t.Parallel()
+
+					// Given
+					svc, store := newSeededWorkspace(t, seedTicket{ID: "APP-aaaaaa", ClaimToken: "token-a"})
+					ops := seedOperations(seedTicket{ID: "APP-bbbbbb"})
+					field.mutate(&ops[0])
+					path := writeBundle(t, store, ops...)
+					before := takeSnapshot(t, store)
+
+					// When
+					err := reader.run(t, svc, human(), path, tol.tolerance)
+
+					// Then
+					requireRefused(t, err, core.CategoryValidationError, before, takeSnapshot(t, store))
+					if refusal := asRefusal(t, err); refusal.Reason != "timestamp_out_of_range" {
+						t.Fatalf("expected reason timestamp_out_of_range, got %q", refusal.Reason)
+					}
+				})
+			}
+		}
 	}
 }
 

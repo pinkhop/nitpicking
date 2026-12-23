@@ -2,6 +2,7 @@ package core_test
 
 import (
 	"errors"
+	"math"
 	"testing"
 
 	"github.com/pinkhop/nitpicking/internal/core"
@@ -494,6 +495,184 @@ func TestValidateAndAdvanceRemote_TimestampCeilingBoundaries(t *testing.T) {
 			t.Fatalf("returned HLC = %+v, want unchanged %+v", got, badCur)
 		}
 	})
+
+	t.Run("tolerance_at_exact_remaining_headroom_boundary_is_exact", func(t *testing.T) {
+		t.Parallel()
+		// Given: 1001 ms before ceiling, 1 second of tolerance reaches ceiling - 1 ms.
+		nowMS := core.MaxSupportedTimestampMS - 1_001
+		incoming := []crdt.Operation{{
+			OpID:       "op-at-ceiling",
+			HLC:        crdt.HLC{PhysicalMS: ceiling, LogicalCounter: 0},
+			WallTimeMS: uint64(nowMS),
+		}}
+
+		// When
+		got, err := core.ValidateAndAdvanceRemote(cur, nowMS, incoming, 1)
+
+		// Then
+		ce, ok := errors.AsType[*core.Error](err)
+		if !ok {
+			t.Fatalf("expected *core.Error, got %v", err)
+		}
+		if ce.Category != core.CategoryValidationError || ce.Reason != "clock_skew_exceeded" {
+			t.Fatalf("got (%v, %q), want (validation_error, clock_skew_exceeded)", ce.Category, ce.Reason)
+		}
+		if got != cur {
+			t.Fatalf("returned HLC = %+v, want unchanged %+v", got, cur)
+		}
+	})
+
+	t.Run("tolerance_reaching_exact_ceiling_headroom_accepts_ceiling", func(t *testing.T) {
+		t.Parallel()
+		// Given: exactly 1000 ms before ceiling, 1 second of tolerance reaches ceiling.
+		nowMS := core.MaxSupportedTimestampMS - 1_000
+		incoming := []crdt.Operation{{
+			OpID:       "op-at-ceiling",
+			HLC:        crdt.HLC{PhysicalMS: ceiling, LogicalCounter: 0},
+			WallTimeMS: uint64(nowMS),
+		}}
+
+		// When
+		got, err := core.ValidateAndAdvanceRemote(cur, nowMS, incoming, 1)
+		// Then
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		want := crdt.HLC{PhysicalMS: ceiling, LogicalCounter: 0}
+		if got != want {
+			t.Fatalf("HLC = %+v, want %+v", got, want)
+		}
+	})
+
+	t.Run("tolerance_one_second_past_remaining_headroom_clamps_to_ceiling", func(t *testing.T) {
+		t.Parallel()
+		// Given: 1999 ms before ceiling, whole-second headroom is 1, so tolerance 2 exceeds ceiling.
+		nowMS := core.MaxSupportedTimestampMS - 1_999
+		incoming := []crdt.Operation{{
+			OpID:       "op-at-ceiling",
+			HLC:        crdt.HLC{PhysicalMS: ceiling, LogicalCounter: 0},
+			WallTimeMS: uint64(nowMS),
+		}}
+
+		// When
+		got, err := core.ValidateAndAdvanceRemote(cur, nowMS, incoming, 2)
+		// Then
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		want := crdt.HLC{PhysicalMS: ceiling, LogicalCounter: 0}
+		if got != want {
+			t.Fatalf("HLC = %+v, want %+v", got, want)
+		}
+	})
+
+	largeTolerances := []struct {
+		name      string
+		tolerance int64
+	}{
+		{name: "last_mul_non_wrapping_18446744073709551", tolerance: 18446744073709551},
+		{name: "first_mul_wrapping_18446744073709552", tolerance: 18446744073709552},
+		{name: "max_int64_9223372036854775807", tolerance: math.MaxInt64},
+	}
+
+	for _, tc := range largeTolerances {
+		t.Run("large_tolerance_accepts_future_operation/"+tc.name, func(t *testing.T) {
+			t.Parallel()
+			// Given
+			const nowMS int64 = 1_700_000_000_000
+			futureMS := uint64(nowMS) + 5_000
+			incoming := []crdt.Operation{{
+				OpID:       "op-5s-ahead",
+				HLC:        crdt.HLC{PhysicalMS: futureMS, LogicalCounter: 1},
+				WallTimeMS: uint64(nowMS),
+			}}
+
+			// When
+			got, err := core.ValidateAndAdvanceRemote(cur, nowMS, incoming, tc.tolerance)
+			// Then
+			if err != nil {
+				t.Fatalf("unexpected error for tolerance %d: %v", tc.tolerance, err)
+			}
+			want := crdt.HLC{PhysicalMS: futureMS, LogicalCounter: 1}
+			if got != want {
+				t.Fatalf("HLC = %+v, want %+v", got, want)
+			}
+		})
+
+		t.Run("large_tolerance_accepts_operation_at_ceiling/"+tc.name, func(t *testing.T) {
+			t.Parallel()
+			// Given
+			const nowMS int64 = 1_700_000_000_000
+			incoming := []crdt.Operation{{
+				OpID:       "op-at-ceiling",
+				HLC:        crdt.HLC{PhysicalMS: ceiling, LogicalCounter: 0},
+				WallTimeMS: ceiling,
+			}}
+
+			// When
+			got, err := core.ValidateAndAdvanceRemote(cur, nowMS, incoming, tc.tolerance)
+			// Then
+			if err != nil {
+				t.Fatalf("unexpected error for tolerance %d: %v", tc.tolerance, err)
+			}
+			want := crdt.HLC{PhysicalMS: ceiling, LogicalCounter: 0}
+			if got != want {
+				t.Fatalf("HLC = %+v, want %+v", got, want)
+			}
+		})
+
+		t.Run("large_tolerance_rejects_physical_ms_past_ceiling/"+tc.name, func(t *testing.T) {
+			t.Parallel()
+			// Given
+			const nowMS int64 = 1_700_000_000_000
+			incoming := []crdt.Operation{{
+				OpID:       "op-hlc-past-ceiling",
+				HLC:        crdt.HLC{PhysicalMS: ceiling + 1, LogicalCounter: 0},
+				WallTimeMS: uint64(nowMS),
+			}}
+
+			// When
+			got, err := core.ValidateAndAdvanceRemote(cur, nowMS, incoming, tc.tolerance)
+
+			// Then
+			ce, ok := errors.AsType[*core.Error](err)
+			if !ok {
+				t.Fatalf("expected *core.Error, got %v", err)
+			}
+			if ce.Category != core.CategoryValidationError || ce.Reason != "timestamp_out_of_range" {
+				t.Fatalf("got (%v, %q), want (validation_error, timestamp_out_of_range)", ce.Category, ce.Reason)
+			}
+			if got != cur {
+				t.Fatalf("returned HLC = %+v, want unchanged %+v", got, cur)
+			}
+		})
+
+		t.Run("large_tolerance_rejects_wall_time_past_ceiling/"+tc.name, func(t *testing.T) {
+			t.Parallel()
+			// Given
+			const nowMS int64 = 1_700_000_000_000
+			incoming := []crdt.Operation{{
+				OpID:       "op-wall-past-ceiling",
+				HLC:        crdt.HLC{PhysicalMS: uint64(nowMS), LogicalCounter: 0},
+				WallTimeMS: ceiling + 1,
+			}}
+
+			// When
+			got, err := core.ValidateAndAdvanceRemote(cur, nowMS, incoming, tc.tolerance)
+
+			// Then
+			ce, ok := errors.AsType[*core.Error](err)
+			if !ok {
+				t.Fatalf("expected *core.Error, got %v", err)
+			}
+			if ce.Category != core.CategoryValidationError || ce.Reason != "timestamp_out_of_range" {
+				t.Fatalf("got (%v, %q), want (validation_error, timestamp_out_of_range)", ce.Category, ce.Reason)
+			}
+			if got != cur {
+				t.Fatalf("returned HLC = %+v, want unchanged %+v", got, cur)
+			}
+		})
+	}
 }
 
 func TestValidateAndAdvanceRemote_EmptyIncomingAndLogicalCounterBounds(t *testing.T) {

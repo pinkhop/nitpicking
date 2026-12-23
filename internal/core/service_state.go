@@ -113,9 +113,6 @@ func (s *Service) StateClose(ctx context.Context, req StateCloseRequest) (StateT
 			return NewError(CategoryValidationError, "invalid_retain_claim", "Invalid --retain-claim",
 				fmt.Sprintf("ticket %s is not claimed; --retain-claim cannot be used", tid))
 		}
-		if err := AuthorizeClaim(tid, clPtr, req.Token); err != nil {
-			return err
-		}
 
 		childrenMap := ComputeChildrenMap(rm.Reduced.Tickets)
 		desc := CollectDescendants(tid, childrenMap)
@@ -129,6 +126,9 @@ func (s *Service) StateClose(ctx context.Context, req StateCloseRequest) (StateT
 		if !req.Cascade && len(targetDesc) > 0 {
 			return NewError(CategoryValidationError, "non_closed_descendants", "Non-closed descendants",
 				fmt.Sprintf("ticket %s has %d non-closed descendant(s); pass --cascade to close them", tid, len(targetDesc)))
+		}
+		if err := AuthorizeClaim(tid, clPtr, req.Token); err != nil {
+			return err
 		}
 		if req.Cascade && len(targetDesc) > 0 {
 			var claimedDesc []string

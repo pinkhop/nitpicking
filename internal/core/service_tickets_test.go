@@ -364,6 +364,79 @@ func TestService_TicketDelete_InvalidChildHandling_ChangesNothing(t *testing.T) 
 	}
 }
 
+func TestService_TicketDelete_WithoutChildrenMode_ChildRequirementBeforeClaimConflict(t *testing.T) {
+	t.Parallel()
+
+	tokens := map[string]core.OptionalToken{
+		"missing token": {},
+		"wrong token":   tokenOf("token-wrong"),
+	}
+	for _, childState := range []crdt.State{crdt.StateOpen, crdt.StateClosed} {
+		for tokenName, token := range tokens {
+			t.Run(string(childState)+"/"+tokenName, func(t *testing.T) {
+				t.Parallel()
+
+				// Given: a claimed parent with a child and no --children mode.
+				svc, store := newSeededWorkspace(
+					t,
+					seedTicket{ID: "APP-aaaaaa", ClaimToken: "token-a"},
+					seedTicket{ID: "APP-bbbbbb", Parent: "APP-aaaaaa", State: childState},
+				)
+				before := takeSnapshot(t, store)
+
+				// When
+				_, err := svc.TicketDelete(t.Context(), core.TicketDeleteRequest{
+					Shared: human(), TicketID: "APP-aaaaaa", Token: token,
+				})
+
+				// Then
+				requireRefused(t, err, core.CategoryValidationError, before, takeSnapshot(t, store))
+				requireSame(t, "reason", "children_mode_required", asRefusal(t, err).Reason)
+			})
+		}
+	}
+}
+
+func TestService_TicketDelete_WithChildrenMode_TargetClaimCheckedBeforeDescendantClaims(t *testing.T) {
+	t.Parallel()
+
+	modes := []core.ChildrenDeleteMode{core.ChildrenDelete, core.ChildrenDetach}
+	tokens := map[string]core.OptionalToken{
+		"missing token": {},
+		"wrong token":   tokenOf("token-wrong"),
+	}
+	for _, mode := range modes {
+		for tokenName, token := range tokens {
+			t.Run(string(mode)+"/"+tokenName, func(t *testing.T) {
+				t.Parallel()
+
+				// Given: both the target and its child are claimed.
+				const target = "APP-aaaaaa"
+				svc, store := newSeededWorkspace(
+					t,
+					seedTicket{ID: target, ClaimToken: "token-a"},
+					seedTicket{ID: "APP-bbbbbb", Parent: target, ClaimToken: "token-b"},
+				)
+				before := takeSnapshot(t, store)
+
+				// When
+				_, err := svc.TicketDelete(t.Context(), core.TicketDeleteRequest{
+					Shared: human(), TicketID: target, Children: mode, Token: token,
+				})
+
+				// Then
+				requireRefused(t, err, core.CategoryClaimConflict, before, takeSnapshot(t, store))
+				refusal := asRefusal(t, err)
+				if refusal.Context == nil {
+					t.Fatalf("expected refusal context naming %s, got nil", target)
+				}
+				requireSame(t, "named target", target, refusal.Context.TicketID)
+				requireSame(t, "descendant ids", []string(nil), refusal.Context.TicketIDs)
+			})
+		}
+	}
+}
+
 func TestService_TicketHistory_RecordsDurableMutationsInOrderAndExcludesClaims(t *testing.T) {
 	t.Parallel()
 

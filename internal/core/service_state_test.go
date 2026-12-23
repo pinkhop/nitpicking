@@ -64,6 +64,113 @@ func TestService_StateClose_WithoutCascade_OpenOrDeferredDescendant_ChangesNothi
 	}
 }
 
+func TestService_StateClose_WithoutCascade_NonClosedDescendantBeforeClaimConflict(t *testing.T) {
+	t.Parallel()
+
+	tokens := map[string]core.OptionalToken{
+		"missing token": {},
+		"wrong token":   tokenOf("token-wrong"),
+	}
+	for _, state := range []crdt.State{crdt.StateOpen, crdt.StateDeferred} {
+		for tokenName, token := range tokens {
+			t.Run(string(state)+"/"+tokenName, func(t *testing.T) {
+				t.Parallel()
+
+				// Given: a claimed parent with a non-closed descendant.
+				svc, store := newSeededWorkspace(
+					t,
+					seedTicket{ID: "APP-aaaaaa", ClaimToken: "token-a"},
+					seedTicket{ID: "APP-bbbbbb", Parent: "APP-aaaaaa", State: crdt.StateClosed},
+					seedTicket{ID: "APP-cccccc", Parent: "APP-bbbbbb", State: state},
+				)
+				before := takeSnapshot(t, store)
+
+				// When
+				_, err := svc.StateClose(t.Context(), core.StateCloseRequest{
+					Shared: human(), TicketID: "APP-aaaaaa", ClosingReason: "Done", Token: token,
+				})
+
+				// Then
+				requireRefused(t, err, core.CategoryValidationError, before, takeSnapshot(t, store))
+				requireSame(t, "reason", "non_closed_descendants", asRefusal(t, err).Reason)
+			})
+		}
+	}
+}
+
+func TestService_StateClose_WithoutCascade_AllDescendantsClosed_RequiresClaimToken(t *testing.T) {
+	t.Parallel()
+
+	tokens := map[string]core.OptionalToken{
+		"missing token": {},
+		"wrong token":   tokenOf("token-wrong"),
+	}
+	for tokenName, token := range tokens {
+		t.Run(tokenName, func(t *testing.T) {
+			t.Parallel()
+
+			// Given: a claimed parent whose descendants are all closed.
+			const target = "APP-aaaaaa"
+			svc, store := newSeededWorkspace(
+				t,
+				seedTicket{ID: target, ClaimToken: "token-a"},
+				seedTicket{ID: "APP-bbbbbb", Parent: target, State: crdt.StateClosed},
+			)
+			before := takeSnapshot(t, store)
+
+			// When
+			_, err := svc.StateClose(t.Context(), core.StateCloseRequest{
+				Shared: human(), TicketID: target, ClosingReason: "Done", Token: token,
+			})
+
+			// Then
+			requireRefused(t, err, core.CategoryClaimConflict, before, takeSnapshot(t, store))
+			refusal := asRefusal(t, err)
+			if refusal.Context == nil {
+				t.Fatalf("expected refusal context naming %s, got nil", target)
+			}
+			requireSame(t, "named target", target, refusal.Context.TicketID)
+		})
+	}
+}
+
+func TestService_StateClose_Cascade_TargetClaimCheckedBeforeDescendantClaims(t *testing.T) {
+	t.Parallel()
+
+	tokens := map[string]core.OptionalToken{
+		"missing token": {},
+		"wrong token":   tokenOf("token-wrong"),
+	}
+	for tokenName, token := range tokens {
+		t.Run(tokenName, func(t *testing.T) {
+			t.Parallel()
+
+			// Given: both the target and an open descendant are claimed.
+			const target = "APP-aaaaaa"
+			svc, store := newSeededWorkspace(
+				t,
+				seedTicket{ID: target, ClaimToken: "token-a"},
+				seedTicket{ID: "APP-bbbbbb", Parent: target, State: crdt.StateOpen, ClaimToken: "token-b"},
+			)
+			before := takeSnapshot(t, store)
+
+			// When
+			_, err := svc.StateClose(t.Context(), core.StateCloseRequest{
+				Shared: human(), TicketID: target, ClosingReason: "Done", Cascade: true, Token: token,
+			})
+
+			// Then
+			requireRefused(t, err, core.CategoryClaimConflict, before, takeSnapshot(t, store))
+			refusal := asRefusal(t, err)
+			if refusal.Context == nil {
+				t.Fatalf("expected refusal context naming %s, got nil", target)
+			}
+			requireSame(t, "named target", target, refusal.Context.TicketID)
+			requireSame(t, "descendant ids", []string(nil), refusal.Context.TicketIDs)
+		})
+	}
+}
+
 func TestService_StateClose_WithoutCascade_AllDescendantsClosed_ClosesOnlyTheTarget(t *testing.T) {
 	t.Parallel()
 

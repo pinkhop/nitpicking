@@ -404,19 +404,19 @@ func (s *Service) TicketDelete(ctx context.Context, req TicketDeleteRequest) (Ti
 			return ticketNotFoundErr(tid)
 		}
 
-		var clPtr *ClaimRecord
-		if cl, claimed := claims[tid]; claimed {
-			clPtr = &cl
-		}
-		if err := AuthorizeClaim(tid, clPtr, req.Token); err != nil {
-			return err
-		}
-
 		hasChildren := len(tv.Children) > 0
 		if hasChildren && req.Children == ChildrenUnset {
 			err := NewError(CategoryValidationError, "children_mode_required", "Child handling required",
 				fmt.Sprintf("ticket %s has %d child ticket(s); pass --children delete or --children detach", tid, len(tv.Children)))
 			err.Hint = "Run with --children delete to delete all descendants, or --children detach to clear their parent link."
+			return err
+		}
+
+		var clPtr *ClaimRecord
+		if cl, claimed := claims[tid]; claimed {
+			clPtr = &cl
+		}
+		if err := AuthorizeClaim(tid, clPtr, req.Token); err != nil {
 			return err
 		}
 

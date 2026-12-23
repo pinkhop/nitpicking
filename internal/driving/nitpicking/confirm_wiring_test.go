@@ -197,11 +197,19 @@ func TestNitpicking_ChallengeConfirmation_ExemptionsAndPrePromptValidation(t *te
 			{name: "ticket delete missing author", args: []string{"ticket", "delete", "APP-aaaaaa"}},
 			{name: "ticket delete invalid ticket id", args: []string{"ticket", "delete", "not-an-id", "--author", "alice"}},
 			{name: "ticket delete invalid children mode", args: []string{"ticket", "delete", "APP-aaaaaa", "--children", "bogus", "--author", "alice"}},
+			{name: "state close-completed explicit empty reason", args: []string{"state", "close-completed", "--reason", "", "--author", "alice"}},
+			{name: "state close-completed whitespace-only reason", args: []string{"state", "close-completed", "--reason", "   \t", "--author", "alice"}},
 			{name: "state close-completed invalid on-claimed", args: []string{"state", "close-completed", "--reason", "done", "--on-claimed", "bogus", "--author", "alice"}},
 			{name: "state close-completed empty workspace", args: []string{"state", "close-completed", "--reason", "done", "--author", "alice", "--workspace", ""}},
 			{name: "state close-completed invalid prefix", args: []string{"state", "close-completed", "--reason", "done", "--author", "alice", "--prefix", "123"}},
 			{name: "state close-completed missing author", args: []string{"state", "close-completed", "--reason", "done"}},
 			{name: "state close-completed invalid label", args: []string{"state", "close-completed", "--reason", "done", "--label", "bad", "--author", "alice"}},
+			{name: "state close-completed invalid parent", args: []string{"state", "close-completed", "--parent", "not-an-id", "--author", "alice"}},
+			{name: "state close-completed empty parent", args: []string{"state", "close-completed", "--parent", "", "--author", "alice"}},
+			{name: "state close-completed invalid ancestors", args: []string{"state", "close-completed", "--ancestors", "bogus", "--author", "alice"}},
+			{name: "state close-completed parent with ancestors=none", args: []string{"state", "close-completed", "--parent", "APP-aaaaaa", "--ancestors", "none", "--author", "alice"}},
+			{name: "state close-completed invalid priority", args: []string{"state", "close-completed", "--priority", "P9", "--author", "alice"}},
+			{name: "state close-completed empty created-by", args: []string{"state", "close-completed", "--created-by", "", "--author", "alice"}},
 			{name: "claim break invalid ticket id", args: []string{"claim", "break", "bad"}},
 			{name: "claim break empty workspace", args: []string{"claim", "break", "APP-aaaaaa", "--workspace", ""}},
 			{name: "workspace init missing prefix", args: []string{"workspace", "init"}},
@@ -233,6 +241,26 @@ func TestNitpicking_ChallengeConfirmation_ExemptionsAndPrePromptValidation(t *te
 						tc.args, openerCalled, stub.calledMethod, code, out, errOut)
 				}
 			})
+		}
+	})
+
+	t.Run("state close-completed omitted reason prompts and forwards unset reason", func(t *testing.T) {
+		t.Parallel()
+
+		// Given
+		stub := &stubService{}
+		tty := &autoConfirmTTY{}
+
+		// When
+		code, _, errOut := runNPWithOpener(t, stub, nil, tty.opener(), "state", "close-completed", "--author", "alice")
+
+		// Then
+		if !tty.opened || code != 0 || errOut != "" || stub.calledMethod != "StateCloseCompleted" {
+			t.Fatalf("opened=%v code=%d err=%q called=%q", tty.opened, code, errOut, stub.calledMethod)
+		}
+		if stub.stateCloseCompletedReq.ClosingReason != "" || stub.stateCloseCompletedReq.ClosingReasonSet {
+			t.Fatalf("expected omitted reason, got ClosingReason=%q ClosingReasonSet=%v",
+				stub.stateCloseCompletedReq.ClosingReason, stub.stateCloseCompletedReq.ClosingReasonSet)
 		}
 	})
 

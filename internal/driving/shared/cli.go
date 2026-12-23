@@ -57,6 +57,85 @@ func BoolWithInverse(name, usage string, def bool) *cli.BoolWithInverseFlag {
 	}
 }
 
+// HierarchyPresenceFlags returns the single-occurrence --ancestors and --descendants
+// closed-enum filter flags (NP-CMD-QUERY-001, NP-CMD-LABEL-004).
+// OnlyOnce enforces single-occurrence semantics at parse time without rendering
+// repeatable-flag syntax in --help or splitting comma-containing values.
+func HierarchyPresenceFlags() []cli.Flag {
+	return []cli.Flag{
+		&cli.StringFlag{Name: "ancestors", OnlyOnce: true, Usage: "Filter by ancestor presence (none|some)"},
+		&cli.StringFlag{Name: "descendants", OnlyOnce: true, Usage: "Filter by descendant presence (none|some)"},
+	}
+}
+
+// TicketFilterFlagOptions selects which finalized ticket-level filter flags a command registers
+// according to the CLI specification parity matrix (NP-CMD-QUERY-001).
+type TicketFilterFlagOptions struct {
+	IncludeState       bool
+	IncludeLabel       bool
+	IncludePriority    bool
+	IncludeParent      bool
+	IncludeAncestors   bool
+	IncludeDescendants bool
+	IncludeRoot        bool // hidden deprecated alias for --ancestors=none on query list only
+	IncludeClaimed     bool
+	IncludeUnclaimed   bool
+	IncludeReady       bool
+	IncludeCreatedBy   bool
+}
+
+// TicketFilterFlags returns the requested subset of canonical ticket filter flags.
+func TicketFilterFlags(opts TicketFilterFlagOptions) []cli.Flag {
+	var flags []cli.Flag
+	if opts.IncludeState {
+		flags = append(flags, &cli.StringSliceFlag{Name: "state", Usage: "Repeatable state filter (open|deferred|closed)"})
+	}
+	if opts.IncludeLabel {
+		flags = append(flags, &cli.StringSliceFlag{Name: "label", Usage: "Repeatable label filter (key:value or key:*)"})
+	}
+	if opts.IncludePriority {
+		flags = append(flags, &cli.StringSliceFlag{Name: "priority", Usage: "Repeatable priority filter (P0..P4)"})
+	}
+	if opts.IncludeParent {
+		flags = append(flags, &cli.StringFlag{Name: "parent", Usage: "Direct children of parent ticket ID"})
+	}
+	if opts.IncludeAncestors {
+		flags = append(flags, &cli.StringFlag{Name: "ancestors", OnlyOnce: true, Usage: "Filter by ancestor presence (none|some)"})
+	}
+	if opts.IncludeRoot {
+		flags = append(flags, &cli.BoolFlag{Name: "root", Hidden: true, Usage: "Deprecated alias for --ancestors=none"})
+	}
+	if opts.IncludeDescendants {
+		flags = append(flags, &cli.StringFlag{Name: "descendants", OnlyOnce: true, Usage: "Filter by descendant presence (none|some)"})
+	}
+	if opts.IncludeClaimed {
+		flags = append(flags, &cli.BoolFlag{Name: "claimed", Usage: "Only claimed tickets"})
+	}
+	if opts.IncludeUnclaimed {
+		flags = append(flags, &cli.BoolFlag{Name: "unclaimed", Usage: "Only unclaimed tickets"})
+	}
+	if opts.IncludeReady {
+		flags = append(flags,
+			&cli.BoolFlag{Name: "ready", Usage: "Only ready tickets"},
+			&cli.BoolFlag{Name: "not-ready", Usage: "Only non-ready tickets"},
+		)
+	}
+	if opts.IncludeCreatedBy {
+		flags = append(flags, &cli.StringFlag{Name: "created-by", Usage: "Filter by creating author"})
+	}
+	return flags
+}
+
+// SingleStringFlagSlice returns a 1-element slice containing the raw flag value
+// when name was explicitly passed on the command line, or nil when omitted.
+// This preserves empty-string values such as --ancestors="" for domain validation.
+func SingleStringFlagSlice(cmd *cli.Command, name string) []string {
+	if !cmd.IsSet(name) {
+		return nil
+	}
+	return []string{cmd.String(name)}
+}
+
 // ResolveSharedOptions resolves --workspace/--prefix/--author with CLI-over-env precedence (NP-FLAGS-001).
 func ResolveSharedOptions(cmd *cli.Command, mode core.ClientMode, env EnvLookup, cwd string) (core.SharedOptions, error) {
 	ws := ""

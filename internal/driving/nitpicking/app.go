@@ -3,6 +3,7 @@ package nitpicking
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strconv"
 	"strings"
 
@@ -104,11 +105,16 @@ func buildRootCommand(
 			{
 				Name:  "ready",
 				Usage: "List ready leaf tickets",
-				Flags: []cli.Flag{
-					&cli.StringSliceFlag{Name: "label", Usage: "Repeatable label filter (key:value or key:*)"},
+				Flags: append(shared.TicketFilterFlags(shared.TicketFilterFlagOptions{
+					IncludeLabel:     true,
+					IncludeParent:    true,
+					IncludeAncestors: true,
+					IncludePriority:  true,
+					IncludeCreatedBy: true,
+				}),
 					&cli.StringSliceFlag{Name: "order-by", Usage: "Repeatable sort criterion (field[:asc|desc])"},
 					shared.BoolWithInverse("trunc", "Truncate long titles to terminal width", truncDefault),
-				},
+				),
 				Action: func(ctx context.Context, cmd *cli.Command) error {
 					if err := shared.CheckExactArgs(cmd, 0); err != nil {
 						return err
@@ -118,7 +124,17 @@ func buildRootCommand(
 						return err
 					}
 					orderBy := cmd.StringSlice("order-by")
-					list, err := svc.Ready(ctx, sh, cmd.StringSlice("label"), orderBy)
+					list, err := svc.Ready(ctx, core.ReadyRequest{
+						Shared:       sh,
+						Labels:       cmd.StringSlice("label"),
+						Parent:       cmd.String("parent"),
+						ParentSet:    cmd.IsSet("parent"),
+						Ancestors:    shared.SingleStringFlagSlice(cmd, "ancestors"),
+						Priorities:   cmd.StringSlice("priority"),
+						CreatedBy:    cmd.String("created-by"),
+						CreatedBySet: cmd.IsSet("created-by"),
+						OrderBy:      orderBy,
+					})
 					if err != nil {
 						return err
 					}
@@ -186,7 +202,7 @@ func buildRootCommand(
 							}
 							if cmd.Bool("interactive") {
 								var wsLabels []string
-								if groups, lErr := svc.LabelList(ctx, sh); lErr == nil {
+								if groups, lErr := svc.LabelList(ctx, core.LabelListRequest{Shared: sh}); lErr == nil {
 									for _, g := range groups {
 										for _, v := range g.Values {
 											if !core.IsReservedLabelKey(g.Key) {
@@ -466,12 +482,23 @@ func buildRootCommand(
 					{
 						Name:  "close-completed",
 						Usage: "Batch-close open parent tickets whose descendants are all closed",
-						Flags: []cli.Flag{
-							&cli.StringFlag{Name: "reason", Required: true, Usage: "Closing reason"},
-							&cli.StringSliceFlag{Name: "label", Usage: "Repeatable label filter"},
+						Flags: append(
+							append(
+								[]cli.Flag{
+									&cli.StringFlag{Name: "reason", Usage: "Closing reason (defaults to \"Closed because all descendant tickets are closed.\")"},
+								},
+								shared.TicketFilterFlags(shared.TicketFilterFlagOptions{
+									IncludeLabel:     true,
+									IncludeParent:    true,
+									IncludeAncestors: true,
+									IncludePriority:  true,
+									IncludeUnclaimed: true,
+									IncludeCreatedBy: true,
+								})...,
+							),
 							&cli.StringFlag{Name: "on-claimed", Value: "fail", Usage: "Handling for claimed candidates (fail|skip)"},
 							shared.BoolWithInverse("dry-run", "Preview candidates without modifying state", false),
-						},
+						),
 						Action: func(ctx context.Context, cmd *cli.Command) error {
 							if err := shared.CheckExactArgs(cmd, 0); err != nil {
 								return err
@@ -482,7 +509,15 @@ func buildRootCommand(
 							}
 							dryRun := cmd.Bool("dry-run")
 							labels := cmd.StringSlice("label")
+							parent := cmd.String("parent")
+							parentSet := cmd.IsSet("parent")
+							ancestors := shared.SingleStringFlagSlice(cmd, "ancestors")
+							priorities := cmd.StringSlice("priority")
+							unclaimed := cmd.Bool("unclaimed")
+							createdBy := cmd.String("created-by")
+							createdBySet := cmd.IsSet("created-by")
 							onClaimed := core.OnClaimedMode(cmd.String("on-claimed"))
+							reasonSet := cmd.IsSet("reason")
 							reason := cmd.String("reason")
 							if !dryRun {
 								if err := validateAuthorPresent(sh); err != nil {
@@ -491,13 +526,22 @@ func buildRootCommand(
 								if err := validateWorkspacePathAndPrefix(sh); err != nil {
 									return err
 								}
-								if err := crdt.ValidateCommentBody(reason); err != nil {
-									return core.NewError(core.CategoryValidationError, "invalid_value", "Invalid closing reason", err.Error())
-								}
-								for _, rawLabel := range labels {
-									if _, err := core.ParseLabelFilter(rawLabel); err != nil {
-										return err
+								if reasonSet {
+									if err := crdt.ValidateCommentBody(reason); err != nil {
+										return core.NewError(core.CategoryValidationError, "invalid_value", "Invalid closing reason", err.Error())
 									}
+								}
+								if _, err := core.CompileTicketFilter(core.TicketFilter{
+									Labels:       labels,
+									Parent:       parent,
+									ParentSet:    parentSet,
+									Ancestors:    ancestors,
+									Priorities:   priorities,
+									Unclaimed:    unclaimed,
+									CreatedBy:    createdBy,
+									CreatedBySet: createdBySet,
+								}); err != nil {
+									return err
 								}
 								if onClaimed == "" {
 									onClaimed = core.OnClaimedFail
@@ -511,11 +555,19 @@ func buildRootCommand(
 								}
 							}
 							res, err := svc.StateCloseCompleted(ctx, core.StateCloseCompletedRequest{
-								Shared:        sh,
-								ClosingReason: reason,
-								Labels:        labels,
-								OnClaimed:     onClaimed,
-								DryRun:        dryRun,
+								Shared:           sh,
+								ClosingReason:    reason,
+								ClosingReasonSet: reasonSet,
+								Labels:           labels,
+								Parent:           parent,
+								ParentSet:        parentSet,
+								Ancestors:        ancestors,
+								Priorities:       priorities,
+								Unclaimed:        unclaimed,
+								CreatedBy:        createdBy,
+								CreatedBySet:     createdBySet,
+								OnClaimed:        onClaimed,
+								DryRun:           dryRun,
 							})
 							if err != nil {
 								return err
@@ -566,13 +618,21 @@ func buildRootCommand(
 						Name:      "undefer",
 						Usage:     "Transition deferred ticket(s) to open",
 						ArgsUsage: "[<ticket_id>]",
-						Flags: []cli.Flag{
-							&cli.StringSliceFlag{Name: "label", Usage: "Repeatable label filter for batch undefer"},
+						Flags: append(
+							shared.TicketFilterFlags(shared.TicketFilterFlagOptions{
+								IncludeLabel:       true,
+								IncludeParent:      true,
+								IncludeAncestors:   true,
+								IncludeDescendants: true,
+								IncludePriority:    true,
+								IncludeUnclaimed:   true,
+								IncludeCreatedBy:   true,
+							}),
 							&cli.StringFlag{Name: "claim-token", Usage: "Claim token authorizing single-ticket undefer"},
 							shared.BoolWithInverse("retain-claim", "Keep active claim after undeferring", false),
 							shared.BoolWithInverse("cascade", "Undefer deferred descendants", false),
 							&cli.StringFlag{Name: "on-claimed", Value: "fail", Usage: "Handling for claimed targets (fail|skip)"},
-						},
+						),
 						Action: func(ctx context.Context, cmd *cli.Command) error {
 							if err := shared.CheckMaxArgs(cmd, 1); err != nil {
 								return err
@@ -585,22 +645,31 @@ func buildRootCommand(
 							if err != nil {
 								return err
 							}
-							labels := cmd.StringSlice("label")
-							res, err := svc.StateUndefer(ctx, core.StateUndeferRequest{
+							req := core.StateUndeferRequest{
 								Shared:         sh,
 								TicketID:       cmd.Args().Get(0),
-								Labels:         labels,
+								TicketIDSet:    cmd.Args().Len() > 0,
+								Labels:         cmd.StringSlice("label"),
+								Parent:         cmd.String("parent"),
+								ParentSet:      cmd.IsSet("parent"),
+								Ancestors:      shared.SingleStringFlagSlice(cmd, "ancestors"),
+								Descendants:    shared.SingleStringFlagSlice(cmd, "descendants"),
+								Priorities:     cmd.StringSlice("priority"),
+								Unclaimed:      cmd.Bool("unclaimed"),
+								CreatedBy:      cmd.String("created-by"),
+								CreatedBySet:   cmd.IsSet("created-by"),
 								Token:          tok,
 								RetainClaim:    cmd.Bool("retain-claim"),
 								RetainClaimSet: cmd.IsSet("retain-claim"),
 								Cascade:        cmd.Bool("cascade"),
 								OnClaimed:      core.OnClaimedMode(cmd.String("on-claimed")),
 								OnClaimedSet:   cmd.IsSet("on-claimed"),
-							})
+							}
+							res, err := svc.StateUndefer(ctx, req)
 							if err != nil {
 								return err
 							}
-							*outText = ui.RenderStateTransition(res, crdt.StateOpen, cmd.Bool("cascade") || len(labels) > 0, cfg, theme)
+							*outText = ui.RenderStateTransition(res, crdt.StateOpen, cmd.Bool("cascade") || req.HasBatchFilter(), cfg, theme)
 							return nil
 						},
 					},
@@ -614,12 +683,16 @@ func buildRootCommand(
 					{
 						Name:  "list",
 						Usage: "List active local claims",
-						Flags: []cli.Flag{
-							&cli.StringSliceFlag{Name: "state", Usage: "Repeatable state filter"},
-							&cli.StringSliceFlag{Name: "label", Usage: "Repeatable label filter"},
-							&cli.StringSliceFlag{Name: "priority", Usage: "Repeatable priority filter"},
-							&cli.StringSliceFlag{Name: "order-by", Usage: "Repeatable sort criterion"},
-						},
+						Flags: append(shared.TicketFilterFlags(shared.TicketFilterFlagOptions{
+							IncludeState:       true,
+							IncludeLabel:       true,
+							IncludePriority:    true,
+							IncludeParent:      true,
+							IncludeAncestors:   true,
+							IncludeDescendants: true,
+							IncludeReady:       true,
+							IncludeCreatedBy:   true,
+						}), &cli.StringSliceFlag{Name: "order-by", Usage: "Repeatable sort criterion (field[:asc|desc])"}),
 						Action: func(ctx context.Context, cmd *cli.Command) error {
 							if err := shared.CheckExactArgs(cmd, 0); err != nil {
 								return err
@@ -630,11 +703,19 @@ func buildRootCommand(
 							}
 							orderBy := cmd.StringSlice("order-by")
 							list, err := svc.ClaimList(ctx, core.ClaimListRequest{
-								Shared:     sh,
-								States:     cmd.StringSlice("state"),
-								Labels:     cmd.StringSlice("label"),
-								Priorities: cmd.StringSlice("priority"),
-								OrderBy:    orderBy,
+								Shared:       sh,
+								States:       cmd.StringSlice("state"),
+								Labels:       cmd.StringSlice("label"),
+								Priorities:   cmd.StringSlice("priority"),
+								Parent:       cmd.String("parent"),
+								ParentSet:    cmd.IsSet("parent"),
+								Ancestors:    shared.SingleStringFlagSlice(cmd, "ancestors"),
+								Descendants:  shared.SingleStringFlagSlice(cmd, "descendants"),
+								Ready:        cmd.Bool("ready"),
+								NotReady:     cmd.Bool("not-ready"),
+								CreatedBy:    cmd.String("created-by"),
+								CreatedBySet: cmd.IsSet("created-by"),
+								OrderBy:      orderBy,
 							})
 							if err != nil {
 								return err
@@ -647,9 +728,16 @@ func buildRootCommand(
 						Name:      "acquire",
 						Usage:     "Acquire an exclusive local claim on a ticket",
 						ArgsUsage: "<ticket_id>",
-						Flags: []cli.Flag{
-							&cli.StringSliceFlag{Name: "label", Usage: "Repeatable label guardrail filter"},
-						},
+						Flags: shared.TicketFilterFlags(shared.TicketFilterFlagOptions{
+							IncludeState:       true,
+							IncludeLabel:       true,
+							IncludePriority:    true,
+							IncludeParent:      true,
+							IncludeAncestors:   true,
+							IncludeDescendants: true,
+							IncludeReady:       true,
+							IncludeCreatedBy:   true,
+						}),
 						Action: func(ctx context.Context, cmd *cli.Command) error {
 							if err := shared.CheckExactArgs(cmd, 1); err != nil {
 								return err
@@ -659,9 +747,19 @@ func buildRootCommand(
 								return err
 							}
 							rec, err := svc.ClaimAcquire(ctx, core.ClaimAcquireRequest{
-								Shared:   sh,
-								TicketID: cmd.Args().Get(0),
-								Labels:   cmd.StringSlice("label"),
+								Shared:       sh,
+								TicketID:     cmd.Args().Get(0),
+								States:       cmd.StringSlice("state"),
+								Labels:       cmd.StringSlice("label"),
+								Priorities:   cmd.StringSlice("priority"),
+								Parent:       cmd.String("parent"),
+								ParentSet:    cmd.IsSet("parent"),
+								Ancestors:    shared.SingleStringFlagSlice(cmd, "ancestors"),
+								Descendants:  shared.SingleStringFlagSlice(cmd, "descendants"),
+								Ready:        cmd.Bool("ready"),
+								NotReady:     cmd.Bool("not-ready"),
+								CreatedBy:    cmd.String("created-by"),
+								CreatedBySet: cmd.IsSet("created-by"),
 							})
 							if err != nil {
 								return err
@@ -674,9 +772,13 @@ func buildRootCommand(
 					{
 						Name:  "next",
 						Usage: "Atomically claim the first ready leaf ticket",
-						Flags: []cli.Flag{
-							&cli.StringSliceFlag{Name: "label", Usage: "Repeatable label filter"},
-						},
+						Flags: shared.TicketFilterFlags(shared.TicketFilterFlagOptions{
+							IncludeLabel:     true,
+							IncludeParent:    true,
+							IncludeAncestors: true,
+							IncludePriority:  true,
+							IncludeCreatedBy: true,
+						}),
 						Action: func(ctx context.Context, cmd *cli.Command) error {
 							if err := shared.CheckExactArgs(cmd, 0); err != nil {
 								return err
@@ -686,8 +788,14 @@ func buildRootCommand(
 								return err
 							}
 							rec, err := svc.ClaimNext(ctx, core.ClaimNextRequest{
-								Shared: sh,
-								Labels: cmd.StringSlice("label"),
+								Shared:       sh,
+								Labels:       cmd.StringSlice("label"),
+								Parent:       cmd.String("parent"),
+								ParentSet:    cmd.IsSet("parent"),
+								Ancestors:    shared.SingleStringFlagSlice(cmd, "ancestors"),
+								Priorities:   cmd.StringSlice("priority"),
+								CreatedBy:    cmd.String("created-by"),
+								CreatedBySet: cmd.IsSet("created-by"),
 							})
 							if err != nil {
 								return err
@@ -764,20 +872,22 @@ func buildRootCommand(
 					{
 						Name:  "list",
 						Usage: "List tickets matching composable AND filters",
-						Flags: []cli.Flag{
-							&cli.StringSliceFlag{Name: "state", Usage: "Repeatable state filter"},
-							&cli.StringSliceFlag{Name: "label", Usage: "Repeatable label filter"},
-							&cli.StringSliceFlag{Name: "priority", Usage: "Repeatable priority filter"},
-							&cli.StringFlag{Name: "parent", Usage: "Direct children of parent ticket ID"},
-							&cli.BoolFlag{Name: "root", Usage: "Only root tickets"},
-							&cli.BoolFlag{Name: "claimed", Usage: "Only claimed tickets"},
-							&cli.BoolFlag{Name: "unclaimed", Usage: "Only unclaimed tickets"},
-							&cli.BoolFlag{Name: "ready", Usage: "Only ready tickets"},
-							&cli.BoolFlag{Name: "not-ready", Usage: "Only non-ready tickets"},
-							&cli.StringFlag{Name: "created-by", Usage: "Filter by creating author"},
+						Flags: append(shared.TicketFilterFlags(shared.TicketFilterFlagOptions{
+							IncludeState:       true,
+							IncludeLabel:       true,
+							IncludePriority:    true,
+							IncludeParent:      true,
+							IncludeAncestors:   true,
+							IncludeRoot:        true,
+							IncludeDescendants: true,
+							IncludeClaimed:     true,
+							IncludeUnclaimed:   true,
+							IncludeReady:       true,
+							IncludeCreatedBy:   true,
+						}),
 							&cli.StringSliceFlag{Name: "order-by", Usage: "Repeatable sort criterion"},
 							shared.BoolWithInverse("trunc", "Truncate long titles to terminal width", truncDefault),
-						},
+						),
 						Action: func(ctx context.Context, cmd *cli.Command) error {
 							if err := shared.CheckExactArgs(cmd, 0); err != nil {
 								return err
@@ -788,21 +898,29 @@ func buildRootCommand(
 							}
 							orderBy := cmd.StringSlice("order-by")
 							list, err := svc.QueryList(ctx, core.QueryListRequest{
-								Shared:     sh,
-								States:     cmd.StringSlice("state"),
-								Labels:     cmd.StringSlice("label"),
-								Priorities: cmd.StringSlice("priority"),
-								Parent:     cmd.String("parent"),
-								Root:       cmd.Bool("root"),
-								Claimed:    cmd.Bool("claimed"),
-								Unclaimed:  cmd.Bool("unclaimed"),
-								Ready:      cmd.Bool("ready"),
-								NotReady:   cmd.Bool("not-ready"),
-								CreatedBy:  cmd.String("created-by"),
-								OrderBy:    orderBy,
+								Shared:       sh,
+								States:       cmd.StringSlice("state"),
+								Labels:       cmd.StringSlice("label"),
+								Priorities:   cmd.StringSlice("priority"),
+								Parent:       cmd.String("parent"),
+								ParentSet:    cmd.IsSet("parent"),
+								Ancestors:    shared.SingleStringFlagSlice(cmd, "ancestors"),
+								Descendants:  shared.SingleStringFlagSlice(cmd, "descendants"),
+								Root:         cmd.Bool("root"),
+								Claimed:      cmd.Bool("claimed"),
+								Unclaimed:    cmd.Bool("unclaimed"),
+								Ready:        cmd.Bool("ready"),
+								NotReady:     cmd.Bool("not-ready"),
+								CreatedBy:    cmd.String("created-by"),
+								CreatedBySet: cmd.IsSet("created-by"),
+								OrderBy:      orderBy,
 							})
 							if err != nil {
 								return err
+							}
+							if cmd.Bool("root") && streams.Stderr != nil {
+								// Best-effort deprecation warning on stderr while keeping stdout clean (NP-NITPICKING-005).
+								_, _ = fmt.Fprintln(streams.Stderr, "Warning: --root is deprecated; use --ancestors=none instead.")
 							}
 							*outText = ui.RenderQueryList(list, orderBy, cmd.Bool("trunc"), "No tickets matched.", cfg, theme)
 							return nil
@@ -811,11 +929,19 @@ func buildRootCommand(
 					{
 						Name:  "blocked",
 						Usage: "List open blocked tickets with direct and inherited blockers",
-						Flags: []cli.Flag{
-							&cli.StringSliceFlag{Name: "label", Usage: "Repeatable label filter"},
+						Flags: append(shared.TicketFilterFlags(shared.TicketFilterFlagOptions{
+							IncludeLabel:       true,
+							IncludeParent:      true,
+							IncludeAncestors:   true,
+							IncludeDescendants: true,
+							IncludePriority:    true,
+							IncludeClaimed:     true,
+							IncludeUnclaimed:   true,
+							IncludeCreatedBy:   true,
+						}),
 							&cli.StringSliceFlag{Name: "order-by", Usage: "Repeatable sort criterion"},
 							shared.BoolWithInverse("trunc", "Truncate long titles to terminal width", truncDefault),
-						},
+						),
 						Action: func(ctx context.Context, cmd *cli.Command) error {
 							if err := shared.CheckExactArgs(cmd, 0); err != nil {
 								return err
@@ -825,7 +951,20 @@ func buildRootCommand(
 								return err
 							}
 							orderBy := cmd.StringSlice("order-by")
-							list, err := svc.QueryBlocked(ctx, sh, cmd.StringSlice("label"), orderBy)
+							list, err := svc.QueryBlocked(ctx, core.QueryBlockedRequest{
+								Shared:       sh,
+								Labels:       cmd.StringSlice("label"),
+								Parent:       cmd.String("parent"),
+								ParentSet:    cmd.IsSet("parent"),
+								Ancestors:    shared.SingleStringFlagSlice(cmd, "ancestors"),
+								Descendants:  shared.SingleStringFlagSlice(cmd, "descendants"),
+								Priorities:   cmd.StringSlice("priority"),
+								Claimed:      cmd.Bool("claimed"),
+								Unclaimed:    cmd.Bool("unclaimed"),
+								CreatedBy:    cmd.String("created-by"),
+								CreatedBySet: cmd.IsSet("created-by"),
+								OrderBy:      orderBy,
+							})
 							if err != nil {
 								return err
 							}
@@ -836,11 +975,18 @@ func buildRootCommand(
 					{
 						Name:  "closable",
 						Usage: "List open parent tickets whose descendants are all closed",
-						Flags: []cli.Flag{
-							&cli.StringSliceFlag{Name: "label", Usage: "Repeatable label filter"},
+						Flags: append(shared.TicketFilterFlags(shared.TicketFilterFlagOptions{
+							IncludeLabel:     true,
+							IncludeParent:    true,
+							IncludeAncestors: true,
+							IncludePriority:  true,
+							IncludeClaimed:   true,
+							IncludeUnclaimed: true,
+							IncludeCreatedBy: true,
+						}),
 							&cli.StringSliceFlag{Name: "order-by", Usage: "Repeatable sort criterion"},
 							shared.BoolWithInverse("trunc", "Truncate long titles to terminal width", truncDefault),
-						},
+						),
 						Action: func(ctx context.Context, cmd *cli.Command) error {
 							if err := shared.CheckExactArgs(cmd, 0); err != nil {
 								return err
@@ -850,7 +996,19 @@ func buildRootCommand(
 								return err
 							}
 							orderBy := cmd.StringSlice("order-by")
-							list, err := svc.QueryClosable(ctx, sh, cmd.StringSlice("label"), orderBy)
+							list, err := svc.QueryClosable(ctx, core.QueryClosableRequest{
+								Shared:       sh,
+								Labels:       cmd.StringSlice("label"),
+								Parent:       cmd.String("parent"),
+								ParentSet:    cmd.IsSet("parent"),
+								Ancestors:    shared.SingleStringFlagSlice(cmd, "ancestors"),
+								Priorities:   cmd.StringSlice("priority"),
+								Claimed:      cmd.Bool("claimed"),
+								Unclaimed:    cmd.Bool("unclaimed"),
+								CreatedBy:    cmd.String("created-by"),
+								CreatedBySet: cmd.IsSet("created-by"),
+								OrderBy:      orderBy,
+							})
 							if err != nil {
 								return err
 							}
@@ -862,11 +1020,20 @@ func buildRootCommand(
 						Name:      "search",
 						Usage:     "Search tickets across text fields and optionally comments",
 						ArgsUsage: "<query>",
-						Flags: []cli.Flag{
+						Flags: append([]cli.Flag{
 							shared.BoolWithInverse("include-comments", "Include comment bodies and authors in search", false),
-							&cli.StringSliceFlag{Name: "state", Usage: "Repeatable state filter"},
-							&cli.StringSliceFlag{Name: "label", Usage: "Repeatable label filter"},
-						},
+						}, shared.TicketFilterFlags(shared.TicketFilterFlagOptions{
+							IncludeState:       true,
+							IncludeLabel:       true,
+							IncludePriority:    true,
+							IncludeParent:      true,
+							IncludeAncestors:   true,
+							IncludeDescendants: true,
+							IncludeClaimed:     true,
+							IncludeUnclaimed:   true,
+							IncludeReady:       true,
+							IncludeCreatedBy:   true,
+						})...),
 						Action: func(ctx context.Context, cmd *cli.Command) error {
 							if err := shared.CheckExactArgs(cmd, 1); err != nil {
 								return err
@@ -883,6 +1050,17 @@ func buildRootCommand(
 								IncludeComments: inc,
 								States:          cmd.StringSlice("state"),
 								Labels:          cmd.StringSlice("label"),
+								Priorities:      cmd.StringSlice("priority"),
+								Parent:          cmd.String("parent"),
+								ParentSet:       cmd.IsSet("parent"),
+								Ancestors:       shared.SingleStringFlagSlice(cmd, "ancestors"),
+								Descendants:     shared.SingleStringFlagSlice(cmd, "descendants"),
+								Claimed:         cmd.Bool("claimed"),
+								Unclaimed:       cmd.Bool("unclaimed"),
+								Ready:           cmd.Bool("ready"),
+								NotReady:        cmd.Bool("not-ready"),
+								CreatedBy:       cmd.String("created-by"),
+								CreatedBySet:    cmd.IsSet("created-by"),
 							})
 							if err != nil {
 								return err
@@ -1123,9 +1301,9 @@ func buildRootCommand(
 					{
 						Name:  "list",
 						Usage: "List all in-use label keys and value counts",
-						Flags: []cli.Flag{
+						Flags: append(shared.HierarchyPresenceFlags(),
 							shared.BoolWithInverse("trunc", "Truncate long labels to column width", truncDefault),
-						},
+						),
 						Action: func(ctx context.Context, cmd *cli.Command) error {
 							if err := shared.CheckExactArgs(cmd, 0); err != nil {
 								return err
@@ -1134,7 +1312,11 @@ func buildRootCommand(
 							if err != nil {
 								return err
 							}
-							groups, err := svc.LabelList(ctx, sh)
+							groups, err := svc.LabelList(ctx, core.LabelListRequest{
+								Shared:      sh,
+								Ancestors:   shared.SingleStringFlagSlice(cmd, "ancestors"),
+								Descendants: shared.SingleStringFlagSlice(cmd, "descendants"),
+							})
 							if err != nil {
 								return err
 							}
@@ -1204,14 +1386,24 @@ func buildRootCommand(
 						Name:      "search",
 						Usage:     "Search comment bodies and authors",
 						ArgsUsage: "<query>",
-						Flags: []cli.Flag{
+						Flags: append(append([]cli.Flag{
 							&cli.StringFlag{Name: "ticket", Usage: "Restrict to ticket ID"},
 							&cli.StringFlag{Name: "comment-author", Usage: "Filter by comment author"},
-							&cli.StringSliceFlag{Name: "label", Usage: "Repeatable label filter"},
-							&cli.StringFlag{Name: "parent", Usage: "Direct children of parent ticket ID"},
+						}, shared.TicketFilterFlags(shared.TicketFilterFlagOptions{
+							IncludeState:       true,
+							IncludeLabel:       true,
+							IncludePriority:    true,
+							IncludeParent:      true,
+							IncludeAncestors:   true,
+							IncludeDescendants: true,
+							IncludeClaimed:     true,
+							IncludeUnclaimed:   true,
+							IncludeReady:       true,
+							IncludeCreatedBy:   true,
+						})...),
 							&cli.StringFlag{Name: "tree", Usage: "Ticket and its descendants"},
 							&cli.StringFlag{Name: "related-to", Usage: "1-hop related_to neighbors"},
-						},
+						),
 						Action: func(ctx context.Context, cmd *cli.Command) error {
 							if err := shared.CheckExactArgs(cmd, 1); err != nil {
 								return err
@@ -1222,14 +1414,29 @@ func buildRootCommand(
 							}
 							q := cmd.Args().Get(0)
 							matches, err := svc.CommentSearch(ctx, core.CommentSearchRequest{
-								Shared:        sh,
-								Query:         q,
-								TicketID:      cmd.String("ticket"),
-								CommentAuthor: cmd.String("comment-author"),
-								Labels:        cmd.StringSlice("label"),
-								Parent:        cmd.String("parent"),
-								Tree:          cmd.String("tree"),
-								RelatedTo:     cmd.String("related-to"),
+								Shared:           sh,
+								Query:            q,
+								TicketID:         cmd.String("ticket"),
+								TicketIDSet:      cmd.IsSet("ticket"),
+								CommentAuthor:    cmd.String("comment-author"),
+								CommentAuthorSet: cmd.IsSet("comment-author"),
+								Labels:           cmd.StringSlice("label"),
+								Parent:           cmd.String("parent"),
+								ParentSet:        cmd.IsSet("parent"),
+								Ancestors:        shared.SingleStringFlagSlice(cmd, "ancestors"),
+								Descendants:      shared.SingleStringFlagSlice(cmd, "descendants"),
+								States:           cmd.StringSlice("state"),
+								Priorities:       cmd.StringSlice("priority"),
+								Claimed:          cmd.Bool("claimed"),
+								Unclaimed:        cmd.Bool("unclaimed"),
+								Ready:            cmd.Bool("ready"),
+								NotReady:         cmd.Bool("not-ready"),
+								CreatedBy:        cmd.String("created-by"),
+								CreatedBySet:     cmd.IsSet("created-by"),
+								Tree:             cmd.String("tree"),
+								TreeSet:          cmd.IsSet("tree"),
+								RelatedTo:        cmd.String("related-to"),
+								RelatedToSet:     cmd.IsSet("related-to"),
 							})
 							if err != nil {
 								return err

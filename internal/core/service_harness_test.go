@@ -29,6 +29,7 @@ var seedStartMS = uint64(time.Date(2026, 12, 10, 11, 0, 0, 0, time.UTC).UnixMill
 type seedTicket struct {
 	ID         string
 	Parent     string
+	Author     string        // "seeder" when empty.
 	Priority   crdt.Priority // P2 when empty.
 	State      crdt.State    // Open when empty.
 	Labels     map[string]string
@@ -57,12 +58,16 @@ func seedOperations(tickets ...seedTicket) []crdt.Operation {
 	var ops []crdt.Operation
 	add := func(action, parentOpID string, ticket seedTicket, opType crdt.OpType, payload crdt.Payload) {
 		at := seedStartMS + uint64(len(ops))
+		author := ticket.Author
+		if author == "" {
+			author = "seeder"
+		}
 		op := crdt.Operation{
 			OpID:       opID(action, ticket.ID),
 			ReplicaID:  "seed-replica",
 			HLC:        crdt.HLC{PhysicalMS: at},
 			WallTimeMS: at,
-			Author:     "seeder",
+			Author:     author,
 			TicketID:   ticket.ID,
 			OpType:     opType,
 			Payload:    payload,

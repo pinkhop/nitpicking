@@ -32,13 +32,25 @@ type StateTransitionResult struct {
 	Items             []StateTransitionItem
 }
 
+// DefaultCloseCompletedReason is the default closing reason recorded in the paired
+// comment_add when --reason is omitted on nitpicking state close-completed (NP-CMD-STATE-008).
+const DefaultCloseCompletedReason = "Closed because all descendant tickets are closed."
+
 // StateCloseCompletedRequest holds inputs for nitpicking state close-completed.
 type StateCloseCompletedRequest struct {
-	Shared        SharedOptions
-	ClosingReason string
-	Labels        []string
-	OnClaimed     OnClaimedMode
-	DryRun        bool
+	Shared           SharedOptions
+	ClosingReason    string
+	ClosingReasonSet bool
+	Labels           []string
+	Parent           string
+	ParentSet        bool
+	Ancestors        []string
+	Priorities       []string
+	Unclaimed        bool
+	CreatedBy        string
+	CreatedBySet     bool
+	OnClaimed        OnClaimedMode
+	DryRun           bool
 }
 
 // CloseCompletedEntry records one candidate or processed ticket in state close-completed.
@@ -71,13 +83,33 @@ type StateDeferRequest struct {
 type StateUndeferRequest struct {
 	Shared         SharedOptions
 	TicketID       string
+	TicketIDSet    bool // true when a positional <ticket_id> argument was supplied
 	Labels         []string
+	Parent         string
+	ParentSet      bool
+	Ancestors      []string
+	Descendants    []string
+	Priorities     []string
+	Unclaimed      bool
+	CreatedBy      string
+	CreatedBySet   bool
 	Token          OptionalToken
 	RetainClaim    bool
 	RetainClaimSet bool // true if --retain-claim or --no-retain-claim was explicitly passed
 	Cascade        bool
 	OnClaimed      OnClaimedMode
 	OnClaimedSet   bool
+}
+
+// HasBatchFilter reports whether any batch-mode filter selector is set on the request.
+func (r StateUndeferRequest) HasBatchFilter() bool {
+	return len(r.Labels) > 0 ||
+		r.ParentSet || r.Parent != "" ||
+		len(r.Ancestors) > 0 ||
+		len(r.Descendants) > 0 ||
+		len(r.Priorities) > 0 ||
+		r.Unclaimed ||
+		r.CreatedBySet || r.CreatedBy != ""
 }
 
 // StateClose closes an open or deferred ticket (NP-CMD-STATE-007).
@@ -221,10 +253,23 @@ func (s *Service) StateCloseCompleted(ctx context.Context, req StateCloseComplet
 	if err != nil {
 		return StateCloseCompletedResult{}, err
 	}
-	if err := crdt.ValidateCommentBody(req.ClosingReason); err != nil {
+	reason := req.ClosingReason
+	if !req.ClosingReasonSet && reason == "" {
+		reason = DefaultCloseCompletedReason
+	}
+	if err := crdt.ValidateCommentBody(reason); err != nil {
 		return StateCloseCompletedResult{}, NewError(CategoryValidationError, "invalid_value", "Invalid closing reason", err.Error())
 	}
-	filters, err := parseLabelFilters(req.Labels)
+	compiled, err := CompileTicketFilter(TicketFilter{
+		Labels:       req.Labels,
+		Parent:       req.Parent,
+		ParentSet:    req.ParentSet,
+		Ancestors:    req.Ancestors,
+		Priorities:   req.Priorities,
+		Unclaimed:    req.Unclaimed,
+		CreatedBy:    req.CreatedBy,
+		CreatedBySet: req.CreatedBySet,
+	})
 	if err != nil {
 		return StateCloseCompletedResult{}, err
 	}
@@ -239,14 +284,17 @@ func (s *Service) StateCloseCompleted(ctx context.Context, req StateCloseComplet
 
 	if req.DryRun {
 		var res StateCloseCompletedResult
-		err = s.openRead(ctx, req.Shared, nil, func(_ WorkspaceInfo, rm ReadModel, _ WorkspaceReader) error {
+		err = s.openRead(ctx, req.Shared, compiled.IDPrefixes(), func(_ WorkspaceInfo, rm ReadModel, _ WorkspaceReader) error {
+			if err := compiled.ValidateAgainstReadModel(rm); err != nil {
+				return err
+			}
 			res.DryRun = true
 			for _, tid := range rm.OrderedIDs {
 				tv := rm.Tickets[tid]
 				if tv.State != crdt.StateOpen || !slices.Contains(tv.ReasonsNotReady, "descendants_closed") {
 					continue
 				}
-				if !matchesLabelFilters(tv, filters) {
+				if !compiled.Matches(tv, rm) {
 					continue
 				}
 				outcome := "would_close"
@@ -272,7 +320,10 @@ func (s *Service) StateCloseCompleted(ctx context.Context, req StateCloseComplet
 	}
 
 	var res StateCloseCompletedResult
-	err = s.openWrite(ctx, req.Shared, nil, func(info WorkspaceInfo, rm ReadModel, claims map[string]ClaimRecord, w WorkspaceWriter) error {
+	err = s.openWrite(ctx, req.Shared, compiled.IDPrefixes(), func(info WorkspaceInfo, rm ReadModel, claims map[string]ClaimRecord, w WorkspaceWriter) error {
+		if err := compiled.ValidateAgainstReadModel(rm); err != nil {
+			return err
+		}
 		var candidates []string
 		var claimedIDs []string
 		for _, tid := range rm.OrderedIDs {
@@ -280,7 +331,7 @@ func (s *Service) StateCloseCompleted(ctx context.Context, req StateCloseComplet
 			if tv.State != crdt.StateOpen || !slices.Contains(tv.ReasonsNotReady, "descendants_closed") {
 				continue
 			}
-			if !matchesLabelFilters(tv, filters) {
+			if !compiled.Matches(tv, rm) {
 				continue
 			}
 			candidates = append(candidates, tid)
@@ -334,7 +385,7 @@ func (s *Service) StateCloseCompleted(ctx context.Context, req StateCloseComplet
 
 			if _, err := emitter.emitTicketOp(tid, &mt.CreateOpID, crdt.OpCommentAdd, crdt.Payload{
 				CommentID:       cid,
-				CommentBody:     req.ClosingReason,
+				CommentBody:     reason,
 				ObservedSlotOps: obsSlotOps,
 			}); err != nil {
 				return err
@@ -464,11 +515,11 @@ func (s *Service) StateUndefer(ctx context.Context, req StateUndeferRequest) (St
 		return StateTransitionResult{}, err
 	}
 
-	hasTicket := req.TicketID != ""
-	hasLabels := len(req.Labels) > 0
-	if hasTicket == hasLabels {
+	hasTicket := req.TicketIDSet || req.TicketID != ""
+	hasBatch := req.HasBatchFilter()
+	if hasTicket == hasBatch {
 		return StateTransitionResult{}, NewError(CategoryValidationError, "invalid_flag_combination", "Invalid arguments",
-			"specify either <ticket_id> or --label filters, but not both")
+			"specify either <ticket_id> or at least one batch filter, but not both")
 	}
 
 	onClaimed := req.OnClaimed
@@ -480,30 +531,43 @@ func (s *Service) StateUndefer(ctx context.Context, req StateUndeferRequest) (St
 			fmt.Sprintf("--on-claimed must be fail or skip, got %q", onClaimed))
 	}
 
-	// Label batch mode.
-	if hasLabels {
+	// Batch mode.
+	if hasBatch {
 		if req.Token.Present {
 			return StateTransitionResult{}, NewError(CategoryValidationError, "invalid_flag_combination", "Invalid --claim-token",
-				"--claim-token is not supported in --label batch mode")
+				"--claim-token is not supported in batch mode")
 		}
-		if req.RetainClaimSet {
+		if req.RetainClaimSet || req.RetainClaim {
 			return StateTransitionResult{}, NewError(CategoryValidationError, "invalid_flag_combination", "Invalid --retain-claim",
-				"--retain-claim and --no-retain-claim are not supported in --label batch mode")
+				"--retain-claim and --no-retain-claim are not supported in batch mode")
 		}
-		filters, err := parseLabelFilters(req.Labels)
+		compiled, err := CompileTicketFilter(TicketFilter{
+			Labels:       req.Labels,
+			Parent:       req.Parent,
+			ParentSet:    req.ParentSet,
+			Ancestors:    req.Ancestors,
+			Descendants:  req.Descendants,
+			Priorities:   req.Priorities,
+			Unclaimed:    req.Unclaimed,
+			CreatedBy:    req.CreatedBy,
+			CreatedBySet: req.CreatedBySet,
+		})
 		if err != nil {
 			return StateTransitionResult{}, err
 		}
 
 		var res StateTransitionResult
-		err = s.openWrite(ctx, req.Shared, nil, func(info WorkspaceInfo, rm ReadModel, claims map[string]ClaimRecord, w WorkspaceWriter) error {
+		err = s.openWrite(ctx, req.Shared, compiled.IDPrefixes(), func(info WorkspaceInfo, rm ReadModel, claims map[string]ClaimRecord, w WorkspaceWriter) error {
+			if err := compiled.ValidateAgainstReadModel(rm); err != nil {
+				return err
+			}
 			childrenMap := ComputeChildrenMap(rm.Reduced.Tickets)
 			targetSet := make(map[string]bool)
 			claimedSet := make(map[string]bool)
 
 			for _, tid := range rm.OrderedIDs {
 				tv := rm.Tickets[tid]
-				if tv.State != crdt.StateDeferred || !matchesLabelFilters(tv, filters) {
+				if tv.State != crdt.StateDeferred || !compiled.Matches(tv, rm) {
 					continue
 				}
 				if _, claimed := claims[tid]; claimed {

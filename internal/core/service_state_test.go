@@ -1253,20 +1253,90 @@ func TestService_StateCloseCompleted_DryRun_PreviewsClaimedCandidatesAndChangesN
 	}
 }
 
+func TestService_StateCloseCompleted_OmittedReason_UsesDefaultClosingReason(t *testing.T) {
+	t.Parallel()
+
+	t.Run("committed", func(t *testing.T) {
+		t.Parallel()
+
+		// Given
+		const parent = "APP-aaaaaa"
+		svc, store := newSeededWorkspace(
+			t,
+			seedTicket{ID: parent},
+			seedTicket{ID: "APP-bbbbbb", Parent: parent, State: crdt.StateClosed},
+		)
+		before := takeSnapshot(t, store)
+
+		// When
+		result, err := svc.StateCloseCompleted(t.Context(), core.StateCloseCompletedRequest{Shared: human()})
+		// Then
+		if err != nil {
+			t.Fatalf("StateCloseCompleted: %v", err)
+		}
+		requireSame(t, "result", core.StateCloseCompletedResult{
+			ClosedIDs: []string{parent},
+			Entries:   []core.CloseCompletedEntry{{TicketID: parent, Outcome: "closed"}},
+		}, result)
+		requireEmitted(t, []crdt.Operation{
+			byAlice(parent, opID("create", parent), crdt.OpStateSet, crdt.Payload{State: crdt.StateClosed}),
+			byAlice(parent, opID("create", parent), crdt.OpCommentAdd, crdt.Payload{
+				CommentID:       "new-comment",
+				CommentBody:     "Closed because all descendant tickets are closed.",
+				ObservedSlotOps: []string{"new-1"},
+			}),
+		}, before, takeSnapshot(t, store))
+	})
+
+	t.Run("dry run", func(t *testing.T) {
+		t.Parallel()
+
+		// Given
+		const parent, claimed = "APP-aaaaaa", "APP-cccccc"
+		svc, store := newSeededWorkspace(
+			t,
+			seedTicket{ID: parent},
+			seedTicket{ID: "APP-bbbbbb", Parent: parent, State: crdt.StateClosed},
+			seedTicket{ID: claimed, ClaimToken: "token-c"},
+			seedTicket{ID: "APP-dddddd", Parent: claimed, State: crdt.StateClosed},
+		)
+		before := takeSnapshot(t, store)
+
+		// When
+		result, err := svc.StateCloseCompleted(t.Context(), core.StateCloseCompletedRequest{Shared: human(), DryRun: true})
+		// Then
+		if err != nil {
+			t.Fatalf("StateCloseCompleted dry run: %v", err)
+		}
+		requireSame(t, "result", core.StateCloseCompletedResult{
+			DryRun:            true,
+			ClosedIDs:         []string{parent},
+			SkippedClaimedIDs: []string{claimed},
+			Entries: []core.CloseCompletedEntry{
+				{TicketID: parent, Outcome: "would_close"},
+				{TicketID: claimed, Outcome: "would_fail_claimed", Claimed: true},
+			},
+		}, result)
+		requireSame(t, "workspace", before, takeSnapshot(t, store))
+	})
+}
+
 func TestService_StateCloseCompleted_InvalidInput_ChangesNothing(t *testing.T) {
 	t.Parallel()
 
 	cases := map[string]core.StateCloseCompletedRequest{
-		"empty reason":             {},
-		"malformed label":          {ClosingReason: "Done", Labels: []string{"batch"}},
-		"unknown on-claimed value": {ClosingReason: "Done", OnClaimed: "ignore"},
+		"explicit empty reason":    {ClosingReason: "", ClosingReasonSet: true},
+		"whitespace-only reason":   {ClosingReason: "   \t\n", ClosingReasonSet: true},
+		"malformed label":          {ClosingReason: "Done", ClosingReasonSet: true, Labels: []string{"batch"}},
+		"unknown on-claimed value": {ClosingReason: "Done", ClosingReasonSet: true, OnClaimed: "ignore"},
 	}
 	for name, invalid := range cases {
 		for _, dryRun := range []bool{false, true} {
+			subName := name
 			if dryRun {
-				name += " in a dry run"
+				subName += " in a dry run"
 			}
-			t.Run(name, func(t *testing.T) {
+			t.Run(subName, func(t *testing.T) {
 				t.Parallel()
 
 				// Given
@@ -1283,6 +1353,44 @@ func TestService_StateCloseCompleted_InvalidInput_ChangesNothing(t *testing.T) {
 
 				// When
 				_, err := svc.StateCloseCompleted(t.Context(), request)
+
+				// Then
+				requireRefused(t, err, core.CategoryValidationError, before, takeSnapshot(t, store))
+			})
+		}
+	}
+}
+
+func TestService_StateCloseCompleted_InvalidReasonWithZeroCandidates_Fails(t *testing.T) {
+	t.Parallel()
+
+	reasons := map[string]string{
+		"explicit empty":  "",
+		"whitespace-only": "   \t",
+	}
+	for name, reason := range reasons {
+		for _, dryRun := range []bool{false, true} {
+			subName := name
+			if dryRun {
+				subName += " in a dry run"
+			}
+			t.Run(subName, func(t *testing.T) {
+				t.Parallel()
+
+				// Given: zero eligible close-completed candidates exist.
+				svc, store := newSeededWorkspace(
+					t,
+					seedTicket{ID: "APP-aaaaaa", ClaimToken: "token-a"},
+				)
+				before := takeSnapshot(t, store)
+
+				// When
+				_, err := svc.StateCloseCompleted(t.Context(), core.StateCloseCompletedRequest{
+					Shared:           human(),
+					ClosingReason:    reason,
+					ClosingReasonSet: true,
+					DryRun:           dryRun,
+				})
 
 				// Then
 				requireRefused(t, err, core.CategoryValidationError, before, takeSnapshot(t, store))
@@ -1588,4 +1696,571 @@ func TestService_StateUndefer_NoRetainClaimOnAnUnclaimedTicket_Succeeds(t *testi
 		t.Fatalf("StateUndefer: %v", err)
 	}
 	requireSame(t, "states", map[string]crdt.State{ticket: crdt.StateOpen}, takeSnapshot(t, store).states())
+}
+
+func TestService_StateCloseCompleted_FilterParity(t *testing.T) {
+	t.Parallel()
+
+	t.Run("AND composition across parent, ancestors, priority, unclaimed, created-by, and label on dry-run and commit", func(t *testing.T) {
+		t.Parallel()
+
+		// Given
+		const (
+			root        = "APP-111111"
+			match       = "APP-222222"
+			matchChild  = "APP-22222a"
+			claimedHit  = "APP-333333"
+			claimedCh   = "APP-33333a"
+			wrongPri    = "APP-444444"
+			wrongPriCh  = "APP-44444a"
+			wrongAuth   = "APP-555555"
+			wrongAuthCh = "APP-55555a"
+			rootClosed  = "APP-666666"
+			rootChild   = "APP-66666a"
+		)
+		svc, store := newSeededWorkspace(
+			t,
+			seedTicket{ID: root, Author: "alice", Priority: crdt.PriorityP1},
+			seedTicket{ID: match, Parent: root, Author: "Alice", Priority: crdt.PriorityP1, Labels: map[string]string{"area": "core"}},
+			seedTicket{ID: matchChild, Parent: match, State: crdt.StateClosed},
+			seedTicket{ID: claimedHit, Parent: root, Author: "alice", Priority: crdt.PriorityP2, Labels: map[string]string{"area": "core"}, ClaimToken: "tok-c"},
+			seedTicket{ID: claimedCh, Parent: claimedHit, State: crdt.StateClosed},
+			seedTicket{ID: wrongPri, Parent: root, Author: "alice", Priority: crdt.PriorityP4, Labels: map[string]string{"area": "core"}},
+			seedTicket{ID: wrongPriCh, Parent: wrongPri, State: crdt.StateClosed},
+			seedTicket{ID: wrongAuth, Parent: root, Author: "bob", Priority: crdt.PriorityP1, Labels: map[string]string{"area": "core"}},
+			seedTicket{ID: wrongAuthCh, Parent: wrongAuth, State: crdt.StateClosed},
+			seedTicket{ID: rootClosed, Author: "alice", Priority: crdt.PriorityP1, Labels: map[string]string{"area": "core"}},
+			seedTicket{ID: rootChild, Parent: rootClosed, State: crdt.StateClosed},
+		)
+
+		baseReq := core.StateCloseCompletedRequest{
+			Shared:       human(),
+			Labels:       []string{"area:core"},
+			Parent:       root,
+			ParentSet:    true,
+			Ancestors:    []string{"some"}, // redundant with --parent, must succeed
+			Priorities:   []string{"P1", "P2"},
+			Unclaimed:    true,
+			CreatedBy:    "alice",
+			CreatedBySet: true,
+			OnClaimed:    core.OnClaimedFail, // allowed with --unclaimed
+		}
+
+		// When: dry-run
+		dryReq := baseReq
+		dryReq.DryRun = true
+		dryRes, err := svc.StateCloseCompleted(t.Context(), dryReq)
+		// Then
+		if err != nil {
+			t.Fatalf("dry-run StateCloseCompleted: %v", err)
+		}
+		requireSame(t, "dry-run closed IDs", []string{match}, dryRes.ClosedIDs)
+		requireSame(t, "dry-run skipped IDs", []string(nil), dryRes.SkippedClaimedIDs)
+
+		// When: committed with --unclaimed + --on-claimed fail
+		res, err := svc.StateCloseCompleted(t.Context(), baseReq)
+		// Then
+		if err != nil {
+			t.Fatalf("committed StateCloseCompleted: %v", err)
+		}
+		requireSame(t, "committed closed IDs", []string{match}, res.ClosedIDs)
+		requireSame(t, "committed skipped IDs", []string(nil), res.SkippedClaimedIDs)
+		states := takeSnapshot(t, store).states()
+		if states[match] != crdt.StateClosed {
+			t.Fatalf("expected %s closed, got %s", match, states[match])
+		}
+		if states[claimedHit] != crdt.StateOpen || states[wrongPri] != crdt.StateOpen || states[wrongAuth] != crdt.StateOpen || states[rootClosed] != crdt.StateOpen {
+			t.Fatalf("unexpected non-matching tickets closed: %+v", states)
+		}
+	})
+
+	t.Run("unclaimed combined with on-claimed skip succeeds on dry-run and commit", func(t *testing.T) {
+		t.Parallel()
+
+		// Given
+		const (
+			openA  = "APP-aaaaaa"
+			childA = "APP-aaaaab"
+			openB  = "APP-bbbbbb"
+			childB = "APP-bbbbbc"
+		)
+		svc, _ := newSeededWorkspace(
+			t,
+			seedTicket{ID: openA},
+			seedTicket{ID: childA, Parent: openA, State: crdt.StateClosed},
+			seedTicket{ID: openB, ClaimToken: "tok-b"},
+			seedTicket{ID: childB, Parent: openB, State: crdt.StateClosed},
+		)
+
+		// When
+		dryRes, err := svc.StateCloseCompleted(t.Context(), core.StateCloseCompletedRequest{
+			Shared:    human(),
+			Unclaimed: true,
+			OnClaimed: core.OnClaimedSkip,
+			DryRun:    true,
+		})
+		if err != nil {
+			t.Fatalf("dry-run: %v", err)
+		}
+		requireSame(t, "dry-run", []string{openA}, dryRes.ClosedIDs)
+
+		res, err := svc.StateCloseCompleted(t.Context(), core.StateCloseCompletedRequest{
+			Shared:    human(),
+			Unclaimed: true,
+			OnClaimed: core.OnClaimedSkip,
+		})
+		// Then
+		if err != nil {
+			t.Fatalf("commit: %v", err)
+		}
+		requireSame(t, "closed", []string{openA}, res.ClosedIDs)
+		requireSame(t, "skipped", []string(nil), res.SkippedClaimedIDs)
+	})
+
+	t.Run("parent validation, prefix mismatch, missing, deleted, and ancestors conflict on dry-run and commit", func(t *testing.T) {
+		t.Parallel()
+
+		// Given
+		const (
+			existing = "APP-aaaaaa"
+			deleted  = "APP-dddddd"
+		)
+		svc, _ := newSeededWorkspace(
+			t,
+			seedTicket{ID: existing},
+			seedTicket{ID: deleted, Deleted: true},
+		)
+
+		cases := []struct {
+			name     string
+			req      core.StateCloseCompletedRequest
+			wantCat  core.Category
+			wantCode int
+		}{
+			{
+				name:     "invalid parent syntax",
+				req:      core.StateCloseCompletedRequest{Shared: human(), Parent: "not-an-id", ParentSet: true},
+				wantCat:  core.CategoryValidationError,
+				wantCode: 2,
+			},
+			{
+				name:     "empty parent",
+				req:      core.StateCloseCompletedRequest{Shared: human(), Parent: "", ParentSet: true},
+				wantCat:  core.CategoryValidationError,
+				wantCode: 2,
+			},
+			{
+				name: "prefix mismatch",
+				req: core.StateCloseCompletedRequest{
+					Shared:    core.SharedOptions{Mode: core.ModeNitpicking, Author: "alice", ExplicitWorkspace: workspacePath, WorkspaceSet: true, CWD: projectDir},
+					Parent:    "OTH-aaaaaa",
+					ParentSet: true,
+				},
+				wantCat:  core.CategoryPrefixMismatch,
+				wantCode: 5,
+			},
+			{
+				name:     "missing parent",
+				req:      core.StateCloseCompletedRequest{Shared: human(), Parent: "APP-zzzzzz", ParentSet: true},
+				wantCat:  core.CategoryNotFound,
+				wantCode: 3,
+			},
+			{
+				name:     "deleted parent",
+				req:      core.StateCloseCompletedRequest{Shared: human(), Parent: deleted, ParentSet: true},
+				wantCat:  core.CategoryNotFound,
+				wantCode: 3,
+			},
+			{
+				name:     "parent with ancestors=none",
+				req:      core.StateCloseCompletedRequest{Shared: human(), Parent: existing, ParentSet: true, Ancestors: []string{"none"}},
+				wantCat:  core.CategoryValidationError,
+				wantCode: 2,
+			},
+			{
+				name:     "empty created-by",
+				req:      core.StateCloseCompletedRequest{Shared: human(), CreatedBy: "", CreatedBySet: true},
+				wantCat:  core.CategoryValidationError,
+				wantCode: 2,
+			},
+		}
+
+		for _, tc := range cases {
+			for _, dryRun := range []bool{true, false} {
+				mode := "commit"
+				if dryRun {
+					mode = "dry-run"
+				}
+				t.Run(tc.name+"/"+mode, func(t *testing.T) {
+					t.Parallel()
+					req := tc.req
+					req.DryRun = dryRun
+					_, err := svc.StateCloseCompleted(t.Context(), req)
+					ce := asRefusal(t, err)
+					if ce.Category != tc.wantCat || ce.Category.ExitCode() != tc.wantCode {
+						t.Fatalf("expected category %s (exit %d), got %s (exit %d): %v", tc.wantCat, tc.wantCode, ce.Category, ce.Category.ExitCode(), ce)
+					}
+				})
+			}
+		}
+	})
+
+	t.Run("dangling parent and parent_cycle semantics for parent and ancestors filters", func(t *testing.T) {
+		t.Parallel()
+
+		// Given:
+		// - dangParent has a dangling parent APP-999999; dangChild is a direct child of dangParent with a closed child.
+		// - cycA <-> cycB form a parent_cycle; cycChild is a direct child of cycA with a closed child.
+		// - rootP has no parent and a closed child.
+		const (
+			dangParent  = "APP-111111"
+			dangChild   = "APP-222222"
+			dangGrand   = "APP-22222a"
+			cycA        = "APP-333333"
+			cycB        = "APP-444444"
+			cycChild    = "APP-555555"
+			cycGrand    = "APP-55555a"
+			rootP       = "APP-666666"
+			rootPChild  = "APP-66666a"
+			missingRoot = "APP-999999"
+		)
+		svc, store := newSeededWorkspace(
+			t,
+			seedTicket{ID: dangParent, Parent: missingRoot},
+			seedTicket{ID: dangChild, Parent: dangParent},
+			seedTicket{ID: dangGrand, Parent: dangChild, State: crdt.StateClosed},
+			seedTicket{ID: cycA},
+			seedTicket{ID: cycB},
+			seedTicket{ID: cycChild, Parent: cycA},
+			seedTicket{ID: cycGrand, Parent: cycChild, State: crdt.StateClosed},
+			seedTicket{ID: rootP},
+			seedTicket{ID: rootPChild, Parent: rootP, State: crdt.StateClosed},
+		)
+		appendToWorkspace(
+			t, store,
+			remoteOperation(cycA, "cyc-a-to-b", 20, crdt.OpFieldUpdate, crdt.Payload{Field: crdt.FieldParent, FieldValue: new(cycB)}),
+			remoteOperation(cycB, "cyc-b-to-a", 21, crdt.OpFieldUpdate, crdt.Payload{Field: crdt.FieldParent, FieldValue: new(cycA)}),
+		)
+
+		// When/Then: --parent matches direct child strictly even when P has dangling parent
+		resDang, err := svc.StateCloseCompleted(t.Context(), core.StateCloseCompletedRequest{
+			Shared: human(), Parent: dangParent, ParentSet: true, DryRun: true,
+		})
+		if err != nil {
+			t.Fatalf("parent=dangParent: %v", err)
+		}
+		requireSame(t, "direct child of dangling parent", []string{dangChild}, resDang.ClosedIDs)
+
+		// When/Then: --parent matches direct child strictly even when P belongs to a parent_cycle
+		resCyc, err := svc.StateCloseCompleted(t.Context(), core.StateCloseCompletedRequest{
+			Shared: human(), Parent: cycA, ParentSet: true, DryRun: true,
+		})
+		if err != nil {
+			t.Fatalf("parent=cycA: %v", err)
+		}
+		requireSame(t, "direct child of cycle member", []string{cycChild}, resCyc.ClosedIDs)
+
+		// When/Then: --ancestors=none matches rootP only (dangling-parent and cycle children have non-nil parent)
+		resNone, err := svc.StateCloseCompleted(t.Context(), core.StateCloseCompletedRequest{
+			Shared: human(), Ancestors: []string{"none"}, DryRun: true,
+		})
+		if err != nil {
+			t.Fatalf("ancestors=none: %v", err)
+		}
+		requireSame(t, "ancestors=none", []string{rootP}, resNone.ClosedIDs)
+
+		// When/Then: --ancestors=some matches dangChild and cycChild
+		resSome, err := svc.StateCloseCompleted(t.Context(), core.StateCloseCompletedRequest{
+			Shared: human(), Ancestors: []string{"some"}, DryRun: true,
+		})
+		if err != nil {
+			t.Fatalf("ancestors=some: %v", err)
+		}
+		requireSame(t, "ancestors=some", []string{dangChild, cycChild}, resSome.ClosedIDs)
+	})
+}
+
+func TestService_StateUndefer_BatchFilterParity(t *testing.T) {
+	t.Parallel()
+
+	t.Run("every supported filter flag works standalone as a batch selector", func(t *testing.T) {
+		t.Parallel()
+
+		const (
+			parent  = "APP-111111"
+			childA  = "APP-222222"
+			childB  = "APP-333333"
+			rootDef = "APP-444444"
+		)
+
+		cases := []struct {
+			name string
+			req  core.StateUndeferRequest
+			want []string
+		}{
+			{
+				name: "standalone --label",
+				req:  core.StateUndeferRequest{Shared: human(), Labels: []string{"k:v"}},
+				want: []string{childA},
+			},
+			{
+				name: "standalone --parent",
+				req:  core.StateUndeferRequest{Shared: human(), Parent: parent, ParentSet: true},
+				want: []string{childA, childB},
+			},
+			{
+				name: "standalone --ancestors=none",
+				req:  core.StateUndeferRequest{Shared: human(), Ancestors: []string{"none"}},
+				want: []string{rootDef},
+			},
+			{
+				name: "standalone --descendants=some",
+				req:  core.StateUndeferRequest{Shared: human(), Descendants: []string{"some"}},
+				want: []string{}, // parent is open, not deferred
+			},
+			{
+				name: "standalone --descendants=none",
+				req:  core.StateUndeferRequest{Shared: human(), Descendants: []string{"none"}},
+				want: []string{childA, childB, rootDef},
+			},
+			{
+				name: "standalone --priority",
+				req:  core.StateUndeferRequest{Shared: human(), Priorities: []string{"P0"}},
+				want: []string{childB},
+			},
+			{
+				name: "standalone --unclaimed",
+				req:  core.StateUndeferRequest{Shared: human(), Unclaimed: true},
+				want: []string{childA, childB, rootDef},
+			},
+			{
+				name: "standalone --created-by",
+				req:  core.StateUndeferRequest{Shared: human(), CreatedBy: "Bob", CreatedBySet: true},
+				want: []string{childB},
+			},
+		}
+
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				t.Parallel()
+
+				// Given
+				svc, _ := newSeededWorkspace(
+					t,
+					seedTicket{ID: parent, Author: "alice", State: crdt.StateOpen},
+					seedTicket{ID: childA, Parent: parent, Author: "alice", Priority: crdt.PriorityP2, State: crdt.StateDeferred, Labels: map[string]string{"k": "v"}},
+					seedTicket{ID: childB, Parent: parent, Author: "bob", Priority: crdt.PriorityP0, State: crdt.StateDeferred},
+					seedTicket{ID: rootDef, Author: "alice", Priority: crdt.PriorityP3, State: crdt.StateDeferred},
+				)
+
+				// When
+				res, err := svc.StateUndefer(t.Context(), tc.req)
+				// Then
+				if err != nil {
+					t.Fatalf("StateUndefer(%s): %v", tc.name, err)
+				}
+				requireSame(t, "transitioned", tc.want, res.TransitionedIDs)
+			})
+		}
+	})
+
+	t.Run("mutual exclusivity with ticket_id and rejection of claim flags in batch mode", func(t *testing.T) {
+		t.Parallel()
+
+		const ticket = "APP-aaaaaa"
+		svc, _ := newSeededWorkspace(t, seedTicket{ID: ticket, State: crdt.StateDeferred})
+
+		cases := []struct {
+			name string
+			req  core.StateUndeferRequest
+		}{
+			{name: "neither ticket_id nor filter", req: core.StateUndeferRequest{Shared: human()}},
+			{name: "ticket_id with --parent", req: core.StateUndeferRequest{Shared: human(), TicketID: ticket, Parent: ticket, ParentSet: true}},
+			{name: "ticket_id with empty --parent", req: core.StateUndeferRequest{Shared: human(), TicketID: ticket, Parent: "", ParentSet: true}},
+			{name: "ticket_id with --ancestors", req: core.StateUndeferRequest{Shared: human(), TicketID: ticket, Ancestors: []string{"none"}}},
+			{name: "ticket_id with --descendants", req: core.StateUndeferRequest{Shared: human(), TicketID: ticket, Descendants: []string{"none"}}},
+			{name: "ticket_id with --priority", req: core.StateUndeferRequest{Shared: human(), TicketID: ticket, Priorities: []string{"P2"}}},
+			{name: "ticket_id with --unclaimed", req: core.StateUndeferRequest{Shared: human(), TicketID: ticket, Unclaimed: true}},
+			{name: "ticket_id with --created-by", req: core.StateUndeferRequest{Shared: human(), TicketID: ticket, CreatedBy: "alice", CreatedBySet: true}},
+			{name: "ticket_id with empty --created-by", req: core.StateUndeferRequest{Shared: human(), TicketID: ticket, CreatedBy: "", CreatedBySet: true}},
+			{name: "empty positional ticket_id with --unclaimed", req: core.StateUndeferRequest{Shared: human(), TicketID: "", TicketIDSet: true, Unclaimed: true}},
+			{name: "batch --unclaimed with --claim-token", req: core.StateUndeferRequest{Shared: human(), Unclaimed: true, Token: tokenOf("tok")}},
+			{name: "batch --priority with --retain-claim", req: core.StateUndeferRequest{Shared: human(), Priorities: []string{"P2"}, RetainClaim: true, RetainClaimSet: true}},
+			{name: "batch --parent with --no-retain-claim", req: core.StateUndeferRequest{Shared: human(), Parent: ticket, ParentSet: true, RetainClaim: false, RetainClaimSet: true}},
+			{name: "batch --parent with --ancestors=none", req: core.StateUndeferRequest{Shared: human(), Parent: ticket, ParentSet: true, Ancestors: []string{"none"}}},
+			{name: "batch empty --parent", req: core.StateUndeferRequest{Shared: human(), Parent: "", ParentSet: true}},
+			{name: "batch empty --created-by", req: core.StateUndeferRequest{Shared: human(), CreatedBy: "", CreatedBySet: true}},
+		}
+
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				t.Parallel()
+				_, err := svc.StateUndefer(t.Context(), tc.req)
+				if ce := asRefusal(t, err); ce.Category != core.CategoryValidationError {
+					t.Fatalf("expected validation_error, got %v", ce)
+				}
+			})
+		}
+	})
+
+	t.Run("unclaimed with on-claimed fail and skip under cascade", func(t *testing.T) {
+		t.Parallel()
+
+		const (
+			rootA   = "APP-111111"
+			claimed = "APP-222222"
+			grand   = "APP-333333"
+			otherCl = "APP-444444"
+		)
+
+		t.Run("on-claimed fail fails atomically on claimed deferred descendant", func(t *testing.T) {
+			t.Parallel()
+			// Given
+			svc, store := newSeededWorkspace(
+				t,
+				seedTicket{ID: rootA, State: crdt.StateDeferred, Labels: map[string]string{"top": "yes"}},
+				seedTicket{ID: claimed, Parent: rootA, State: crdt.StateDeferred, ClaimToken: "tok-c"},
+				seedTicket{ID: grand, Parent: claimed, State: crdt.StateDeferred},
+				seedTicket{ID: otherCl, State: crdt.StateDeferred, Labels: map[string]string{"top": "yes"}, ClaimToken: "tok-o"},
+			)
+			before := takeSnapshot(t, store)
+
+			// When
+			_, err := svc.StateUndefer(t.Context(), core.StateUndeferRequest{
+				Shared:       human(),
+				Labels:       []string{"top:yes"},
+				Unclaimed:    true,
+				Cascade:      true,
+				OnClaimed:    core.OnClaimedFail,
+				OnClaimedSet: true,
+			})
+
+			// Then
+			requireRefused(t, err, core.CategoryClaimConflict, before, takeSnapshot(t, store))
+			requireBlockedBy(t, err, claimed)
+		})
+
+		t.Run("on-claimed skip skips claimed descendant and transitions unclaimed root", func(t *testing.T) {
+			t.Parallel()
+			// Given
+			svc, store := newSeededWorkspace(
+				t,
+				seedTicket{ID: rootA, State: crdt.StateDeferred, Labels: map[string]string{"top": "yes"}},
+				seedTicket{ID: claimed, Parent: rootA, State: crdt.StateDeferred, ClaimToken: "tok-c"},
+				seedTicket{ID: grand, Parent: claimed, State: crdt.StateDeferred},
+				seedTicket{ID: otherCl, State: crdt.StateDeferred, Labels: map[string]string{"top": "yes"}, ClaimToken: "tok-o"},
+			)
+
+			// When
+			res, err := svc.StateUndefer(t.Context(), core.StateUndeferRequest{
+				Shared:       human(),
+				Labels:       []string{"top:yes"},
+				Unclaimed:    true,
+				Cascade:      true,
+				OnClaimed:    core.OnClaimedSkip,
+				OnClaimedSet: true,
+			})
+			// Then
+			if err != nil {
+				t.Fatalf("StateUndefer: %v", err)
+			}
+			requireSame(t, "transitioned", []string{rootA}, res.TransitionedIDs)
+			requireSame(t, "skipped", []string{claimed}, res.SkippedClaimedIDs)
+			requireSame(t, "states", map[string]crdt.State{
+				rootA:   crdt.StateOpen,
+				claimed: crdt.StateDeferred,
+				grand:   crdt.StateDeferred,
+				otherCl: crdt.StateDeferred,
+			}, takeSnapshot(t, store).states())
+		})
+
+		t.Run("without cascade, unclaimed with on-claimed fail ignores claimed non-matches", func(t *testing.T) {
+			t.Parallel()
+			// Given
+			svc, _ := newSeededWorkspace(
+				t,
+				seedTicket{ID: rootA, State: crdt.StateDeferred},
+				seedTicket{ID: otherCl, State: crdt.StateDeferred, ClaimToken: "tok-o"},
+			)
+
+			// When
+			res, err := svc.StateUndefer(t.Context(), core.StateUndeferRequest{
+				Shared:       human(),
+				Unclaimed:    true,
+				OnClaimed:    core.OnClaimedFail,
+				OnClaimedSet: true,
+			})
+			// Then
+			if err != nil {
+				t.Fatalf("StateUndefer: %v", err)
+			}
+			requireSame(t, "transitioned", []string{rootA}, res.TransitionedIDs)
+			requireSame(t, "skipped", []string{}, res.SkippedClaimedIDs)
+		})
+	})
+
+	t.Run("parent prefix mismatch, missing, deleted, and dangling/cycle semantics", func(t *testing.T) {
+		t.Parallel()
+
+		const (
+			dangParent  = "APP-111111"
+			dangChild   = "APP-222222"
+			cycA        = "APP-333333"
+			cycB        = "APP-444444"
+			cycChild    = "APP-555555"
+			deleted     = "APP-dddddd"
+			missingRoot = "APP-999999"
+		)
+		svc, store := newSeededWorkspace(
+			t,
+			seedTicket{ID: dangParent, Parent: missingRoot, State: crdt.StateOpen},
+			seedTicket{ID: dangChild, Parent: dangParent, State: crdt.StateDeferred},
+			seedTicket{ID: cycA, State: crdt.StateOpen},
+			seedTicket{ID: cycB, State: crdt.StateOpen},
+			seedTicket{ID: cycChild, Parent: cycA, State: crdt.StateDeferred},
+			seedTicket{ID: deleted, Deleted: true},
+		)
+		appendToWorkspace(
+			t, store,
+			remoteOperation(cycA, "cyc-a-to-b", 20, crdt.OpFieldUpdate, crdt.Payload{Field: crdt.FieldParent, FieldValue: new(cycB)}),
+			remoteOperation(cycB, "cyc-b-to-a", 21, crdt.OpFieldUpdate, crdt.Payload{Field: crdt.FieldParent, FieldValue: new(cycA)}),
+		)
+
+		// Prefix mismatch -> exit 5 (with explicit workspace)
+		explicitWS := core.SharedOptions{Mode: core.ModeNitpicking, Author: "alice", ExplicitWorkspace: workspacePath, WorkspaceSet: true, CWD: projectDir}
+		_, err := svc.StateUndefer(t.Context(), core.StateUndeferRequest{Shared: explicitWS, Parent: "OTH-aaaaaa", ParentSet: true})
+		if ce := asRefusal(t, err); ce.Category != core.CategoryPrefixMismatch {
+			t.Fatalf("expected prefix_mismatch, got %v", ce)
+		}
+
+		// Missing parent -> exit 3
+		_, err = svc.StateUndefer(t.Context(), core.StateUndeferRequest{Shared: human(), Parent: "APP-zzzzzz", ParentSet: true})
+		if ce := asRefusal(t, err); ce.Category != core.CategoryNotFound {
+			t.Fatalf("expected not_found, got %v", ce)
+		}
+
+		// Deleted parent -> exit 3
+		_, err = svc.StateUndefer(t.Context(), core.StateUndeferRequest{Shared: human(), Parent: deleted, ParentSet: true})
+		if ce := asRefusal(t, err); ce.Category != core.CategoryNotFound {
+			t.Fatalf("expected not_found, got %v", ce)
+		}
+
+		// Direct child of dangling parent with redundant --ancestors=some
+		resDang, err := svc.StateUndefer(t.Context(), core.StateUndeferRequest{
+			Shared: human(), Parent: dangParent, ParentSet: true, Ancestors: []string{"some"},
+		})
+		if err != nil {
+			t.Fatalf("parent=dangParent: %v", err)
+		}
+		requireSame(t, "direct child of dangling parent", []string{dangChild}, resDang.TransitionedIDs)
+
+		// Direct child of cycle member
+		resCyc, err := svc.StateUndefer(t.Context(), core.StateUndeferRequest{
+			Shared: human(), Parent: cycA, ParentSet: true,
+		})
+		if err != nil {
+			t.Fatalf("parent=cycA: %v", err)
+		}
+		requireSame(t, "direct child of cycle member", []string{cycChild}, resCyc.TransitionedIDs)
+	})
 }

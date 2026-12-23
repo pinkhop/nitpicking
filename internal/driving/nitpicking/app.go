@@ -69,7 +69,7 @@ func buildRootCommand(
 	outText *string,
 	committedTicketID *string,
 ) *cli.Command {
-	sf := shared.SharedFlags()
+	sharedFlags := shared.SharedFlags()
 	truncDefault := cfg.IsTTY
 	now := clock.NowUTC()
 
@@ -79,16 +79,16 @@ func buildRootCommand(
 		Description: "COMMON COMMANDS:\n" +
 			"  workspace init <your-project-prefix>, query list, ready, ticket show,\n" +
 			"  ticket create, comment add, state close, state defer, state undefer",
-		Flags: sf,
+		Flags: sharedFlags,
 		Commands: []*cli.Command{
 			{
 				Name:  "ready",
 				Usage: "List ready leaf tickets",
-				Flags: append([]cli.Flag{
+				Flags: []cli.Flag{
 					&cli.StringSliceFlag{Name: "label", Usage: "Repeatable label filter (key:value or key:*)"},
 					&cli.StringSliceFlag{Name: "order-by", Usage: "Repeatable sort criterion (field[:asc|desc])"},
 					shared.BoolWithInverse("trunc", "Truncate long titles to terminal width", truncDefault),
-				}, sf...),
+				},
 				Action: func(ctx context.Context, cmd *cli.Command) error {
 					if err := shared.CheckExactArgs(cmd, 0); err != nil {
 						return err
@@ -109,13 +109,12 @@ func buildRootCommand(
 			{
 				Name:   "ticket",
 				Usage:  "Create, show, update, delete, and inspect tickets",
-				Flags:  sf,
 				Action: shared.GroupHelpAction(nil),
 				Commands: []*cli.Command{
 					{
 						Name:  "create",
 						Usage: "Create an open or deferred ticket",
-						Flags: append([]cli.Flag{
+						Flags: []cli.Flag{
 							&cli.StringFlag{Name: "title", Usage: "Ticket title"},
 							&cli.StringFlag{Name: "description", Usage: "Ticket description (GFM Markdown)"},
 							&cli.StringFlag{Name: "acceptance-criteria", Usage: "Acceptance criteria (GFM Markdown)"},
@@ -125,7 +124,7 @@ func buildRootCommand(
 							&cli.StringSliceFlag{Name: "label", Usage: "Repeatable label (key:value)"},
 							shared.BoolWithInverse("claim", "Atomically claim the created ticket", false),
 							&cli.BoolFlag{Name: "interactive", Usage: "Open inline interactive authoring form on stderr"},
-						}, sf...),
+						},
 						Action: func(ctx context.Context, cmd *cli.Command) error {
 							if err := shared.CheckExactArgs(cmd, 0); err != nil {
 								return err
@@ -193,9 +192,9 @@ func buildRootCommand(
 						Name:      "show",
 						Usage:     "Show full ticket details",
 						ArgsUsage: "<ticket_id>",
-						Flags: append([]cli.Flag{
+						Flags: []cli.Flag{
 							shared.BoolWithInverse("include-comments", "Display full comment bodies", false),
-						}, sf...),
+						},
 						Action: func(ctx context.Context, cmd *cli.Command) error {
 							if err := shared.CheckExactArgs(cmd, 1); err != nil {
 								return err
@@ -216,7 +215,7 @@ func buildRootCommand(
 						Name:      "update",
 						Usage:     "Partially update ticket fields or parent",
 						ArgsUsage: "<ticket_id>",
-						Flags: append([]cli.Flag{
+						Flags: []cli.Flag{
 							&cli.StringFlag{Name: "title", Usage: "New title"},
 							&cli.StringFlag{Name: "description", Usage: "New description"},
 							&cli.BoolFlag{Name: "clear-description", Usage: "Clear description"},
@@ -226,7 +225,7 @@ func buildRootCommand(
 							&cli.StringFlag{Name: "parent", Usage: "New parent ticket ID"},
 							&cli.BoolFlag{Name: "clear-parent", Usage: "Clear parent link"},
 							&cli.BoolFlag{Name: "interactive", Usage: "Open inline interactive form on stderr"},
-						}, sf...),
+						},
 						Action: func(ctx context.Context, cmd *cli.Command) error {
 							if err := shared.CheckExactArgs(cmd, 1); err != nil {
 								return err
@@ -300,10 +299,10 @@ func buildRootCommand(
 						Name:      "delete",
 						Usage:     "Permanently delete a ticket",
 						ArgsUsage: "<ticket_id>",
-						Flags: append([]cli.Flag{
+						Flags: []cli.Flag{
 							&cli.StringFlag{Name: "children", Usage: "Child handling when deleting a parent (delete|detach)"},
 							&cli.StringFlag{Name: "claim-token", Usage: "Claim token authorizing deletion"},
-						}, sf...),
+						},
 						Action: func(ctx context.Context, cmd *cli.Command) error {
 							if err := shared.CheckExactArgs(cmd, 1); err != nil {
 								return err
@@ -333,9 +332,9 @@ func buildRootCommand(
 						Name:      "history",
 						Usage:     "Show immutable CRDT audit history for a ticket",
 						ArgsUsage: "<ticket_id>",
-						Flags: append([]cli.Flag{
+						Flags: []cli.Flag{
 							&cli.BoolFlag{Name: "oneline", Usage: "Render one compact line per event"},
-						}, sf...),
+						},
 						Action: func(ctx context.Context, cmd *cli.Command) error {
 							if err := shared.CheckExactArgs(cmd, 1); err != nil {
 								return err
@@ -356,7 +355,6 @@ func buildRootCommand(
 						Name:      "progress",
 						Usage:     "Show non-deleted descendant counts by state",
 						ArgsUsage: "<ticket_id>",
-						Flags:     sf,
 						Action: func(ctx context.Context, cmd *cli.Command) error {
 							if err := shared.CheckExactArgs(cmd, 1); err != nil {
 								return err
@@ -378,20 +376,19 @@ func buildRootCommand(
 			{
 				Name:   "state",
 				Usage:  "Close, close-completed, defer, and undefer tickets",
-				Flags:  sf,
 				Action: shared.GroupHelpAction(nil),
 				Commands: []*cli.Command{
 					{
 						Name:      "close",
 						Usage:     "Close an open or deferred ticket",
 						ArgsUsage: "<ticket_id>",
-						Flags: append([]cli.Flag{
+						Flags: []cli.Flag{
 							&cli.StringFlag{Name: "reason", Usage: "Closing reason"},
 							&cli.StringFlag{Name: "claim-token", Usage: "Claim token authorizing close"},
 							shared.BoolWithInverse("retain-claim", "Keep active claim after closing", false),
 							shared.BoolWithInverse("cascade", "Close all non-closed descendants", false),
 							&cli.BoolFlag{Name: "interactive", Usage: "Open inline interactive closing reason form on stderr"},
-						}, sf...),
+						},
 						Action: func(ctx context.Context, cmd *cli.Command) error {
 							if err := shared.CheckExactArgs(cmd, 1); err != nil {
 								return err
@@ -429,12 +426,12 @@ func buildRootCommand(
 					{
 						Name:  "close-completed",
 						Usage: "Batch-close open parent tickets whose descendants are all closed",
-						Flags: append([]cli.Flag{
+						Flags: []cli.Flag{
 							&cli.StringFlag{Name: "reason", Required: true, Usage: "Closing reason"},
 							&cli.StringSliceFlag{Name: "label", Usage: "Repeatable label filter"},
 							&cli.StringFlag{Name: "on-claimed", Value: "fail", Usage: "Handling for claimed candidates (fail|skip)"},
 							shared.BoolWithInverse("dry-run", "Preview candidates without modifying state", false),
-						}, sf...),
+						},
 						Action: func(ctx context.Context, cmd *cli.Command) error {
 							if err := shared.CheckExactArgs(cmd, 0); err != nil {
 								return err
@@ -461,12 +458,12 @@ func buildRootCommand(
 						Name:      "defer",
 						Usage:     "Transition an open ticket to deferred",
 						ArgsUsage: "<ticket_id>",
-						Flags: append([]cli.Flag{
+						Flags: []cli.Flag{
 							&cli.StringFlag{Name: "claim-token", Usage: "Claim token authorizing defer"},
 							shared.BoolWithInverse("retain-claim", "Keep active claim after deferring", false),
 							shared.BoolWithInverse("cascade", "Defer open descendants", false),
 							&cli.StringFlag{Name: "on-claimed", Value: "fail", Usage: "Handling for claimed descendants (fail|skip)"},
-						}, sf...),
+						},
 						Action: func(ctx context.Context, cmd *cli.Command) error {
 							if err := shared.CheckExactArgs(cmd, 1); err != nil {
 								return err
@@ -499,13 +496,13 @@ func buildRootCommand(
 						Name:      "undefer",
 						Usage:     "Transition deferred ticket(s) to open",
 						ArgsUsage: "[<ticket_id>]",
-						Flags: append([]cli.Flag{
+						Flags: []cli.Flag{
 							&cli.StringSliceFlag{Name: "label", Usage: "Repeatable label filter for batch undefer"},
 							&cli.StringFlag{Name: "claim-token", Usage: "Claim token authorizing single-ticket undefer"},
 							shared.BoolWithInverse("retain-claim", "Keep active claim after undeferring", false),
 							shared.BoolWithInverse("cascade", "Undefer deferred descendants", false),
 							&cli.StringFlag{Name: "on-claimed", Value: "fail", Usage: "Handling for claimed targets (fail|skip)"},
-						}, sf...),
+						},
 						Action: func(ctx context.Context, cmd *cli.Command) error {
 							if err := shared.CheckMaxArgs(cmd, 1); err != nil {
 								return err
@@ -542,18 +539,17 @@ func buildRootCommand(
 			{
 				Name:   "claim",
 				Usage:  "Manage local claims",
-				Flags:  sf,
 				Action: shared.GroupHelpAction(nil),
 				Commands: []*cli.Command{
 					{
 						Name:  "list",
 						Usage: "List active local claims",
-						Flags: append([]cli.Flag{
+						Flags: []cli.Flag{
 							&cli.StringSliceFlag{Name: "state", Usage: "Repeatable state filter"},
 							&cli.StringSliceFlag{Name: "label", Usage: "Repeatable label filter"},
 							&cli.StringSliceFlag{Name: "priority", Usage: "Repeatable priority filter"},
 							&cli.StringSliceFlag{Name: "order-by", Usage: "Repeatable sort criterion"},
-						}, sf...),
+						},
 						Action: func(ctx context.Context, cmd *cli.Command) error {
 							if err := shared.CheckExactArgs(cmd, 0); err != nil {
 								return err
@@ -581,9 +577,9 @@ func buildRootCommand(
 						Name:      "acquire",
 						Usage:     "Acquire an exclusive local claim on a ticket",
 						ArgsUsage: "<ticket_id>",
-						Flags: append([]cli.Flag{
+						Flags: []cli.Flag{
 							&cli.StringSliceFlag{Name: "label", Usage: "Repeatable label guardrail filter"},
-						}, sf...),
+						},
 						Action: func(ctx context.Context, cmd *cli.Command) error {
 							if err := shared.CheckExactArgs(cmd, 1); err != nil {
 								return err
@@ -608,9 +604,9 @@ func buildRootCommand(
 					{
 						Name:  "next",
 						Usage: "Atomically claim the first ready leaf ticket",
-						Flags: append([]cli.Flag{
+						Flags: []cli.Flag{
 							&cli.StringSliceFlag{Name: "label", Usage: "Repeatable label filter"},
-						}, sf...),
+						},
 						Action: func(ctx context.Context, cmd *cli.Command) error {
 							if err := shared.CheckExactArgs(cmd, 0); err != nil {
 								return err
@@ -635,9 +631,9 @@ func buildRootCommand(
 						Name:      "release",
 						Usage:     "Release an active local claim using its token",
 						ArgsUsage: "<ticket_id>",
-						Flags: append([]cli.Flag{
+						Flags: []cli.Flag{
 							&cli.StringFlag{Name: "claim-token", Usage: "Secret claim token"},
-						}, sf...),
+						},
 						Action: func(ctx context.Context, cmd *cli.Command) error {
 							if err := shared.CheckExactArgs(cmd, 1); err != nil {
 								return err
@@ -662,7 +658,6 @@ func buildRootCommand(
 						Name:      "break",
 						Usage:     "Force-release a stuck local claim without its token",
 						ArgsUsage: "<ticket_id>",
-						Flags:     sf,
 						Action: func(ctx context.Context, cmd *cli.Command) error {
 							if err := shared.CheckExactArgs(cmd, 1); err != nil {
 								return err
@@ -684,13 +679,12 @@ func buildRootCommand(
 			{
 				Name:   "query",
 				Usage:  "Filter, search, and tally workspace tickets",
-				Flags:  sf,
 				Action: shared.GroupHelpAction(nil),
 				Commands: []*cli.Command{
 					{
 						Name:  "list",
 						Usage: "List tickets matching composable AND filters",
-						Flags: append([]cli.Flag{
+						Flags: []cli.Flag{
 							&cli.StringSliceFlag{Name: "state", Usage: "Repeatable state filter"},
 							&cli.StringSliceFlag{Name: "label", Usage: "Repeatable label filter"},
 							&cli.StringSliceFlag{Name: "priority", Usage: "Repeatable priority filter"},
@@ -703,7 +697,7 @@ func buildRootCommand(
 							&cli.StringFlag{Name: "created-by", Usage: "Filter by creating author"},
 							&cli.StringSliceFlag{Name: "order-by", Usage: "Repeatable sort criterion"},
 							shared.BoolWithInverse("trunc", "Truncate long titles to terminal width", truncDefault),
-						}, sf...),
+						},
 						Action: func(ctx context.Context, cmd *cli.Command) error {
 							if err := shared.CheckExactArgs(cmd, 0); err != nil {
 								return err
@@ -737,11 +731,11 @@ func buildRootCommand(
 					{
 						Name:  "blocked",
 						Usage: "List open blocked tickets with direct and inherited blockers",
-						Flags: append([]cli.Flag{
+						Flags: []cli.Flag{
 							&cli.StringSliceFlag{Name: "label", Usage: "Repeatable label filter"},
 							&cli.StringSliceFlag{Name: "order-by", Usage: "Repeatable sort criterion"},
 							shared.BoolWithInverse("trunc", "Truncate long titles to terminal width", truncDefault),
-						}, sf...),
+						},
 						Action: func(ctx context.Context, cmd *cli.Command) error {
 							if err := shared.CheckExactArgs(cmd, 0); err != nil {
 								return err
@@ -762,11 +756,11 @@ func buildRootCommand(
 					{
 						Name:  "closable",
 						Usage: "List open parent tickets whose descendants are all closed",
-						Flags: append([]cli.Flag{
+						Flags: []cli.Flag{
 							&cli.StringSliceFlag{Name: "label", Usage: "Repeatable label filter"},
 							&cli.StringSliceFlag{Name: "order-by", Usage: "Repeatable sort criterion"},
 							shared.BoolWithInverse("trunc", "Truncate long titles to terminal width", truncDefault),
-						}, sf...),
+						},
 						Action: func(ctx context.Context, cmd *cli.Command) error {
 							if err := shared.CheckExactArgs(cmd, 0); err != nil {
 								return err
@@ -788,11 +782,11 @@ func buildRootCommand(
 						Name:      "search",
 						Usage:     "Search tickets across text fields and optionally comments",
 						ArgsUsage: "<query>",
-						Flags: append([]cli.Flag{
+						Flags: []cli.Flag{
 							shared.BoolWithInverse("include-comments", "Include comment bodies and authors in search", false),
 							&cli.StringSliceFlag{Name: "state", Usage: "Repeatable state filter"},
 							&cli.StringSliceFlag{Name: "label", Usage: "Repeatable label filter"},
-						}, sf...),
+						},
 						Action: func(ctx context.Context, cmd *cli.Command) error {
 							if err := shared.CheckExactArgs(cmd, 1); err != nil {
 								return err
@@ -820,7 +814,6 @@ func buildRootCommand(
 					{
 						Name:  "tally",
 						Usage: "Show aggregate workspace counts",
-						Flags: sf,
 						Action: func(ctx context.Context, cmd *cli.Command) error {
 							if err := shared.CheckExactArgs(cmd, 0); err != nil {
 								return err
@@ -842,17 +835,16 @@ func buildRootCommand(
 			{
 				Name:   "rel",
 				Usage:  "Manage and inspect ticket relationships",
-				Flags:  sf,
 				Action: shared.GroupHelpAction(nil),
 				Commands: []*cli.Command{
 					{
 						Name:  "add",
 						Usage: "Add a blocked_by, blocks, or related_to relationship",
-						Flags: append([]cli.Flag{
+						Flags: []cli.Flag{
 							&cli.StringFlag{Name: "source", Required: true, Usage: "Source ticket ID"},
 							&cli.StringFlag{Name: "type", Required: true, Usage: "Relationship type (blocked_by|blocks|related_to)"},
 							&cli.StringFlag{Name: "target", Required: true, Usage: "Target ticket ID"},
-						}, sf...),
+						},
 						Action: func(ctx context.Context, cmd *cli.Command) error {
 							if err := shared.CheckExactArgs(cmd, 0); err != nil {
 								return err
@@ -877,11 +869,11 @@ func buildRootCommand(
 					{
 						Name:  "remove",
 						Usage: "Remove a relationship",
-						Flags: append([]cli.Flag{
+						Flags: []cli.Flag{
 							&cli.StringFlag{Name: "source", Required: true, Usage: "Source ticket ID"},
 							&cli.StringFlag{Name: "type", Required: true, Usage: "Relationship type (blocked_by|blocks|related_to)"},
 							&cli.StringFlag{Name: "target", Required: true, Usage: "Target ticket ID"},
-						}, sf...),
+						},
 						Action: func(ctx context.Context, cmd *cli.Command) error {
 							if err := shared.CheckExactArgs(cmd, 0); err != nil {
 								return err
@@ -906,9 +898,9 @@ func buildRootCommand(
 					{
 						Name:  "summary",
 						Usage: "Show grouped hierarchies, blocking chains, and related clusters",
-						Flags: append([]cli.Flag{
+						Flags: []cli.Flag{
 							shared.BoolWithInverse("include-closed", "Include closed tickets", false),
-						}, sf...),
+						},
 						Action: func(ctx context.Context, cmd *cli.Command) error {
 							if err := shared.CheckExactArgs(cmd, 0); err != nil {
 								return err
@@ -928,10 +920,10 @@ func buildRootCommand(
 					{
 						Name:  "graph",
 						Usage: "Show active relationship graph",
-						Flags: append([]cli.Flag{
+						Flags: []cli.Flag{
 							shared.BoolWithInverse("include-closed", "Include closed tickets", false),
 							shared.BoolWithInverse("trunc", "Truncate long titles to terminal width", truncDefault),
-						}, sf...),
+						},
 						Action: func(ctx context.Context, cmd *cli.Command) error {
 							if err := shared.CheckExactArgs(cmd, 0); err != nil {
 								return err
@@ -951,11 +943,11 @@ func buildRootCommand(
 					{
 						Name:  "tree",
 						Usage: "Show cycle-safe focused hierarchy tree",
-						Flags: append([]cli.Flag{
+						Flags: []cli.Flag{
 							&cli.StringFlag{Name: "ticket", Required: true, Usage: "Focused ticket ID"},
 							&cli.StringFlag{Name: "expand", Value: "target", Usage: "Sibling expansion mode (target|siblings|all)"},
 							shared.BoolWithInverse("trunc", "Truncate long titles to terminal width", truncDefault),
-						}, sf...),
+						},
 						Action: func(ctx context.Context, cmd *cli.Command) error {
 							if err := shared.CheckExactArgs(cmd, 0); err != nil {
 								return err
@@ -977,16 +969,15 @@ func buildRootCommand(
 			{
 				Name:   "label",
 				Usage:  "Set, remove, propagate, and list labels",
-				Flags:  sf,
 				Action: shared.GroupHelpAction(nil),
 				Commands: []*cli.Command{
 					{
 						Name:      "set",
 						Usage:     "Attach or replace a key:value label",
 						ArgsUsage: "<label>",
-						Flags: append([]cli.Flag{
+						Flags: []cli.Flag{
 							&cli.StringFlag{Name: "ticket", Required: true, Usage: "Target ticket ID"},
-						}, sf...),
+						},
 						Action: func(ctx context.Context, cmd *cli.Command) error {
 							if err := shared.CheckExactArgs(cmd, 1); err != nil {
 								return err
@@ -1007,9 +998,9 @@ func buildRootCommand(
 						Name:      "remove",
 						Usage:     "Remove a label key",
 						ArgsUsage: "<key>",
-						Flags: append([]cli.Flag{
+						Flags: []cli.Flag{
 							&cli.StringFlag{Name: "ticket", Required: true, Usage: "Target ticket ID"},
-						}, sf...),
+						},
 						Action: func(ctx context.Context, cmd *cli.Command) error {
 							if err := shared.CheckExactArgs(cmd, 1); err != nil {
 								return err
@@ -1030,9 +1021,9 @@ func buildRootCommand(
 						Name:      "propagate",
 						Usage:     "Propagate a ticket's label to its descendants",
 						ArgsUsage: "<key>",
-						Flags: append([]cli.Flag{
+						Flags: []cli.Flag{
 							&cli.StringFlag{Name: "ticket", Required: true, Usage: "Source ticket ID"},
-						}, sf...),
+						},
 						Action: func(ctx context.Context, cmd *cli.Command) error {
 							if err := shared.CheckExactArgs(cmd, 1); err != nil {
 								return err
@@ -1052,9 +1043,9 @@ func buildRootCommand(
 					{
 						Name:  "list",
 						Usage: "List all in-use label keys and value counts",
-						Flags: append([]cli.Flag{
+						Flags: []cli.Flag{
 							shared.BoolWithInverse("trunc", "Truncate long labels to column width", truncDefault),
-						}, sf...),
+						},
 						Action: func(ctx context.Context, cmd *cli.Command) error {
 							if err := shared.CheckExactArgs(cmd, 0); err != nil {
 								return err
@@ -1076,17 +1067,16 @@ func buildRootCommand(
 			{
 				Name:   "comment",
 				Usage:  "Add, show, and search comments",
-				Flags:  sf,
 				Action: shared.GroupHelpAction(nil),
 				Commands: []*cli.Command{
 					{
 						Name:  "add",
 						Usage: "Append an immutable comment to a ticket",
-						Flags: append([]cli.Flag{
+						Flags: []cli.Flag{
 							&cli.StringFlag{Name: "ticket", Required: true, Usage: "Target ticket ID"},
 							&cli.StringFlag{Name: "body", Usage: "Comment body (GFM Markdown)"},
 							&cli.BoolFlag{Name: "interactive", Usage: "Open inline interactive comment form on stderr"},
-						}, sf...),
+						},
 						Action: func(ctx context.Context, cmd *cli.Command) error {
 							if err := shared.CheckExactArgs(cmd, 0); err != nil {
 								return err
@@ -1114,7 +1104,6 @@ func buildRootCommand(
 						Name:      "show",
 						Usage:     "Show a single comment by ID",
 						ArgsUsage: "<comment_id>",
-						Flags:     sf,
 						Action: func(ctx context.Context, cmd *cli.Command) error {
 							if err := shared.CheckExactArgs(cmd, 1); err != nil {
 								return err
@@ -1135,14 +1124,14 @@ func buildRootCommand(
 						Name:      "search",
 						Usage:     "Search comment bodies and authors",
 						ArgsUsage: "<query>",
-						Flags: append([]cli.Flag{
+						Flags: []cli.Flag{
 							&cli.StringFlag{Name: "ticket", Usage: "Restrict to ticket ID"},
 							&cli.StringFlag{Name: "comment-author", Usage: "Filter by comment author"},
 							&cli.StringSliceFlag{Name: "label", Usage: "Repeatable label filter"},
 							&cli.StringFlag{Name: "parent", Usage: "Direct children of parent ticket ID"},
 							&cli.StringFlag{Name: "tree", Usage: "Ticket and its descendants"},
 							&cli.StringFlag{Name: "related-to", Usage: "1-hop related_to neighbors"},
-						}, sf...),
+						},
 						Action: func(ctx context.Context, cmd *cli.Command) error {
 							if err := shared.CheckExactArgs(cmd, 1); err != nil {
 								return err
@@ -1174,14 +1163,12 @@ func buildRootCommand(
 			{
 				Name:   "workspace",
 				Usage:  "Initialize, inspect, diagnose, fix, and reset workspaces",
-				Flags:  sf,
 				Action: shared.GroupHelpAction(nil),
 				Commands: []*cli.Command{
 					{
 						Name:      "init",
 						Usage:     "Initialize a new .np/ workspace with a permanent prefix",
 						ArgsUsage: "[<prefix>]",
-						Flags:     sf,
 						Action: func(ctx context.Context, cmd *cli.Command) error {
 							if err := shared.CheckMaxArgs(cmd, 1); err != nil {
 								return err
@@ -1201,7 +1188,6 @@ func buildRootCommand(
 					{
 						Name:  "info",
 						Usage: "Show resolved workspace path, prefix, and replica ID",
-						Flags: sf,
 						Action: func(ctx context.Context, cmd *cli.Command) error {
 							if err := shared.CheckExactArgs(cmd, 0); err != nil {
 								return err
@@ -1221,7 +1207,6 @@ func buildRootCommand(
 					{
 						Name:  "doctor",
 						Usage: "Run read-only workspace health diagnostics",
-						Flags: sf,
 						Action: func(ctx context.Context, cmd *cli.Command) error {
 							if err := shared.CheckExactArgs(cmd, 0); err != nil {
 								return err
@@ -1242,9 +1227,9 @@ func buildRootCommand(
 						Name:      "fix",
 						Usage:     "Preview or apply one named structural fix",
 						ArgsUsage: "<check_id>",
-						Flags: append([]cli.Flag{
+						Flags: []cli.Flag{
 							shared.BoolWithInverse("dry-run", "Preview planned repairs without modifying state", false),
-						}, sf...),
+						},
 						Action: func(ctx context.Context, cmd *cli.Command) error {
 							if err := shared.CheckExactArgs(cmd, 1); err != nil {
 								return err
@@ -1264,7 +1249,6 @@ func buildRootCommand(
 					{
 						Name:  "reset",
 						Usage: "Clear all tickets, operations, tombstones, and claims while preserving prefix",
-						Flags: sf,
 						Action: func(ctx context.Context, cmd *cli.Command) error {
 							if err := shared.CheckExactArgs(cmd, 0); err != nil {
 								return err
@@ -1286,16 +1270,15 @@ func buildRootCommand(
 			{
 				Name:   "bundle",
 				Usage:  "Create, restore, merge, combine, and compare CRDT bundles",
-				Flags:  sf,
 				Action: shared.GroupHelpAction(nil),
 				Commands: []*cli.Command{
 					{
 						Name:      "create",
 						Usage:     "Serialize durable CRDT operations into a v1 bundle file",
 						ArgsUsage: "[<output_path>]",
-						Flags: append([]cli.Flag{
+						Flags: []cli.Flag{
 							shared.BoolWithInverse("overwrite", "Overwrite an existing output file", false),
-						}, sf...),
+						},
 						Action: func(ctx context.Context, cmd *cli.Command) error {
 							if err := shared.CheckMaxArgs(cmd, 1); err != nil {
 								return err
@@ -1316,9 +1299,9 @@ func buildRootCommand(
 						Name:      "restore",
 						Usage:     "Replace workspace durable state from a bundle file and clear local claims",
 						ArgsUsage: "<input_path>",
-						Flags: append([]cli.Flag{
+						Flags: []cli.Flag{
 							&cli.Int64Flag{Name: "tolerance-seconds", Value: 60, Usage: "Clock skew tolerance in seconds"},
-						}, sf...),
+						},
 						Action: func(ctx context.Context, cmd *cli.Command) error {
 							if err := shared.CheckExactArgs(cmd, 1); err != nil {
 								return err
@@ -1339,10 +1322,10 @@ func buildRootCommand(
 						Name:      "merge",
 						Usage:     "Preview or merge a same-prefix bundle into the workspace",
 						ArgsUsage: "<input_path>",
-						Flags: append([]cli.Flag{
+						Flags: []cli.Flag{
 							shared.BoolWithInverse("dry-run", "Preview merge report without modifying workspace", false),
 							&cli.Int64Flag{Name: "tolerance-seconds", Value: 60, Usage: "Clock skew tolerance in seconds"},
-						}, sf...),
+						},
 						Action: func(ctx context.Context, cmd *cli.Command) error {
 							if err := shared.CheckExactArgs(cmd, 1); err != nil {
 								return err
@@ -1362,11 +1345,11 @@ func buildRootCommand(
 					{
 						Name:  "combine",
 						Usage: "Combine one or more same-prefix bundles without opening a workspace",
-						Flags: append([]cli.Flag{
+						Flags: []cli.Flag{
 							&cli.StringSliceFlag{Name: "input", Required: true, Usage: "Repeatable input bundle path"},
 							&cli.StringFlag{Name: "output", Required: true, Usage: "Output bundle path"},
 							shared.BoolWithInverse("overwrite", "Overwrite an existing output file", false),
-						}, sf...),
+						},
 						Action: func(ctx context.Context, cmd *cli.Command) error {
 							if err := shared.CheckExactArgs(cmd, 0); err != nil {
 								return err
@@ -1387,9 +1370,9 @@ func buildRootCommand(
 						Name:      "compare",
 						Usage:     "Compare operation sets between workspace and bundle, or between two bundles",
 						ArgsUsage: "<input_path>",
-						Flags: append([]cli.Flag{
+						Flags: []cli.Flag{
 							&cli.StringFlag{Name: "to-bundle", Usage: "Second bundle path (workspace-free comparison)"},
-						}, sf...),
+						},
 						Action: func(ctx context.Context, cmd *cli.Command) error {
 							if err := shared.CheckExactArgs(cmd, 1); err != nil {
 								return err
@@ -1411,9 +1394,9 @@ func buildRootCommand(
 			{
 				Name:  "author",
 				Usage: "Generate a valid session author name",
-				Flags: append([]cli.Flag{
+				Flags: []cli.Flag{
 					&cli.StringFlag{Name: "seed", Usage: "Deterministic seed string"},
-				}, sf...),
+				},
 				Action: func(_ context.Context, cmd *cli.Command) error {
 					if err := shared.CheckExactArgs(cmd, 0); err != nil {
 						return err
@@ -1433,7 +1416,6 @@ func buildRootCommand(
 			{
 				Name:  "version",
 				Usage: "Show CLI, spec, and bundle version metadata",
-				Flags: sf,
 				Action: func(_ context.Context, cmd *cli.Command) error {
 					if err := shared.CheckExactArgs(cmd, 0); err != nil {
 						return err

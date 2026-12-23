@@ -1261,6 +1261,8 @@ func TestNitpicking_OrientationHelpFlagConflictsAndExitCodes(t *testing.T) {
 			{"claim"},
 			{"query"},
 			{"rel"},
+			{"rel", "--help"},
+			{"rel", "add", "--help"},
 			{"label"},
 			{"comment"},
 			{"workspace"},
@@ -1272,6 +1274,13 @@ func TestNitpicking_OrientationHelpFlagConflictsAndExitCodes(t *testing.T) {
 			code, out, errOut := runNP(t, stub, nil, argv...)
 			if code != 0 || errOut != "" || out == "" {
 				t.Fatalf("nitpicking %v: code=%d err=%q out=%q", argv, code, errOut, out)
+			}
+			if len(argv) > 0 {
+				for _, flag := range []string{"--workspace", "--prefix", "--author"} {
+					if n := strings.Count(out, flag); n != 1 {
+						t.Fatalf("nitpicking %v: expected %s exactly once in help output, got %d:\n%s", argv, flag, n, out)
+					}
+				}
 			}
 		}
 	})

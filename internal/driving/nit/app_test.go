@@ -234,6 +234,11 @@ func TestNit_HelpAndGroupHelp_OmitNitpicking(t *testing.T) {
 		if strings.Contains(strings.ToLower(out), "nitpicking") {
 			t.Fatalf("nit %v: help output must not mention nitpicking:\n%s", argv, out)
 		}
+		for _, flag := range []string{"--workspace", "--prefix", "--author"} {
+			if n := strings.Count(out, flag); n != 1 {
+				t.Fatalf("nit %v: expected %s exactly once in help output, got %d:\n%s", argv, flag, n, out)
+			}
+		}
 	}
 }
 

@@ -841,3 +841,270 @@ func TestBlackbox_NitpickingMarkdownRendering_PipedColorAndNoColor(t *testing.T)
 		}
 	})
 }
+
+func TestBlackbox_StateCloseCompleted_OptionalAndBlankReason(t *testing.T) {
+	nitpickingBin := binPath(t, "nitpicking")
+	nitBin := binPath(t, "nit")
+
+	createTicket := func(t *testing.T, dir, title, parent string) string {
+		t.Helper()
+		payload := map[string]any{"title": title}
+		if parent != "" {
+			payload["parent"] = parent
+		}
+		raw, err := json.Marshal(payload)
+		if err != nil {
+			t.Fatalf("precondition failed: marshal ticket: %v", err)
+		}
+		code, out, errOut := runCLI(t, nitBin, dir, string(raw), "ticket", "create", "--author", "alice")
+		if code != 0 {
+			t.Fatalf("precondition failed: create ticket %q: code=%d err=%q", title, code, errOut)
+		}
+		var created struct {
+			TicketID string `json:"ticket_id"`
+		}
+		if err := json.Unmarshal([]byte(out), &created); err != nil {
+			t.Fatalf("precondition failed: unmarshal ticket: %v", err)
+		}
+		return created.TicketID
+	}
+
+	closeTicket := func(t *testing.T, dir, ticketID, reason string) {
+		t.Helper()
+		raw, err := json.Marshal(map[string]string{"closing_reason": reason})
+		if err != nil {
+			t.Fatalf("precondition failed: marshal close reason: %v", err)
+		}
+		code, _, errOut := runCLI(t, nitBin, dir, string(raw), "state", "close", ticketID, "--author", "alice")
+		if code != 0 {
+			t.Fatalf("precondition failed: close ticket %s: code=%d err=%q", ticketID, code, errOut)
+		}
+	}
+
+	showTicket := func(t *testing.T, dir, ticketID string) (state string, claimed bool, comments []string) {
+		t.Helper()
+		code, out, errOut := runCLI(t, nitBin, dir, "", "ticket", "show", ticketID, "--include-comments")
+		if code != 0 {
+			t.Fatalf("ticket show %s failed: code=%d err=%q", ticketID, code, errOut)
+		}
+		var shown struct {
+			State    string `json:"state"`
+			Claimed  bool   `json:"claimed"`
+			Comments []struct {
+				Body string `json:"body"`
+			} `json:"comments"`
+		}
+		if err := json.Unmarshal([]byte(out), &shown); err != nil {
+			t.Fatalf("unmarshal ticket show %s: %v", ticketID, err)
+		}
+		bodies := make([]string, len(shown.Comments))
+		for i, c := range shown.Comments {
+			bodies[i] = c.Body
+		}
+		return shown.State, shown.Claimed, bodies
+	}
+
+	t.Run("omitted reason succeeds on dry-run without mutating state or claims", func(t *testing.T) {
+		// Given
+		dir := t.TempDir()
+		if code, _, errOut := runCLIConfirmed(t, nitpickingBin, dir, "", "workspace", "init", "FOO"); code != 0 {
+			t.Fatalf("precondition failed: init: %d %s", code, errOut)
+		}
+		unclaimedParent := createTicket(t, dir, "Unclaimed completed parent", "")
+		childA := createTicket(t, dir, "Closed child A", unclaimedParent)
+		closeTicket(t, dir, childA, "done")
+		claimedParent := createTicket(t, dir, "Claimed completed parent", "")
+		childC := createTicket(t, dir, "Closed child C", claimedParent)
+		closeTicket(t, dir, childC, "done")
+		if code, _, errOut := runCLI(t, nitBin, dir, "", "claim", "acquire", claimedParent, "--author", "bob"); code != 0 {
+			t.Fatalf("precondition failed: claim %s: %d %s", claimedParent, code, errOut)
+		}
+
+		// When
+		code, out, errOut := runCLIWithoutTTY(t, nitpickingBin, dir, "", "state", "close-completed", "--dry-run", "--author", "alice")
+
+		// Then
+		if code != 0 || errOut != "" {
+			t.Fatalf("expected dry-run success without --reason, got code=%d err=%q", code, errOut)
+		}
+		if !strings.Contains(out, unclaimedParent) || !strings.Contains(out, claimedParent) {
+			t.Fatalf("expected both candidates %s and %s in dry-run output, got:\n%s", unclaimedParent, claimedParent, out)
+		}
+		stateU, _, commentsU := showTicket(t, dir, unclaimedParent)
+		stateC, claimedC, commentsC := showTicket(t, dir, claimedParent)
+		if stateU != "open" || len(commentsU) != 0 || stateC != "open" || !claimedC || len(commentsC) != 0 {
+			t.Fatalf("expected dry-run to leave state and claims unchanged: unclaimed=(%s,%v) claimed=(%s,%v,%v)",
+				stateU, commentsU, stateC, claimedC, commentsC)
+		}
+	})
+
+	t.Run("omitted reason committed records exact default closing comment", func(t *testing.T) {
+		// Given
+		dir := t.TempDir()
+		if code, _, errOut := runCLIConfirmed(t, nitpickingBin, dir, "", "workspace", "init", "FOO"); code != 0 {
+			t.Fatalf("precondition failed: init: %d %s", code, errOut)
+		}
+		unclaimedParent := createTicket(t, dir, "Unclaimed completed parent", "")
+		childA := createTicket(t, dir, "Closed child A", unclaimedParent)
+		closeTicket(t, dir, childA, "done")
+		claimedParent := createTicket(t, dir, "Claimed completed parent", "")
+		childC := createTicket(t, dir, "Closed child C", claimedParent)
+		closeTicket(t, dir, childC, "done")
+		if code, _, errOut := runCLI(t, nitBin, dir, "", "claim", "acquire", claimedParent, "--author", "bob"); code != 0 {
+			t.Fatalf("precondition failed: claim %s: %d %s", claimedParent, code, errOut)
+		}
+
+		// When
+		code, out, errOut := runCLIConfirmed(t, nitpickingBin, dir, "", "state", "close-completed", "--on-claimed", "skip", "--author", "alice")
+
+		// Then
+		if code != 0 || errOut != "" {
+			t.Fatalf("expected committed close-completed without --reason to succeed, got code=%d err=%q", code, errOut)
+		}
+		if !strings.Contains(out, unclaimedParent) || !strings.Contains(out, claimedParent) {
+			t.Fatalf("expected %s and %s in output, got:\n%s", unclaimedParent, claimedParent, out)
+		}
+		stateU, _, commentsU := showTicket(t, dir, unclaimedParent)
+		if stateU != "closed" || len(commentsU) != 1 || commentsU[0] != "Closed because all descendant tickets are closed." {
+			t.Fatalf("expected unclaimed parent closed with default comment, got state=%q comments=%q", stateU, commentsU)
+		}
+		stateC, claimedC, commentsC := showTicket(t, dir, claimedParent)
+		if stateC != "open" || !claimedC || len(commentsC) != 0 {
+			t.Fatalf("expected claimed parent untouched, got state=%q claimed=%v comments=%q", stateC, claimedC, commentsC)
+		}
+	})
+
+	t.Run("custom reason is recorded verbatim", func(t *testing.T) {
+		// Given
+		dir := t.TempDir()
+		if code, _, errOut := runCLIConfirmed(t, nitpickingBin, dir, "", "workspace", "init", "FOO"); code != 0 {
+			t.Fatalf("precondition failed: init: %d %s", code, errOut)
+		}
+		parent := createTicket(t, dir, "Completed parent", "")
+		child := createTicket(t, dir, "Closed child", parent)
+		closeTicket(t, dir, child, "done")
+
+		// When
+		code, out, errOut := runCLIConfirmed(t, nitpickingBin, dir, "", "state", "close-completed", "--reason", "All children closed", "--author", "alice")
+
+		// Then
+		if code != 0 || errOut != "" || !strings.Contains(out, parent) {
+			t.Fatalf("expected custom reason close-completed to succeed, got code=%d out=%q err=%q", code, out, errOut)
+		}
+		state, _, comments := showTicket(t, dir, parent)
+		if state != "closed" || len(comments) != 1 || comments[0] != "All children closed" {
+			t.Fatalf("expected parent closed with verbatim custom comment, got state=%q comments=%q", state, comments)
+		}
+	})
+
+	t.Run("explicit empty and whitespace-only reason fail with exit 2 without mutating state or claims", func(t *testing.T) {
+		cases := []struct {
+			name           string
+			args           []string
+			withCandidates bool
+		}{
+			{
+				name:           "empty reason dry-run with candidates",
+				args:           []string{"state", "close-completed", "--reason", "", "--dry-run", "--author", "alice"},
+				withCandidates: true,
+			},
+			{
+				name:           "whitespace reason dry-run with candidates",
+				args:           []string{"state", "close-completed", "--reason", "   \t", "--dry-run", "--author", "alice"},
+				withCandidates: true,
+			},
+			{
+				name:           "empty reason committed with candidates",
+				args:           []string{"state", "close-completed", "--reason", "", "--on-claimed", "skip", "--author", "alice"},
+				withCandidates: true,
+			},
+			{
+				name:           "whitespace reason committed with candidates",
+				args:           []string{"state", "close-completed", "--reason", "   ", "--on-claimed", "skip", "--author", "alice"},
+				withCandidates: true,
+			},
+			{
+				name:           "empty reason dry-run with zero candidates",
+				args:           []string{"state", "close-completed", "--reason", "", "--dry-run", "--author", "alice"},
+				withCandidates: false,
+			},
+			{
+				name:           "whitespace reason committed with zero candidates",
+				args:           []string{"state", "close-completed", "--reason", "   ", "--author", "alice"},
+				withCandidates: false,
+			},
+		}
+
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				// Given
+				dir := t.TempDir()
+				if code, _, errOut := runCLIConfirmed(t, nitpickingBin, dir, "", "workspace", "init", "FOO"); code != 0 {
+					t.Fatalf("precondition failed: init: %d %s", code, errOut)
+				}
+				var parent, claimed string
+				if tc.withCandidates {
+					parent = createTicket(t, dir, "Unclaimed completed parent", "")
+					childA := createTicket(t, dir, "Closed child A", parent)
+					closeTicket(t, dir, childA, "done")
+					claimed = createTicket(t, dir, "Claimed completed parent", "")
+					childC := createTicket(t, dir, "Closed child C", claimed)
+					closeTicket(t, dir, childC, "done")
+					if code, _, errOut := runCLI(t, nitBin, dir, "", "claim", "acquire", claimed, "--author", "bob"); code != 0 {
+						t.Fatalf("precondition failed: claim %s: %d %s", claimed, code, errOut)
+					}
+				} else {
+					claimed = createTicket(t, dir, "Open leaf", "")
+					if code, _, errOut := runCLI(t, nitBin, dir, "", "claim", "acquire", claimed, "--author", "bob"); code != 0 {
+						t.Fatalf("precondition failed: claim %s: %d %s", claimed, code, errOut)
+					}
+				}
+
+				// When: run without TTY so pre-prompt validation is also verified on committed runs.
+				code, out, errOut := runCLIWithoutTTY(t, nitpickingBin, dir, "", tc.args...)
+
+				// Then
+				if code != 2 || out != "" || !strings.Contains(errOut, "validation_error") ||
+					!strings.Contains(errOut, "non-whitespace") ||
+					strings.Contains(strings.ToLower(errOut), "controlling terminal") {
+					t.Fatalf("expected closing-reason validation_error (exit 2) before TTY check for %v, got code=%d out=%q err=%q", tc.args, code, out, errOut)
+				}
+				if parent != "" {
+					stateP, _, commentsP := showTicket(t, dir, parent)
+					if stateP != "open" || len(commentsP) != 0 {
+						t.Fatalf("expected parent untouched, got state=%q comments=%q", stateP, commentsP)
+					}
+				}
+				stateC, isClaimed, commentsC := showTicket(t, dir, claimed)
+				if stateC != "open" || !isClaimed || len(commentsC) != 0 {
+					t.Fatalf("expected claimed ticket untouched, got state=%q claimed=%v comments=%q", stateC, isClaimed, commentsC)
+				}
+			})
+		}
+	})
+
+	t.Run("state close still requires a closing reason", func(t *testing.T) {
+		// Given
+		dir := t.TempDir()
+		if code, _, errOut := runCLIConfirmed(t, nitpickingBin, dir, "", "workspace", "init", "FOO"); code != 0 {
+			t.Fatalf("precondition failed: init: %d %s", code, errOut)
+		}
+		ticketID := createTicket(t, dir, "Leaf ticket", "")
+
+		// When
+		codeNP, outNP, errNP := runCLI(t, nitpickingBin, dir, "", "state", "close", ticketID, "--author", "alice")
+		codeNit, outNit, errNit := runCLI(t, nitBin, dir, `{"closing_reason":""}`, "state", "close", ticketID, "--author", "alice")
+
+		// Then
+		if codeNP != 2 || outNP != "" || !strings.Contains(errNP, "validation_error") {
+			t.Fatalf("expected nitpicking state close without --reason to fail with exit 2, got code=%d out=%q err=%q", codeNP, outNP, errNP)
+		}
+		if codeNit != 2 || outNit != "" || !strings.Contains(errNit, "validation_error") {
+			t.Fatalf("expected nit state close with empty closing_reason to fail with exit 2, got code=%d out=%q err=%q", codeNit, outNit, errNit)
+		}
+		state, _, comments := showTicket(t, dir, ticketID)
+		if state != "open" || len(comments) != 0 {
+			t.Fatalf("expected ticket to remain open with no comments, got state=%q comments=%q", state, comments)
+		}
+	})
+}

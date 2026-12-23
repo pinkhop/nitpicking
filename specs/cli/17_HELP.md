@@ -4,4 +4,4 @@
 
 **NP-HELP-002:** A failed invocation MUST NOT print help or bare root orientation on `stdout`, MUST NOT mutate workspace state, and MUST write error output (`NP-NIT-005`–`006` or `NP-NITPICKING-006`) to `stderr` (`NP-ERRORS-005`).
 
-**NP-HELP-003:** Every command, subcommand, positional argument, and flag defined by this specification and supported by `nitpicking` or `nit` MUST be visible in `--help` output at the corresponding command level. Implementations MAY add additional visible or hidden commands, subcommands, and flags provided they do not conflict with this specification or weaken its safety guarantees.
+**NP-HELP-003:** Every non-deprecated command, subcommand, positional argument, and flag defined by this specification and supported by `nitpicking` or `nit` MUST be visible in `--help` output at the corresponding command level. Implementations MAY omit flags explicitly marked deprecated by this specification from `--help` output and from bare `nit` orientation text (`NP-NIT-001`). Implementations MAY add additional visible or hidden commands, subcommands, and flags provided they do not conflict with this specification or weaken its safety guarantees.

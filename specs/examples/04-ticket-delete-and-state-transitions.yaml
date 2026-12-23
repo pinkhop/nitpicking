@@ -1,13 +1,13 @@
 metadata:
-  version: "1.0.2"
-  version_date: "2026-12-20"
+  version: "1.1.0"
+  version_date: "2026-12-23"
   status: "Approved"
   specification:
     title: "Nitpicking CLI (`nitpicking` and `nit`) — Specification"
     locations:
       - "specs/cli/SPEC.md"
-    version: "1.0.2"
-    version_date: "2026-12-20"
+    version: "1.1.0"
+    version_date: "2026-12-23"
 
 examples:
   - id: ticket-delete-parent-requires-children-mode
@@ -457,10 +457,11 @@ examples:
       FOO-ffffff open), and FOO-aaaaaa and FOO-dddddd transition to deferred.
 
   - id: state-close-completed-dry-run-and-single-pass
-    summary: "nitpicking state close-completed --dry-run previews candidates and claimed IDs without failing, and execution closes in a single pass."
+    summary: "nitpicking state close-completed --dry-run previews candidates and claimed IDs without failing, and execution closes in a single pass recording a custom --reason verbatim."
     illustrates:
       - NP-CMD-STATE-008
       - NP-CMD-STATE-009
+      - NP-WRITES-005
       - NP-CLAIMS-006
       - NP-NITPICKING-008
     given:
@@ -508,12 +509,113 @@ examples:
               "FOO-dddddd": "open"
               "FOO-eeeeee": "closed"
               "FOO-ffffff": "closed"
+            appended_operations:
+              - { op_type: "state_set", ticket_id: "FOO-eeeeee", causal_parent: "current winning state operation", payload: { state: "closed" } }
+              - { op_type: "comment_add", ticket_id: "FOO-eeeeee", causal_parent: "ticket_create", payload: { body: "All children closed" } }
     because: >
-      Under NP-CMD-STATE-008 and NP-CMD-STATE-009, single-pass selection matches only FOO-bbbbbb
-      and FOO-eeeeee (whose reasons_not_ready already contain descendants_closed prior to
-      the call). --dry-run previews both without failing on FOO-bbbbbb's claim, and
-      execution with --on-claimed skip closes FOO-eeeeee without closing FOO-dddddd in the
-      same pass.
+      Under NP-CMD-STATE-008, NP-CMD-STATE-009, and NP-WRITES-005, single-pass selection matches
+      only FOO-bbbbbb and FOO-eeeeee (whose reasons_not_ready already contain descendants_closed
+      prior to the call). --dry-run previews both without failing on FOO-bbbbbb's claim, and
+      execution with --on-claimed skip closes FOO-eeeeee — recording the supplied --reason
+      ("All children closed") verbatim in the paired comment_add — without closing FOO-dddddd in
+      the same pass.
+
+  - id: state-close-completed-optional-and-blank-reason
+    summary: "nitpicking state close-completed makes --reason optional on both --dry-run and committed runs (recording a default closing comment per NP-WRITES-005), while rejecting explicitly supplied empty or whitespace-only --reason with validation_error (exit 2) without mutating state or claims."
+    illustrates:
+      - NP-CMD-STATE-008
+      - NP-CMD-STATE-009
+      - NP-TYPES-004
+      - NP-WRITES-005
+      - NP-ERRORS-003
+      - NP-CLAIMS-006
+      - NP-NITPICKING-008
+    given:
+      cwd: "/work/repo"
+      workspace:
+        prefix: "FOO"
+        state:
+          tickets:
+            - { ticket_id: "FOO-aaaaaa", title: "Unclaimed completed parent", state: "open" }
+            - { ticket_id: "FOO-bbbbbb", title: "Closed child A", state: "closed", parent: "FOO-aaaaaa" }
+            - { ticket_id: "FOO-cccccc", title: "Claimed completed parent", state: "open" }
+            - { ticket_id: "FOO-dddddd", title: "Closed child C", state: "closed", parent: "FOO-cccccc" }
+        claims:
+          "FOO-cccccc": { claim_author: "bob", claimed_at: "2026-12-01T09:00:00.000Z", claim_token: "tok-c1" }
+    when:
+      invocations:
+        - { cli: nitpicking, argv: [state, close-completed, --dry-run, --author, alice] }
+        - { cli: nitpicking, argv: [state, close-completed, --reason, "", --dry-run, --author, alice] }
+        - { cli: nitpicking, argv: [state, close-completed, --reason, "   ", --on-claimed, skip, --author, alice] }
+        - { cli: nitpicking, argv: [state, close-completed, --on-claimed, skip, --author, alice] }
+    then:
+      outcomes:
+        - exit_status: 0
+          stderr_empty: true
+          stdout_reports:
+            dry_run: true
+            selected_candidates: ["FOO-aaaaaa", "FOO-cccccc"]
+            claimed_candidates: ["FOO-cccccc"]
+          must_not_leak_claim_token: true
+          observable_workspace:
+            appended_operations: []
+            claimed_tickets: ["FOO-cccccc"]
+        - exit_status: 2
+          stdout_empty: true
+          stderr_non_empty: true
+          must_not_leak_claim_token: true
+          observable_workspace:
+            appended_operations: []
+            claimed_tickets: ["FOO-cccccc"]
+            ticket_states:
+              "FOO-aaaaaa": "open"
+              "FOO-bbbbbb": "closed"
+              "FOO-cccccc": "open"
+              "FOO-dddddd": "closed"
+        - exit_status: 2
+          stdout_empty: true
+          stderr_non_empty: true
+          must_not_leak_claim_token: true
+          observable_workspace:
+            appended_operations: []
+            claimed_tickets: ["FOO-cccccc"]
+            ticket_states:
+              "FOO-aaaaaa": "open"
+              "FOO-bbbbbb": "closed"
+              "FOO-cccccc": "open"
+              "FOO-dddddd": "closed"
+        - exit_status: 0
+          stderr_empty: true
+          stdout_reports:
+            closed_ticket_ids: ["FOO-aaaaaa"]
+            skipped_claimed_ticket_ids: ["FOO-cccccc"]
+          must_not_leak_claim_token: true
+          observable_workspace:
+            claimed_tickets: ["FOO-cccccc"]
+            ticket_states:
+              "FOO-aaaaaa": "closed"
+              "FOO-bbbbbb": "closed"
+              "FOO-cccccc": "open"
+              "FOO-dddddd": "closed"
+            appended_operations:
+              - { op_type: "state_set", ticket_id: "FOO-aaaaaa", causal_parent: "current winning state operation", payload: { state: "closed" } }
+              - op_type: "comment_add"
+                ticket_id: "FOO-aaaaaa"
+                causal_parent: "ticket_create"
+                payload:
+                  body_recommended: "Closed because all descendant tickets are closed."
+                  body_constraint: "valid non-empty ClosingReason per NP-TYPES-004 (implementations MAY use another descriptive non-empty value)"
+    because: >
+      Under NP-CMD-STATE-008 and NP-CMD-STATE-009, --reason is optional on both --dry-run and
+      committed state close-completed invocations, so omitting --reason succeeds on --dry-run
+      without mutating state or claims. When --reason is explicitly supplied, NP-TYPES-004
+      validation applies even with --dry-run, so empty ("") and whitespace-only ("   ") values
+      both fail with validation_error (exit 2) without mutating workspace state or local claims.
+      On committed execution with --reason omitted, NP-WRITES-005 and NP-CMD-STATE-009 emit
+      state_set("closed") followed by a paired ordinary comment_add recording the default closing
+      reason — which SHOULD be "Closed because all descendant tickets are closed.", while
+      implementations MAY record another descriptive non-empty ClosingReason satisfying
+      NP-TYPES-004.
 
   - id: state-defer-open-and-rejects-non-open
     summary: "state defer transitions open tickets to deferred and rejects already-deferred or closed tickets with validation_error (exit 2)."
@@ -645,3 +747,147 @@ examples:
     because: >
       Under NP-CMD-STATE-011 item 2, FOO-bbbbbb is directly matched by --label batch:m1 and
       undefers independently even though its ancestor FOO-aaaaaa was skipped due to a claim.
+
+  - id: state-close-completed-parity-filters-and-unclaimed-with-on-claimed
+    summary: "nitpicking state close-completed applies parity filters including --unclaimed combined with --on-claimed fail, validates --parent and conflicts even on --dry-run, and rejects excluded --claimed."
+    illustrates:
+      - NP-CMD-STATE-008
+      - NP-CMD-STATE-009
+      - NP-CMD-QUERY-001
+      - NP-FLAGS-009
+      - NP-WRITES-011
+      - NP-NITPICKING-008
+    given:
+      cwd: "/work/repo"
+      workspace:
+        prefix: "FOO"
+        state:
+          tickets:
+            - { ticket_id: "FOO-aaaaaa", title: "Root umbrella", state: "open", priority: "P1", author: "alice" }
+            - { ticket_id: "FOO-bbbbbb", title: "Unclaimed closable child", state: "open", priority: "P1", parent: "FOO-aaaaaa", author: "alice" }
+            - { ticket_id: "FOO-cccccc", title: "Closed grandchild 1", state: "closed", parent: "FOO-bbbbbb", author: "bob" }
+            - { ticket_id: "FOO-dddddd", title: "Claimed closable child", state: "open", priority: "P1", parent: "FOO-aaaaaa", author: "alice" }
+            - { ticket_id: "FOO-eeeeee", title: "Closed grandchild 2", state: "closed", parent: "FOO-dddddd", author: "bob" }
+            - { ticket_id: "FOO-ffffff", title: "P3 closable child", state: "open", priority: "P3", parent: "FOO-aaaaaa", author: "carol" }
+            - { ticket_id: "FOO-gggggg", title: "Closed grandchild 3", state: "closed", parent: "FOO-ffffff", author: "bob" }
+        claims:
+          "FOO-dddddd": { claim_author: "bob", claimed_at: "2026-12-01T09:00:00.000Z" }
+    when:
+      invocations:
+        - { cli: nitpicking, argv: [state, close-completed, --parent, FOO-aaaaaa, --ancestors, none, --dry-run, --author, alice] }
+        - { cli: nitpicking, argv: [state, close-completed, --parent, FOO-zzzzzz, --dry-run, --author, alice] }
+        - { cli: nitpicking, argv: [state, close-completed, --claimed, --dry-run, --author, alice] }
+        - { cli: nitpicking, argv: [state, close-completed, --parent, FOO-aaaaaa, --ancestors, some, --priority, P1, --created-by, ALICE, --unclaimed, --on-claimed, fail, --author, alice] }
+    then:
+      outcomes:
+        - exit_status: 2
+          stdout_empty: true
+          stderr_non_empty: true
+        - exit_status: 3
+          stdout_empty: true
+          stderr_non_empty: true
+        - exit_status: 2
+          stdout_empty: true
+          stderr_non_empty: true
+        - exit_status: 0
+          stderr_empty: true
+          stdout_contains_all: ["FOO-bbbbbb"]
+          observable_workspace:
+            ticket_states:
+              "FOO-bbbbbb": "closed"
+              "FOO-dddddd": "open"
+              "FOO-ffffff": "open"
+    because: >
+      Under NP-CMD-STATE-008–009 and NP-CMD-QUERY-001, nitpicking state close-completed validates
+      --parent + --ancestors=none (validation_error, exit 2), missing --parent (not_found,
+      exit 3), and excluded --claimed (validation_error, exit 2) even on --dry-run. Combining
+      --unclaimed with --on-claimed fail is allowed: only unclaimed FOO-bbbbbb matches the
+      filters (accepting redundant --parent + --ancestors=some and ASCII case-insensitive
+      --created-by), so --on-claimed fail has no claimed direct matches and FOO-bbbbbb closes
+      while claimed FOO-dddddd and P3 FOO-ffffff remain open.
+
+  - id: state-undefer-standalone-batch-selectors-and-unclaimed-cascade
+    summary: "state undefer accepts any supported batch filter standalone (mutually exclusive with <ticket_id>), rejects claim-token and retain-claim flags in batch mode, and lets --on-claimed govern claimed descendants when --unclaimed is combined with --cascade."
+    illustrates:
+      - NP-CMD-STATE-011
+      - NP-CMD-STATE-002
+      - NP-CMD-STATE-003
+      - NP-CMD-STATE-004
+      - NP-CMD-STATE-005
+      - NP-CMD-STATE-006
+      - NP-FLAGS-007
+      - NP-WRITES-011
+      - NP-CMD-QUERY-001
+    given:
+      cwd: "/work/repo"
+      workspace:
+        prefix: "FOO"
+        state:
+          tickets:
+            - { ticket_id: "FOO-aaaaaa", title: "Open root", state: "open", author: "alice" }
+            - { ticket_id: "FOO-bbbbbb", title: "Unclaimed deferred parent", state: "deferred", priority: "P1", parent: "FOO-aaaaaa", author: "alice" }
+            - { ticket_id: "FOO-cccccc", title: "Claimed deferred child", state: "deferred", priority: "P2", parent: "FOO-bbbbbb", author: "bob" }
+            - { ticket_id: "FOO-dddddd", title: "Unclaimed deferred sibling", state: "deferred", priority: "P3", parent: "FOO-aaaaaa", author: "carol" }
+        claims:
+          "FOO-cccccc": { claim_author: "bob", claimed_at: "2026-12-01T09:00:00.000Z" }
+    when:
+      invocations:
+        - { cli: nit, argv: [state, undefer, --author, alice] }
+        - { cli: nit, argv: [state, undefer, FOO-bbbbbb, --priority, P1, --author, alice] }
+        - { cli: nit, argv: [state, undefer, --parent, FOO-aaaaaa, --claim-token, tok-1, --author, alice] }
+        - { cli: nit, argv: [state, undefer, --parent, FOO-aaaaaa, --no-retain-claim, --author, alice] }
+        - { cli: nit, argv: [state, undefer, --parent, FOO-aaaaaa, --priority, P1, --unclaimed, --cascade, --on-claimed, fail, --author, alice] }
+        - { cli: nit, argv: [state, undefer, --parent, FOO-aaaaaa, --priority, P1, --unclaimed, --cascade, --on-claimed, skip, --author, alice] }
+        - { cli: nit, argv: [state, undefer, --created-by, CAROL, --author, alice] }
+    then:
+      outcomes:
+        - exit_status: 2
+          stdout_empty: true
+          stderr_json: { category: "validation_error", exit_code: 2 }
+        - exit_status: 2
+          stdout_empty: true
+          stderr_json: { category: "validation_error", exit_code: 2 }
+        - exit_status: 2
+          stdout_empty: true
+          stderr_json: { category: "validation_error", exit_code: 2 }
+        - exit_status: 2
+          stdout_empty: true
+          stderr_json: { category: "validation_error", exit_code: 2 }
+        - exit_status: 4
+          stdout_empty: true
+          stderr_json:
+            category: "claim_conflict"
+            exit_code: 4
+            context:
+              ticket_ids: ["FOO-cccccc"]
+          observable_workspace:
+            ticket_states:
+              "FOO-bbbbbb": "deferred"
+              "FOO-cccccc": "deferred"
+        - exit_status: 0
+          stderr_empty: true
+          stdout_json:
+            subset_object:
+              transitioned_ids: ["FOO-bbbbbb"]
+              skipped_claimed_ids: ["FOO-cccccc"]
+          observable_workspace:
+            ticket_states:
+              "FOO-bbbbbb": "open"
+              "FOO-cccccc": "deferred"
+        - exit_status: 0
+          stderr_empty: true
+          stdout_json:
+            subset_object:
+              transitioned_ids: ["FOO-dddddd"]
+              skipped_claimed_ids: []
+          observable_workspace:
+            ticket_states:
+              "FOO-dddddd": "open"
+    because: >
+      Under NP-CMD-STATE-011 and NP-FLAGS-007, state undefer requires either <ticket_id> or at
+      least one batch filter (rejecting neither, both, and --claim-token / --retain-claim /
+      --no-retain-claim in batch mode with validation_error, exit 2). Combining --unclaimed with
+      --on-claimed is allowed, and under --cascade --on-claimed still governs claimed deferred
+      descendant FOO-cccccc (failing atomically with claim_conflict exit 4 under fail, and
+      skipping FOO-cccccc while undeferring FOO-bbbbbb under skip). Finally, --created-by CAROL
+      stands alone as a batch selector without --label and undefers FOO-dddddd.

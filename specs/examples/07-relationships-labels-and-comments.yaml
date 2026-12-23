@@ -1,13 +1,13 @@
 metadata:
-  version: "1.0.2"
-  version_date: "2026-12-20"
+  version: "1.1.0"
+  version_date: "2026-12-23"
   status: "Approved"
   specification:
     title: "Nitpicking CLI (`nitpicking` and `nit`) — Specification"
     locations:
       - "specs/cli/SPEC.md"
-    version: "1.0.2"
-    version_date: "2026-12-20"
+    version: "1.1.0"
+    version_date: "2026-12-23"
 
 examples:
   - id: rel-add-blocks-normalizes-and-rejects-cycle
@@ -718,6 +718,206 @@ examples:
       "env", alongside any implementation-defined virtual np-* labels) and orders each key's
       values by total descending ("prod" with 3 before "dev" with 1).
 
+  - id: label-list-ancestors-and-descendants-filtered-aggregation
+    summary: "label list with --ancestors=none|some and --descendants=none|some aggregates keys, values, and state counts strictly over the filtered subset of non-deleted tickets."
+    illustrates:
+      - NP-CMD-LABEL-004
+      - NP-HIERARCHY-001
+      - NP-HIERARCHY-002
+      - NP-CMD-TICKET-009
+      - NP-NIT-012
+    given:
+      cwd: "/work/repo"
+      workspace:
+        prefix: "FOO"
+        state:
+          tickets:
+            - { ticket_id: "FOO-aaaaaa", title: "Top container", state: "open", labels: { area: "api", scope: "container", tier: "top" } }
+            - { ticket_id: "FOO-bbbbbb", title: "Interior container", state: "deferred", parent: "FOO-aaaaaa", labels: { area: "api", scope: "container" } }
+            - { ticket_id: "FOO-cccccc", title: "Nested childless", state: "closed", parent: "FOO-bbbbbb", labels: { area: "api", scope: "leaf" } }
+            - { ticket_id: "FOO-dddddd", title: "Standalone", state: "open", labels: { area: "cli", scope: "leaf" } }
+    when:
+      invocations:
+        - { cli: nit, argv: [label, list] }
+        - { cli: nit, argv: [label, list, --descendants, none] }
+        - { cli: nit, argv: [label, list, --ancestors, none, --descendants, none] }
+        - { cli: nit, argv: [label, list, --ancestors, none, --descendants, some] }
+        - { cli: nit, argv: [label, list, --ancestors, some, --descendants, some] }
+        - { cli: nit, argv: [label, list, --ancestors, some, --descendants, none] }
+    then:
+      outcomes:
+        - exit_status: 0
+          stderr_empty: true
+          stdout_json:
+            items_include:
+              - key: "area"
+                values:
+                  - { value: "api", total: 3, open: 1, deferred: 1, closed: 1 }
+                  - { value: "cli", total: 1, open: 1, deferred: 0, closed: 0 }
+              - key: "scope"
+                values:
+                  - { value: "container", total: 2, open: 1, deferred: 1, closed: 0 }
+                  - { value: "leaf", total: 2, open: 1, deferred: 0, closed: 1 }
+              - key: "tier"
+                values:
+                  - { value: "top", total: 1, open: 1, deferred: 0, closed: 0 }
+        - exit_status: 0
+          stderr_empty: true
+          stdout_json:
+            items_include:
+              - key: "area"
+                values:
+                  - { value: "api", total: 1, open: 0, deferred: 0, closed: 1 }
+                  - { value: "cli", total: 1, open: 1, deferred: 0, closed: 0 }
+              - key: "scope"
+                values:
+                  - { value: "leaf", total: 2, open: 1, deferred: 0, closed: 1 }
+            excludes_label_keys: ["tier"]
+        - exit_status: 0
+          stderr_empty: true
+          stdout_json:
+            items_include:
+              - key: "area"
+                values:
+                  - { value: "cli", total: 1, open: 1, deferred: 0, closed: 0 }
+              - key: "scope"
+                values:
+                  - { value: "leaf", total: 1, open: 1, deferred: 0, closed: 0 }
+            excludes_label_keys: ["tier"]
+        - exit_status: 0
+          stderr_empty: true
+          stdout_json:
+            items_include:
+              - key: "area"
+                values:
+                  - { value: "api", total: 1, open: 1, deferred: 0, closed: 0 }
+              - key: "scope"
+                values:
+                  - { value: "container", total: 1, open: 1, deferred: 0, closed: 0 }
+              - key: "tier"
+                values:
+                  - { value: "top", total: 1, open: 1, deferred: 0, closed: 0 }
+        - exit_status: 0
+          stderr_empty: true
+          stdout_json:
+            items_include:
+              - key: "area"
+                values:
+                  - { value: "api", total: 1, open: 0, deferred: 1, closed: 0 }
+              - key: "scope"
+                values:
+                  - { value: "container", total: 1, open: 0, deferred: 1, closed: 0 }
+            excludes_label_keys: ["tier"]
+        - exit_status: 0
+          stderr_empty: true
+          stdout_json:
+            items_include:
+              - key: "area"
+                values:
+                  - { value: "api", total: 1, open: 0, deferred: 0, closed: 1 }
+              - key: "scope"
+                values:
+                  - { value: "leaf", total: 1, open: 0, deferred: 0, closed: 1 }
+            excludes_label_keys: ["tier"]
+    because: >
+      Under NP-CMD-LABEL-004, unfiltered label list aggregates all four tickets, whereas supplying
+      --descendants and/or --ancestors restricts emitted keys, values, and total/open/deferred/closed
+      counts strictly to the matching subset (omitting tier and scope:container under
+      --descendants=none, and isolating each hierarchy position under AND semantics).
+
+  - id: label-list-dangling-cycle-and-flag-validation
+    summary: "On label list, dangling-parent tickets match neither --ancestors=none nor --ancestors=some, parent_cycle members match both --ancestors=some and --descendants=some, and invalid, duplicate, or unsupported --root flags fail with validation_error (exit 2)."
+    illustrates:
+      - NP-CMD-LABEL-004
+      - NP-HIERARCHY-001
+      - NP-HIERARCHY-002
+      - NP-FLAGS-008
+      - NP-ERRORS-005
+      - NP-NIT-005
+      - NP-NIT-006
+    observation_note: >
+      The dangling-parent ticket (FOO-bbbbbb) and mutual parent cycle (FOO-cccccc and FOO-dddddd)
+      represent post-merge anomalous states unreachable through local CLI mutations alone
+      (NP-HIERARCHY-004). Reproduce this starting state via bundle restore/merge or direct test
+      setup.
+    given:
+      cwd: "/work/repo"
+      workspace:
+        prefix: "FOO"
+        operations:
+          - { op_id: "op-1", causal_parent: null, replica_id: "rep-fixture-000000000001", hlc: { physical_ms: 1700000000000, logical_counter: 0 }, wall_time_ms: 1700000000000, author: "alice", ticket_id: "FOO-aaaaaa", op_type: "ticket_create", payload: { title: "Deleted parent", description: "", acceptance_criteria: "", priority: "P2", state: "open", parent: null } }
+          - { op_id: "op-2", causal_parent: null, replica_id: "rep-fixture-000000000001", hlc: { physical_ms: 1700000000001, logical_counter: 0 }, wall_time_ms: 1700000000001, author: "alice", ticket_id: "FOO-bbbbbb", op_type: "ticket_create", payload: { title: "Dangling childless", description: "", acceptance_criteria: "", priority: "P2", state: "open", parent: "FOO-aaaaaa" } }
+          - { op_id: "op-3", causal_parent: "op-2", replica_id: "rep-fixture-000000000001", hlc: { physical_ms: 1700000000002, logical_counter: 0 }, wall_time_ms: 1700000000002, author: "alice", ticket_id: "FOO-bbbbbb", op_type: "label_set", payload: { key: "kind", value: "dangling" } }
+          - { op_id: "op-4", causal_parent: "op-1", replica_id: "rep-fixture-000000000001", hlc: { physical_ms: 1700000000003, logical_counter: 0 }, wall_time_ms: 1700000000003, author: "alice", ticket_id: "FOO-aaaaaa", op_type: "ticket_delete", payload: { observed_leaf_ops: ["op-1"] } }
+          - { op_id: "op-5", causal_parent: null, replica_id: "rep-fixture-000000000001", hlc: { physical_ms: 1700000000004, logical_counter: 0 }, wall_time_ms: 1700000000004, author: "alice", ticket_id: "FOO-cccccc", op_type: "ticket_create", payload: { title: "Cycle A", description: "", acceptance_criteria: "", priority: "P2", state: "open", parent: "FOO-dddddd" } }
+          - { op_id: "op-6", causal_parent: "op-5", replica_id: "rep-fixture-000000000001", hlc: { physical_ms: 1700000000005, logical_counter: 0 }, wall_time_ms: 1700000000005, author: "alice", ticket_id: "FOO-cccccc", op_type: "label_set", payload: { key: "kind", value: "cycle" } }
+          - { op_id: "op-7", causal_parent: null, replica_id: "rep-fixture-000000000001", hlc: { physical_ms: 1700000000006, logical_counter: 0 }, wall_time_ms: 1700000000006, author: "alice", ticket_id: "FOO-dddddd", op_type: "ticket_create", payload: { title: "Cycle B", description: "", acceptance_criteria: "", priority: "P2", state: "deferred", parent: "FOO-cccccc" } }
+          - { op_id: "op-8", causal_parent: "op-7", replica_id: "rep-fixture-000000000001", hlc: { physical_ms: 1700000000007, logical_counter: 0 }, wall_time_ms: 1700000000007, author: "alice", ticket_id: "FOO-dddddd", op_type: "label_set", payload: { key: "kind", value: "cycle" } }
+          - { op_id: "op-9", causal_parent: null, replica_id: "rep-fixture-000000000001", hlc: { physical_ms: 1700000000008, logical_counter: 0 }, wall_time_ms: 1700000000008, author: "alice", ticket_id: "FOO-eeeeee", op_type: "ticket_create", payload: { title: "True root", description: "", acceptance_criteria: "", priority: "P2", state: "open", parent: null } }
+          - { op_id: "op-10", causal_parent: "op-9", replica_id: "rep-fixture-000000000001", hlc: { physical_ms: 1700000000009, logical_counter: 0 }, wall_time_ms: 1700000000009, author: "alice", ticket_id: "FOO-eeeeee", op_type: "label_set", payload: { key: "kind", value: "root" } }
+    when:
+      invocations:
+        - { cli: nit, argv: [label, list, --ancestors, none] }
+        - { cli: nit, argv: [label, list, --ancestors, some] }
+        - { cli: nit, argv: [label, list, --descendants, none] }
+        - { cli: nit, argv: [label, list, --descendants, some] }
+        - { cli: nit, argv: [label, list, --ancestors, none, --descendants, some] }
+        - { cli: nit, argv: [label, list, --ancestors, all] }
+        - { cli: nit, argv: [label, list, --descendants, none, --descendants, some] }
+        - { cli: nit, argv: [label, list, --root] }
+    then:
+      outcomes:
+        - exit_status: 0
+          stderr_empty: true
+          stdout_json:
+            items_include:
+              - key: "kind"
+                values:
+                  - { value: "root", total: 1, open: 1, deferred: 0, closed: 0 }
+        - exit_status: 0
+          stderr_empty: true
+          stdout_json:
+            items_include:
+              - key: "kind"
+                values:
+                  - { value: "cycle", total: 2, open: 1, deferred: 1, closed: 0 }
+        - exit_status: 0
+          stderr_empty: true
+          stdout_json:
+            items_include:
+              - key: "kind"
+                values:
+                  - { value: "dangling", total: 1, open: 1, deferred: 0, closed: 0 }
+                  - { value: "root", total: 1, open: 1, deferred: 0, closed: 0 }
+        - exit_status: 0
+          stderr_empty: true
+          stdout_json:
+            items_include:
+              - key: "kind"
+                values:
+                  - { value: "cycle", total: 2, open: 1, deferred: 1, closed: 0 }
+        - exit_status: 0
+          stderr_empty: true
+          stdout_json:
+            ordered_items: []
+        - exit_status: 2
+          stdout_empty: true
+          stderr_json: { category: "validation_error", exit_code: 2 }
+        - exit_status: 2
+          stdout_empty: true
+          stderr_json: { category: "validation_error", exit_code: 2 }
+        - exit_status: 2
+          stdout_empty: true
+          stderr_json: { category: "validation_error", exit_code: 2 }
+    because: >
+      Under NP-CMD-LABEL-004, dangling-parent FOO-bbbbbb is excluded from both --ancestors=none
+      and --ancestors=some (while matching --descendants=none), parent_cycle members FOO-cccccc
+      and FOO-dddddd match both --ancestors=some and --descendants=some (and are excluded whenever
+      either flag is none), --ancestors=none --descendants=some matches zero tickets in this
+      workspace and therefore emits [] (omitting all keys, including any virtual np-* labels), and
+      invalid values ("all"), duplicate occurrences, or unsupported --root fail with
+      validation_error (exit 2) per NP-CMD-LABEL-004, NP-FLAGS-008, and NP-ERRORS-005.
+
   - id: comment-add-on-closed-and-search-not-found-scope
     summary: "comment add succeeds on closed tickets without a claim, whereas comment search fails with not_found (exit 3) when --parent is deleted or missing."
     illustrates:
@@ -845,3 +1045,69 @@ examples:
       carol's comment FOO-aaaaaa-c222222 and out-of-scope FOO-bbbbbb-c444444 while matching
       FOO-aaaaaa-c111111; exact text matching and relevance ranking depend on the implementation's
       search algorithm.
+
+  - id: comment-search-ticket-level-parity-filters
+    summary: "comment search filters comments by their owning tickets' parity dimensions (--parent, --ancestors, --descendants, --state, --priority, --claimed/--unclaimed, --ready/--not-ready, --created-by) alongside comment-specific scope flags under AND semantics."
+    illustrates:
+      - NP-CMD-COMMENT-003
+      - NP-CMD-QUERY-001
+      - NP-FLAGS-009
+      - NP-NIT-005
+      - NP-NIT-006
+    given:
+      cwd: "/work/repo"
+      workspace:
+        prefix: "FOO"
+        state:
+          tickets:
+            - ticket_id: "FOO-aaaaaa"
+              title: "Parent ticket"
+              state: "open"
+              priority: "P1"
+              author: "alice"
+              comments:
+                - { comment_id: "FOO-aaaaaa-c111111", author: "bob", body: "Audit rotation note", wall_time_ms: 1700000001000 }
+            - ticket_id: "FOO-bbbbbb"
+              title: "Matching child"
+              state: "open"
+              priority: "P1"
+              parent: "FOO-aaaaaa"
+              author: "alice"
+              comments:
+                - { comment_id: "FOO-bbbbbb-c222222", author: "bob", body: "Audit rotation verified", wall_time_ms: 1700000002000 }
+            - ticket_id: "FOO-cccccc"
+              title: "Claimed P2 child"
+              state: "open"
+              priority: "P2"
+              parent: "FOO-aaaaaa"
+              author: "carol"
+              comments:
+                - { comment_id: "FOO-cccccc-c333333", author: "bob", body: "Audit rotation pending", wall_time_ms: 1700000003000 }
+        claims:
+          "FOO-cccccc": { claim_author: "carol", claimed_at: "2026-12-01T09:00:00.000Z" }
+    when:
+      invocations:
+        - { cli: nit, argv: [comment, search, rotation, --comment-author, BOB, --parent, FOO-aaaaaa, --ancestors, some, --descendants, none, --state, open, --priority, P1, --unclaimed, --ready, --created-by, ALICE] }
+        - { cli: nit, argv: [comment, search, rotation, --parent, FOO-aaaaaa, --ancestors, none] }
+        - { cli: nit, argv: [comment, search, rotation, --parent, FOO-zzzzzz] }
+    then:
+      outcomes:
+        - exit_status: 0
+          stderr_empty: true
+          stdout_json:
+            items_include:
+              - ticket_id: "FOO-bbbbbb"
+                comment: { comment_id: "FOO-bbbbbb-c222222", author: "bob", body: "Audit rotation verified", created_at: "2023-11-14T22:13:22.000Z" }
+            excludes_comment_ids: ["FOO-aaaaaa-c111111", "FOO-cccccc-c333333"]
+        - exit_status: 2
+          stdout_empty: true
+          stderr_json: { category: "validation_error", exit_code: 2 }
+        - exit_status: 3
+          stdout_empty: true
+          stderr_json: { category: "not_found", exit_code: 3 }
+    because: >
+      Under NP-CMD-COMMENT-003 and NP-CMD-QUERY-001, ticket-level parity filters restrict
+      comment search to comments whose owning tickets match every supplied dimension under AND
+      semantics (selecting FOO-bbbbbb-c222222 while excluding parent FOO-aaaaaa-c111111 and
+      claimed P2 FOO-cccccc-c333333), while rejecting --parent + --ancestors=none with
+      validation_error (exit 2) and missing --parent with not_found (exit 3).

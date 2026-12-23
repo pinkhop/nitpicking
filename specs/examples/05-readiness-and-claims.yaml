@@ -1,13 +1,13 @@
 metadata:
-  version: "1.0.2"
-  version_date: "2026-12-20"
+  version: "1.1.0"
+  version_date: "2026-12-23"
   status: "Approved"
   specification:
     title: "Nitpicking CLI (`nitpicking` and `nit`) — Specification"
     locations:
       - "specs/cli/SPEC.md"
-    version: "1.0.2"
-    version_date: "2026-12-20"
+    version: "1.1.0"
+    version_date: "2026-12-23"
 
 examples:
   - id: ready-simultaneous-reasons-not-ready-and-closed-blocker
@@ -430,3 +430,161 @@ examples:
       Under NP-CMD-CLAIM-004 and NP-FLAGS-007, claim release is non-idempotent: passing an
       unexpected --claim-token when targeting unclaimed FOO-aaaaaa fails with claim_conflict
       (exit 4) in both nit and nitpicking without mutating workspace state or claims.
+
+  - id: claim-list-parity-filters
+    summary: "claim list applies parity filters (--parent, --ancestors, --descendants, --ready/--not-ready, --created-by) under AND semantics and rejects --parent + --ancestors=none and excluded --claimed."
+    illustrates:
+      - NP-CMD-CLAIM-001
+      - NP-CMD-QUERY-001
+      - NP-FLAGS-009
+      - NP-NIT-009
+    given:
+      cwd: "/work/repo"
+      workspace:
+        prefix: "FOO"
+        state:
+          tickets:
+            - { ticket_id: "FOO-aaaaaa", title: "Root parent", state: "open", priority: "P1", author: "alice" }
+            - { ticket_id: "FOO-bbbbbb", title: "Claimed leaf child", state: "open", priority: "P1", parent: "FOO-aaaaaa", author: "alice" }
+            - { ticket_id: "FOO-cccccc", title: "Claimed root", state: "deferred", priority: "P2", author: "bob" }
+        claims:
+          "FOO-bbbbbb": { claim_author: "agent-1", claimed_at: "2026-12-01T09:00:00.000Z" }
+          "FOO-cccccc": { claim_author: "agent-2", claimed_at: "2026-12-01T09:05:00.000Z" }
+    when:
+      invocations:
+        - { cli: nit, argv: [claim, list, --parent, FOO-aaaaaa, --ancestors, some, --descendants, none, --not-ready, --created-by, ALICE] }
+        - { cli: nit, argv: [claim, list, --parent, FOO-aaaaaa, --ancestors, none] }
+        - { cli: nit, argv: [claim, list, --claimed] }
+    then:
+      outcomes:
+        - exit_status: 0
+          stderr_empty: true
+          stdout_json:
+            ordered_items:
+              - { ticket_id: "FOO-bbbbbb", title: "Claimed leaf child", priority: "P1", state: "open", claim_author: "agent-1" }
+        - exit_status: 2
+          stdout_empty: true
+          stderr_json: { category: "validation_error", exit_code: 2 }
+        - exit_status: 2
+          stdout_empty: true
+          stderr_json: { category: "validation_error", exit_code: 2 }
+    because: >
+      Under NP-CMD-CLAIM-001 and NP-CMD-QUERY-001, claim list composes --parent, --ancestors,
+      --descendants, --not-ready, and --created-by under AND semantics (accepting redundant
+      --parent + --ancestors=some), rejects --parent + --ancestors=none with validation_error
+      (exit 2), and rejects excluded --claimed with validation_error (exit 2).
+
+  - id: claim-acquire-guardrails-pass-fail-and-errors
+    summary: "claim acquire evaluates parity guardrails under AND semantics, failing with validation_error (exit 2) without creating a claim on guardrail mismatch, not_found (exit 3) on missing --parent, and prefix_mismatch (exit 5) on mismatched --parent prefix."
+    illustrates:
+      - NP-CMD-CLAIM-002
+      - NP-CMD-QUERY-001
+      - NP-FLAGS-004
+      - NP-FLAGS-005
+      - NP-NIT-005
+      - NP-NIT-006
+    given:
+      cwd: "/work/repo"
+      workspace:
+        prefix: "FOO"
+        state:
+          tickets:
+            - { ticket_id: "FOO-aaaaaa", title: "Parent", state: "open", author: "alice" }
+            - { ticket_id: "FOO-bbbbbb", title: "Ready child", state: "open", priority: "P1", parent: "FOO-aaaaaa", author: "alice", labels: { worker: "agent" } }
+        claims: {}
+    when:
+      invocations:
+        - { cli: nit, argv: [claim, acquire, FOO-bbbbbb, --priority, P0, --author, agent-1] }
+        - { cli: nit, argv: [claim, acquire, FOO-bbbbbb, --parent, FOO-zzzzzz, --author, agent-1] }
+        - { cli: nit, argv: [claim, acquire, FOO-bbbbbb, --parent, BAR-aaaaaa, --author, agent-1] }
+        - { cli: nit, argv: [claim, acquire, FOO-bbbbbb, --parent, FOO-aaaaaa, --ancestors, none, --author, agent-1] }
+        - { cli: nit, argv: [claim, acquire, FOO-bbbbbb, --label, "worker:agent", --parent, FOO-aaaaaa, --ancestors, some, --descendants, none, --state, open, --priority, P1, --ready, --created-by, ALICE, --author, agent-1] }
+    then:
+      outcomes:
+        - exit_status: 2
+          stdout_empty: true
+          stderr_json: { category: "validation_error", exit_code: 2 }
+          observable_workspace:
+            claim_count: 0
+        - exit_status: 3
+          stdout_empty: true
+          stderr_json: { category: "not_found", exit_code: 3 }
+          observable_workspace:
+            claim_count: 0
+        - exit_status: 5
+          stdout_empty: true
+          stderr_json: { category: "prefix_mismatch", exit_code: 5 }
+          observable_workspace:
+            claim_count: 0
+        - exit_status: 2
+          stdout_empty: true
+          stderr_json: { category: "validation_error", exit_code: 2 }
+          observable_workspace:
+            claim_count: 0
+        - exit_status: 0
+          stderr_empty: true
+          stdout_json:
+            subset_object:
+              ticket_id: "FOO-bbbbbb"
+              claim_author: "agent-1"
+            required_non_empty_strings: [claim_token, claimed_at]
+          observable_workspace:
+            claim_count: 1
+            claimed_tickets: ["FOO-bbbbbb"]
+    because: >
+      Under NP-CMD-CLAIM-002, failing any guardrail (--priority P0 on a P1 ticket) or supplying
+      conflicting flags (--parent + --ancestors=none) fails with validation_error (exit 2)
+      without creating a claim; missing --parent FOO-zzzzzz fails with not_found (exit 3);
+      mismatched prefix BAR-aaaaaa fails with prefix_mismatch (exit 5); and passing all
+      guardrails atomically acquires the claim on FOO-bbbbbb.
+
+  - id: claim-next-parity-filters-and-no-ready-ticket
+    summary: "claim next applies parity filters (--parent, --ancestors, --priority, --created-by), exits 6 (no_ready_ticket) when zero ready tickets match, and exits 3 (not_found) when --parent does not exist."
+    illustrates:
+      - NP-CMD-CLAIM-003
+      - NP-CMD-QUERY-001
+      - NP-EXIT-CODES-001
+      - NP-NIT-005
+      - NP-NIT-006
+    given:
+      cwd: "/work/repo"
+      workspace:
+        prefix: "FOO"
+        state:
+          tickets:
+            - { ticket_id: "FOO-aaaaaa", title: "Parent", state: "open", author: "alice" }
+            - { ticket_id: "FOO-bbbbbb", title: "Child P2", state: "open", priority: "P2", parent: "FOO-aaaaaa", author: "bob" }
+            - { ticket_id: "FOO-cccccc", title: "Root P1", state: "open", priority: "P1", author: "alice" }
+        claims: {}
+    when:
+      invocations:
+        - { cli: nit, argv: [claim, next, --parent, FOO-aaaaaa, --priority, P0, --author, agent-1] }
+        - { cli: nit, argv: [claim, next, --parent, FOO-zzzzzz, --author, agent-1] }
+        - { cli: nit, argv: [claim, next, --parent, FOO-aaaaaa, --ancestors, some, --priority, P2, --created-by, BOB, --author, agent-1] }
+    then:
+      outcomes:
+        - exit_status: 6
+          stdout_empty: true
+          stderr_json: { category: "no_ready_ticket", exit_code: 6 }
+          observable_workspace:
+            claim_count: 0
+        - exit_status: 3
+          stdout_empty: true
+          stderr_json: { category: "not_found", exit_code: 3 }
+          observable_workspace:
+            claim_count: 0
+        - exit_status: 0
+          stderr_empty: true
+          stdout_json:
+            subset_object:
+              ticket_id: "FOO-bbbbbb"
+              claim_author: "agent-1"
+            required_non_empty_strings: [claim_token, claimed_at]
+          observable_workspace:
+            claim_count: 1
+            claimed_tickets: ["FOO-bbbbbb"]
+    because: >
+      Under NP-CMD-CLAIM-003 and NP-CMD-QUERY-001, claim next returns no_ready_ticket (exit 6)
+      when valid filters match zero ready tickets (distinct from not_found exit 3 when --parent
+      FOO-zzzzzz does not exist), and claims FOO-bbbbbb when --parent, --ancestors=some,
+      --priority, and --created-by match under AND semantics.

@@ -2,6 +2,7 @@ package core_test
 
 import (
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -989,6 +990,436 @@ func TestService_ClaimList_InvalidFilters_ReturnsValidationError(t *testing.T) {
 
 			// Then
 			requireRefused(t, err, core.CategoryValidationError, before, takeSnapshot(t, store))
+		})
+	}
+}
+
+func TestService_ClaimList_FilterParity(t *testing.T) {
+	t.Parallel()
+
+	// Given: hierarchy with root, children, grandchild, deleted parent, dangling-parent child, and cycle.
+	seed := []seedTicket{
+		{ID: "APP-r00t00", Priority: crdt.PriorityP1, Author: "Alice", ClaimToken: "tok-root"},
+		{ID: "APP-ch11d1", Priority: crdt.PriorityP2, Parent: "APP-r00t00", Author: "Alice", Labels: map[string]string{"team": "core"}, ClaimToken: "tok-c1"},
+		{ID: "APP-ch11d2", Priority: crdt.PriorityP1, Parent: "APP-r00t00", Author: "Bob", Labels: map[string]string{"team": "ui"}, ClaimToken: "tok-c2"},
+		{ID: "APP-grand1", Priority: crdt.PriorityP0, Parent: "APP-ch11d1", Author: "Alice", ClaimToken: "tok-g1"},
+		{ID: "APP-de1ete", Deleted: true},
+		{ID: "APP-dang1e", Priority: crdt.PriorityP3, Parent: "APP-de1ete", Author: "Alice", ClaimToken: "tok-d1"},
+		{ID: "APP-dch11d", Priority: crdt.PriorityP3, Parent: "APP-dang1e", Author: "Alice", ClaimToken: "tok-dc"},
+		{ID: "APP-cyc00a", Priority: crdt.PriorityP4, Parent: "APP-cyc00b", Author: "Bob", ClaimToken: "tok-ca"},
+		{ID: "APP-cyc00b", Priority: crdt.PriorityP4, Parent: "APP-cyc00a", Author: "Bob", ClaimToken: "tok-cb"},
+		{ID: "APP-cch11d", Priority: crdt.PriorityP4, Parent: "APP-cyc00a", Author: "Alice", ClaimToken: "tok-cc"},
+	}
+
+	cases := []struct {
+		name    string
+		req     core.ClaimListRequest
+		wantIDs []string
+	}{
+		{
+			name:    "parent matches direct non-deleted children only",
+			req:     core.ClaimListRequest{Shared: human(), Parent: "APP-r00t00", ParentSet: true},
+			wantIDs: []string{"APP-ch11d2", "APP-ch11d1"},
+		},
+		{
+			name:    "parent plus ancestors=some accepted as redundant",
+			req:     core.ClaimListRequest{Shared: human(), Parent: "APP-r00t00", ParentSet: true, Ancestors: []string{"some"}},
+			wantIDs: []string{"APP-ch11d2", "APP-ch11d1"},
+		},
+		{
+			name:    "parent matches direct child even when parent has dangling parent",
+			req:     core.ClaimListRequest{Shared: human(), Parent: "APP-dang1e", ParentSet: true},
+			wantIDs: []string{"APP-dch11d"},
+		},
+		{
+			name:    "parent matches direct child even when parent is in parent_cycle",
+			req:     core.ClaimListRequest{Shared: human(), Parent: "APP-cyc00a", ParentSet: true},
+			wantIDs: []string{"APP-cch11d", "APP-cyc00b"},
+		},
+		{
+			name:    "ancestors=none excludes dangling-parent and cycle tickets per NP-e76xdq",
+			req:     core.ClaimListRequest{Shared: human(), Ancestors: []string{"none"}},
+			wantIDs: []string{"APP-r00t00"},
+		},
+		{
+			name:    "ancestors=some excludes dangling-parent ticket itself and includes cycle and children",
+			req:     core.ClaimListRequest{Shared: human(), Ancestors: []string{"some"}},
+			wantIDs: []string{"APP-grand1", "APP-ch11d2", "APP-ch11d1", "APP-dch11d", "APP-cch11d", "APP-cyc00a", "APP-cyc00b"},
+		},
+		{
+			name:    "descendants=none selects leaf claims including leaf under dangling/cycle",
+			req:     core.ClaimListRequest{Shared: human(), Descendants: []string{"none"}},
+			wantIDs: []string{"APP-grand1", "APP-ch11d2", "APP-dch11d", "APP-cch11d"},
+		},
+		{
+			name:    "descendants=some selects parents including dangling parent with child and cycle members",
+			req:     core.ClaimListRequest{Shared: human(), Descendants: []string{"some"}},
+			wantIDs: []string{"APP-r00t00", "APP-ch11d1", "APP-dang1e", "APP-cyc00a", "APP-cyc00b"},
+		},
+		{
+			name:    "ready returns empty because claimed tickets are never ready",
+			req:     core.ClaimListRequest{Shared: human(), Ready: true},
+			wantIDs: nil,
+		},
+		{
+			name:    "not-ready with created-by matches case-insensitively",
+			req:     core.ClaimListRequest{Shared: human(), NotReady: true, CreatedBy: "bOb", CreatedBySet: true},
+			wantIDs: []string{"APP-ch11d2", "APP-cyc00a", "APP-cyc00b"},
+		},
+		{
+			name: "combined AND across parent, descendants, priority, label, created-by, not-ready",
+			req: core.ClaimListRequest{
+				Shared:       human(),
+				Parent:       "APP-r00t00",
+				ParentSet:    true,
+				Descendants:  []string{"some"},
+				Priorities:   []string{"P1", "P2"},
+				Labels:       []string{"team:core"},
+				CreatedBy:    "alice",
+				CreatedBySet: true,
+				NotReady:     true,
+			},
+			wantIDs: []string{"APP-ch11d1"},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			// Given
+			svc, _ := newSeededWorkspace(t, seed...)
+
+			// When
+			got, err := svc.ClaimList(t.Context(), tc.req)
+			// Then
+			if err != nil {
+				t.Fatalf("ClaimList: %v", err)
+			}
+			var gotIDs []string
+			for _, tv := range got {
+				gotIDs = append(gotIDs, tv.TicketID)
+			}
+			requireSame(t, "listed ticket IDs", tc.wantIDs, gotIDs)
+		})
+	}
+
+	errCases := []struct {
+		name string
+		req  core.ClaimListRequest
+		want core.Category
+	}{
+		{"parent + ancestors=none conflicts", core.ClaimListRequest{Shared: human(), Parent: "APP-r00t00", ParentSet: true, Ancestors: []string{"none"}}, core.CategoryValidationError},
+		{"ready + not-ready conflicts", core.ClaimListRequest{Shared: human(), Ready: true, NotReady: true}, core.CategoryValidationError},
+		{"explicit empty parent", core.ClaimListRequest{Shared: human(), Parent: "", ParentSet: true}, core.CategoryValidationError},
+		{"explicit empty created-by", core.ClaimListRequest{Shared: human(), CreatedBy: "", CreatedBySet: true}, core.CategoryValidationError},
+		{"invalid parent syntax", core.ClaimListRequest{Shared: human(), Parent: "bad-id", ParentSet: true}, core.CategoryValidationError},
+		{"invalid ancestors value", core.ClaimListRequest{Shared: human(), Ancestors: []string{"all"}}, core.CategoryValidationError},
+		{"duplicate descendants value", core.ClaimListRequest{Shared: human(), Descendants: []string{"none", "some"}}, core.CategoryValidationError},
+		{"missing parent returns not_found", core.ClaimListRequest{Shared: human(), Parent: "APP-zzzzzz", ParentSet: true}, core.CategoryNotFound},
+		{"deleted parent returns not_found", core.ClaimListRequest{Shared: human(), Parent: "APP-de1ete", ParentSet: true}, core.CategoryNotFound},
+		{"missing parent with --ready still returns not_found", core.ClaimListRequest{Shared: human(), Parent: "APP-zzzzzz", ParentSet: true, Ready: true}, core.CategoryNotFound},
+		{"parent prefix mismatch against explicit workspace", core.ClaimListRequest{Shared: core.SharedOptions{Mode: core.ModeNitpicking, Author: "alice", CWD: projectDir, ExplicitWorkspace: projectDir}, Parent: "OTHER-aaaaaa", ParentSet: true}, core.CategoryPrefixMismatch},
+		{"parent prefix mismatch against explicit prefix", core.ClaimListRequest{Shared: core.SharedOptions{Mode: core.ModeNitpicking, Author: "alice", CWD: projectDir, ExplicitPrefix: "APP"}, Parent: "OTHER-aaaaaa", ParentSet: true}, core.CategoryPrefixMismatch},
+	}
+
+	for _, tc := range errCases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			// Given
+			svc, store := newSeededWorkspace(t, seed...)
+			before := takeSnapshot(t, store)
+
+			// When
+			_, err := svc.ClaimList(t.Context(), tc.req)
+
+			// Then
+			requireRefused(t, err, tc.want, before, takeSnapshot(t, store))
+		})
+	}
+}
+
+func TestService_ClaimAcquire_GuardrailParity(t *testing.T) {
+	t.Parallel()
+
+	seed := func() []seedTicket {
+		return []seedTicket{
+			{ID: "APP-r00t00", Priority: crdt.PriorityP1, State: crdt.StateOpen, Author: "Alice"},
+			{ID: "APP-target", Priority: crdt.PriorityP2, State: crdt.StateOpen, Parent: "APP-r00t00", Author: "Alice", Labels: map[string]string{"team": "core", "worker": "agent"}},
+			{ID: "APP-parent", Priority: crdt.PriorityP1, State: crdt.StateOpen, Author: "Bob"},
+			{ID: "APP-s0b001", Priority: crdt.PriorityP3, State: crdt.StateDeferred, Parent: "APP-parent", Author: "Bob"},
+			{ID: "APP-c1a1md", Priority: crdt.PriorityP2, State: crdt.StateOpen, Parent: "APP-r00t00", Author: "Alice", Labels: map[string]string{"team": "core"}, ClaimToken: "tok-existing"},
+			{ID: "APP-de1ete", Deleted: true},
+			{ID: "APP-dang1e", Priority: crdt.PriorityP3, Parent: "APP-de1ete", Author: "Alice"},
+			{ID: "APP-dch11d", Priority: crdt.PriorityP3, Parent: "APP-dang1e", Author: "Alice"},
+			{ID: "APP-cyc00a", Priority: crdt.PriorityP4, Parent: "APP-cyc00b", Author: "Bob"},
+			{ID: "APP-cyc00b", Priority: crdt.PriorityP4, Parent: "APP-cyc00a", Author: "Bob"},
+		}
+	}
+
+	t.Run("passing all combined guardrails acquires claim", func(t *testing.T) {
+		t.Parallel()
+
+		// Given
+		svc, store := newSeededWorkspace(t, seed()...)
+
+		// When
+		rec, err := svc.ClaimAcquire(t.Context(), core.ClaimAcquireRequest{
+			Shared:       human(),
+			TicketID:     "APP-target",
+			Labels:       []string{"team:core", "worker:*"},
+			Parent:       "APP-r00t00",
+			ParentSet:    true,
+			Ancestors:    []string{"some"},
+			Descendants:  []string{"none"},
+			States:       []string{"deferred", "open"},
+			Priorities:   []string{"P1", "P2"},
+			Ready:        true,
+			CreatedBy:    "aLiCe",
+			CreatedBySet: true,
+		})
+		// Then
+		if err != nil {
+			t.Fatalf("ClaimAcquire: %v", err)
+		}
+		requireSame(t, "ticket_id", "APP-target", rec.TicketID)
+		if !slices.Contains(takeSnapshot(t, store).claimedIDs(), "APP-target") {
+			t.Fatal("expected APP-target to be claimed")
+		}
+	})
+
+	t.Run("passing not-ready and descendants=some and ancestors=none on parent ticket", func(t *testing.T) {
+		t.Parallel()
+
+		// Given
+		svc, _ := newSeededWorkspace(t, seed()...)
+
+		// When
+		rec, err := svc.ClaimAcquire(t.Context(), core.ClaimAcquireRequest{
+			Shared:       human(),
+			TicketID:     "APP-parent",
+			Ancestors:    []string{"none"},
+			Descendants:  []string{"some"},
+			NotReady:     true,
+			CreatedBy:    "bob",
+			CreatedBySet: true,
+		})
+		// Then
+		if err != nil {
+			t.Fatalf("ClaimAcquire: %v", err)
+		}
+		requireSame(t, "ticket_id", "APP-parent", rec.TicketID)
+	})
+
+	t.Run("parent guardrail matches direct child of dangling parent and cycle member", func(t *testing.T) {
+		t.Parallel()
+
+		// Given
+		svc, _ := newSeededWorkspace(t, seed()...)
+
+		// When
+		rec1, err1 := svc.ClaimAcquire(t.Context(), core.ClaimAcquireRequest{
+			Shared:      human(),
+			TicketID:    "APP-dch11d",
+			Parent:      "APP-dang1e",
+			ParentSet:   true,
+			Ancestors:   []string{"some"},
+			Descendants: []string{"none"},
+			NotReady:    true,
+		})
+		rec2, err2 := svc.ClaimAcquire(t.Context(), core.ClaimAcquireRequest{
+			Shared:      human(),
+			TicketID:    "APP-cyc00b",
+			Parent:      "APP-cyc00a",
+			ParentSet:   true,
+			Ancestors:   []string{"some"},
+			Descendants: []string{"some"},
+			NotReady:    true,
+		})
+		// Then
+		if err1 != nil || err2 != nil {
+			t.Fatalf("expected dangling/cycle direct-child claims to succeed, got err1=%v err2=%v", err1, err2)
+		}
+		requireSame(t, "dangling child", "APP-dch11d", rec1.TicketID)
+		requireSame(t, "cycle child", "APP-cyc00b", rec2.TicketID)
+	})
+
+	guardrailFailures := []struct {
+		name string
+		req  core.ClaimAcquireRequest
+	}{
+		{"label mismatch", core.ClaimAcquireRequest{Shared: human(), TicketID: "APP-target", Labels: []string{"team:ui"}}},
+		{"parent mismatch", core.ClaimAcquireRequest{Shared: human(), TicketID: "APP-target", Parent: "APP-parent", ParentSet: true}},
+		{"ancestors=none mismatch on child", core.ClaimAcquireRequest{Shared: human(), TicketID: "APP-target", Ancestors: []string{"none"}}},
+		{"ancestors=some mismatch on root", core.ClaimAcquireRequest{Shared: human(), TicketID: "APP-r00t00", Ancestors: []string{"some"}}},
+		{"ancestors=none mismatch on dangling-parent ticket", core.ClaimAcquireRequest{Shared: human(), TicketID: "APP-dang1e", Ancestors: []string{"none"}}},
+		{"ancestors=some mismatch on dangling-parent ticket", core.ClaimAcquireRequest{Shared: human(), TicketID: "APP-dang1e", Ancestors: []string{"some"}}},
+		{"descendants=some mismatch on leaf", core.ClaimAcquireRequest{Shared: human(), TicketID: "APP-target", Descendants: []string{"some"}}},
+		{"descendants=none mismatch on parent", core.ClaimAcquireRequest{Shared: human(), TicketID: "APP-parent", Descendants: []string{"none"}}},
+		{"state mismatch", core.ClaimAcquireRequest{Shared: human(), TicketID: "APP-target", States: []string{"deferred", "closed"}}},
+		{"priority mismatch", core.ClaimAcquireRequest{Shared: human(), TicketID: "APP-target", Priorities: []string{"P0", "P1"}}},
+		{"ready mismatch on parent ticket", core.ClaimAcquireRequest{Shared: human(), TicketID: "APP-parent", Ready: true}},
+		{"not-ready mismatch on ready leaf", core.ClaimAcquireRequest{Shared: human(), TicketID: "APP-target", NotReady: true}},
+		{"created-by mismatch", core.ClaimAcquireRequest{Shared: human(), TicketID: "APP-target", CreatedBy: "bob", CreatedBySet: true}},
+		{"guardrail failure takes precedence over claim_conflict (--ready)", core.ClaimAcquireRequest{Shared: human(), TicketID: "APP-c1a1md", Ready: true}},
+		{"guardrail failure takes precedence over claim_conflict (--priority)", core.ClaimAcquireRequest{Shared: human(), TicketID: "APP-c1a1md", Priorities: []string{"P0"}}},
+	}
+
+	for _, tc := range guardrailFailures {
+		t.Run("refuses "+tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			// Given
+			svc, store := newSeededWorkspace(t, seed()...)
+			before := takeSnapshot(t, store)
+
+			// When
+			_, err := svc.ClaimAcquire(t.Context(), tc.req)
+
+			// Then
+			requireRefused(t, err, core.CategoryValidationError, before, takeSnapshot(t, store))
+		})
+	}
+
+	precedenceCases := []struct {
+		name string
+		req  core.ClaimAcquireRequest
+		want core.Category
+	}{
+		{"passing guardrails on already claimed ticket returns claim_conflict", core.ClaimAcquireRequest{Shared: human(), TicketID: "APP-c1a1md", NotReady: true, States: []string{"open"}}, core.CategoryClaimConflict},
+		{"missing target returns not_found even with failing guardrail", core.ClaimAcquireRequest{Shared: human(), TicketID: "APP-zzzzzz", States: []string{"closed"}}, core.CategoryNotFound},
+		{"deleted target returns not_found", core.ClaimAcquireRequest{Shared: human(), TicketID: "APP-de1ete", States: []string{"open"}}, core.CategoryNotFound},
+		{"missing parent returns not_found before guardrail or claim_conflict", core.ClaimAcquireRequest{Shared: human(), TicketID: "APP-c1a1md", Parent: "APP-zzzzzz", ParentSet: true}, core.CategoryNotFound},
+		{"deleted parent returns not_found", core.ClaimAcquireRequest{Shared: human(), TicketID: "APP-target", Parent: "APP-de1ete", ParentSet: true}, core.CategoryNotFound},
+		{"parent prefix mismatch against ticket_id", core.ClaimAcquireRequest{Shared: human(), TicketID: "APP-target", Parent: "OTHER-aaaaaa", ParentSet: true}, core.CategoryPrefixMismatch},
+		{"ticket_id prefix mismatch against parent", core.ClaimAcquireRequest{Shared: human(), TicketID: "OTHER-target", Parent: "APP-r00t00", ParentSet: true}, core.CategoryPrefixMismatch},
+		{"parent + ancestors=none conflicts", core.ClaimAcquireRequest{Shared: human(), TicketID: "APP-target", Parent: "APP-r00t00", ParentSet: true, Ancestors: []string{"none"}}, core.CategoryValidationError},
+		{"ready + not-ready conflicts", core.ClaimAcquireRequest{Shared: human(), TicketID: "APP-target", Ready: true, NotReady: true}, core.CategoryValidationError},
+		{"explicit empty parent", core.ClaimAcquireRequest{Shared: human(), TicketID: "APP-target", Parent: "", ParentSet: true}, core.CategoryValidationError},
+		{"explicit empty created-by", core.ClaimAcquireRequest{Shared: human(), TicketID: "APP-target", CreatedBy: "", CreatedBySet: true}, core.CategoryValidationError},
+		{"invalid parent syntax", core.ClaimAcquireRequest{Shared: human(), TicketID: "APP-target", Parent: "nope", ParentSet: true}, core.CategoryValidationError},
+		{"duplicate ancestors", core.ClaimAcquireRequest{Shared: human(), TicketID: "APP-target", Ancestors: []string{"none", "some"}}, core.CategoryValidationError},
+	}
+
+	for _, tc := range precedenceCases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			// Given
+			svc, store := newSeededWorkspace(t, seed()...)
+			before := takeSnapshot(t, store)
+
+			// When
+			_, err := svc.ClaimAcquire(t.Context(), tc.req)
+
+			// Then
+			requireRefused(t, err, tc.want, before, takeSnapshot(t, store))
+		})
+	}
+}
+
+func TestService_ClaimNext_FilterParity(t *testing.T) {
+	t.Parallel()
+
+	seed := func() []seedTicket {
+		return []seedTicket{
+			{ID: "APP-r00t00", Priority: crdt.PriorityP0, Author: "Alice"},
+			{ID: "APP-ch11d1", Priority: crdt.PriorityP2, Parent: "APP-r00t00", Author: "Alice", Labels: map[string]string{"team": "core", "worker": "agent"}},
+			{ID: "APP-ch11d2", Priority: crdt.PriorityP1, Parent: "APP-r00t00", Author: "Bob", Labels: map[string]string{"team": "core", "worker": "agent"}},
+			{ID: "APP-r01eaf", Priority: crdt.PriorityP0, Author: "Bob", Labels: map[string]string{"team": "ui"}},
+			{ID: "APP-de1ete", Deleted: true},
+			{ID: "APP-dang1e", Priority: crdt.PriorityP1, Parent: "APP-de1ete", Author: "Alice"},
+			{ID: "APP-dch11d", Priority: crdt.PriorityP1, Parent: "APP-dang1e", Author: "Alice"},
+		}
+	}
+
+	cases := []struct {
+		name   string
+		req    core.ClaimNextRequest
+		wantID string
+	}{
+		{
+			name:   "ancestors=none selects root leaf",
+			req:    core.ClaimNextRequest{Shared: human(), Ancestors: []string{"none"}},
+			wantID: "APP-r01eaf",
+		},
+		{
+			name:   "parent selects highest-priority ready direct child",
+			req:    core.ClaimNextRequest{Shared: human(), Parent: "APP-r00t00", ParentSet: true},
+			wantID: "APP-ch11d2",
+		},
+		{
+			name:   "parent plus ancestors=some accepted as redundant",
+			req:    core.ClaimNextRequest{Shared: human(), Parent: "APP-r00t00", ParentSet: true, Ancestors: []string{"some"}},
+			wantID: "APP-ch11d2",
+		},
+		{
+			name: "combined parent, priority OR, label AND, created-by case-insensitive",
+			req: core.ClaimNextRequest{
+				Shared:       human(),
+				Parent:       "APP-r00t00",
+				ParentSet:    true,
+				Priorities:   []string{"P2", "P3"},
+				Labels:       []string{"team:core", "worker:*"},
+				CreatedBy:    "aLiCe",
+				CreatedBySet: true,
+			},
+			wantID: "APP-ch11d1",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			// Given
+			svc, _ := newSeededWorkspace(t, seed()...)
+
+			// When
+			rec, err := svc.ClaimNext(t.Context(), tc.req)
+			// Then
+			if err != nil {
+				t.Fatalf("ClaimNext: %v", err)
+			}
+			requireSame(t, "selected ticket", tc.wantID, rec.TicketID)
+		})
+	}
+
+	errCases := []struct {
+		name string
+		req  core.ClaimNextRequest
+		want core.Category
+	}{
+		{"no matching priority returns no_ready_ticket", core.ClaimNextRequest{Shared: human(), Priorities: []string{"P4"}}, core.CategoryNoReadyTicket},
+		{"no matching created-by returns no_ready_ticket", core.ClaimNextRequest{Shared: human(), CreatedBy: "charlie", CreatedBySet: true}, core.CategoryNoReadyTicket},
+		{"existing parent with no ready children (dangling ancestor) returns no_ready_ticket", core.ClaimNextRequest{Shared: human(), Parent: "APP-dang1e", ParentSet: true}, core.CategoryNoReadyTicket},
+		{"missing parent returns not_found rather than no_ready_ticket", core.ClaimNextRequest{Shared: human(), Parent: "APP-zzzzzz", ParentSet: true}, core.CategoryNotFound},
+		{"deleted parent returns not_found", core.ClaimNextRequest{Shared: human(), Parent: "APP-de1ete", ParentSet: true}, core.CategoryNotFound},
+		{"parent prefix mismatch against explicit workspace", core.ClaimNextRequest{Shared: core.SharedOptions{Mode: core.ModeNitpicking, Author: "alice", CWD: projectDir, ExplicitWorkspace: projectDir}, Parent: "OTHER-aaaaaa", ParentSet: true}, core.CategoryPrefixMismatch},
+		{"parent prefix mismatch against explicit prefix", core.ClaimNextRequest{Shared: core.SharedOptions{Mode: core.ModeNitpicking, Author: "alice", CWD: projectDir, ExplicitPrefix: "APP"}, Parent: "OTHER-aaaaaa", ParentSet: true}, core.CategoryPrefixMismatch},
+		{"parent + ancestors=none conflicts", core.ClaimNextRequest{Shared: human(), Parent: "APP-r00t00", ParentSet: true, Ancestors: []string{"none"}}, core.CategoryValidationError},
+		{"explicit empty parent", core.ClaimNextRequest{Shared: human(), Parent: "", ParentSet: true}, core.CategoryValidationError},
+		{"explicit empty created-by", core.ClaimNextRequest{Shared: human(), CreatedBy: "", CreatedBySet: true}, core.CategoryValidationError},
+		{"invalid parent syntax", core.ClaimNextRequest{Shared: human(), Parent: "bad-id", ParentSet: true}, core.CategoryValidationError},
+		{"invalid priority", core.ClaimNextRequest{Shared: human(), Priorities: []string{"P9"}}, core.CategoryValidationError},
+		{"invalid ancestors", core.ClaimNextRequest{Shared: human(), Ancestors: []string{"bogus"}}, core.CategoryValidationError},
+		{"duplicate ancestors", core.ClaimNextRequest{Shared: human(), Ancestors: []string{"none", "some"}}, core.CategoryValidationError},
+	}
+
+	for _, tc := range errCases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			// Given
+			svc, store := newSeededWorkspace(t, seed()...)
+			before := takeSnapshot(t, store)
+
+			// When
+			_, err := svc.ClaimNext(t.Context(), tc.req)
+
+			// Then
+			requireRefused(t, err, tc.want, before, takeSnapshot(t, store))
 		})
 	}
 }

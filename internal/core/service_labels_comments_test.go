@@ -447,7 +447,7 @@ func TestService_LabelList_AggregatesLowercaseKeysOrdersCountsAndExcludesDeleted
 	)
 
 	// When
-	groups, err := svc.LabelList(t.Context(), human())
+	groups, err := svc.LabelList(t.Context(), core.LabelListRequest{Shared: human()})
 	// Then
 	if err != nil {
 		t.Fatalf("LabelList: %v", err)
@@ -486,13 +486,144 @@ func TestService_LabelList_EmptyWorkspace_ReturnsEmptySlice(t *testing.T) {
 	svc, _ := newSeededWorkspace(t, seedTicket{ID: "APP-aaaaaa"})
 
 	// When
-	groups, err := svc.LabelList(t.Context(), human())
+	groups, err := svc.LabelList(t.Context(), core.LabelListRequest{Shared: human()})
 	// Then
 	if err != nil {
 		t.Fatalf("LabelList: %v", err)
 	}
 	if len(groups) != 0 {
 		t.Fatalf("expected empty label groups, got %+v", groups)
+	}
+}
+
+func TestService_LabelList_HierarchyPresenceFilters(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		name        string
+		ancestors   []string
+		descendants []string
+		want        []core.LabelListGroup
+	}{
+		{
+			name:        "standalone (ancestors none and descendants none)",
+			ancestors:   []string{"none"},
+			descendants: []string{"none"},
+			want: []core.LabelListGroup{
+				{Key: "role", Values: []core.LabelValueStat{{Value: "standalone", Total: 1, Open: 1}}},
+			},
+		},
+		{
+			name:        "top-level container (ancestors none and descendants some)",
+			ancestors:   []string{"none"},
+			descendants: []string{"some"},
+			want: []core.LabelListGroup{
+				{Key: "role", Values: []core.LabelValueStat{{Value: "top", Total: 1, Open: 1}}},
+			},
+		},
+		{
+			name:        "nested childless (ancestors some and descendants none)",
+			ancestors:   []string{"some"},
+			descendants: []string{"none"},
+			want: []core.LabelListGroup{
+				{Key: "role", Values: []core.LabelValueStat{{Value: "leaf", Total: 1, Closed: 1}}},
+			},
+		},
+		{
+			name:        "interior container and cycle (ancestors some and descendants some)",
+			ancestors:   []string{"some"},
+			descendants: []string{"some"},
+			want: []core.LabelListGroup{
+				{Key: "role", Values: []core.LabelValueStat{
+					{Value: "cycle", Total: 2, Open: 2},
+					{Value: "interior", Total: 1, Deferred: 1},
+				}},
+			},
+		},
+		{
+			name:      "ancestors none excludes dangling parent",
+			ancestors: []string{"none"},
+			want: []core.LabelListGroup{
+				{Key: "role", Values: []core.LabelValueStat{
+					{Value: "standalone", Total: 1, Open: 1},
+					{Value: "top", Total: 1, Open: 1},
+				}},
+			},
+		},
+		{
+			name:        "descendants none includes dangling childless ticket",
+			descendants: []string{"none"},
+			want: []core.LabelListGroup{
+				{Key: "role", Values: []core.LabelValueStat{
+					{Value: "dangling", Total: 1, Open: 1},
+					{Value: "leaf", Total: 1, Closed: 1},
+					{Value: "standalone", Total: 1, Open: 1},
+				}},
+			},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			// Given
+			svc, _ := newSeededWorkspace(t,
+				seedTicket{ID: "APP-aaaaaa", State: crdt.StateOpen, Labels: map[string]string{"role": "standalone"}},
+				seedTicket{ID: "APP-bbbbbb", State: crdt.StateOpen, Labels: map[string]string{"role": "top"}},
+				seedTicket{ID: "APP-cccccc", Parent: "APP-bbbbbb", State: crdt.StateDeferred, Labels: map[string]string{"role": "interior"}},
+				seedTicket{ID: "APP-dddddd", Parent: "APP-cccccc", State: crdt.StateClosed, Labels: map[string]string{"role": "leaf"}},
+				seedTicket{ID: "APP-eeeeee", Parent: "APP-zzzzzz", State: crdt.StateOpen, Labels: map[string]string{"role": "dangling"}},
+				seedTicket{ID: "APP-ffffff", Parent: "APP-gggggg", State: crdt.StateOpen, Labels: map[string]string{"role": "cycle"}},
+				seedTicket{ID: "APP-gggggg", Parent: "APP-ffffff", State: crdt.StateOpen, Labels: map[string]string{"role": "cycle"}},
+			)
+
+			// When
+			groups, err := svc.LabelList(t.Context(), core.LabelListRequest{
+				Shared:      human(),
+				Ancestors:   tc.ancestors,
+				Descendants: tc.descendants,
+			})
+			// Then
+			if err != nil {
+				t.Fatalf("LabelList: %v", err)
+			}
+			requireSame(t, "label list groups", tc.want, groups)
+		})
+	}
+}
+
+func TestService_LabelList_ValidationErrors(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		name string
+		req  core.LabelListRequest
+	}{
+		{"invalid ancestors", core.LabelListRequest{Ancestors: []string{"any"}}},
+		{"uppercase ancestors", core.LabelListRequest{Ancestors: []string{"NONE"}}},
+		{"duplicate ancestors", core.LabelListRequest{Ancestors: []string{"none", "some"}}},
+		{"invalid descendants", core.LabelListRequest{Descendants: []string{"true"}}},
+		{"uppercase descendants", core.LabelListRequest{Descendants: []string{"SOME"}}},
+		{"duplicate descendants", core.LabelListRequest{Descendants: []string{"none", "none"}}},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			// Given
+			svc, store := newSeededWorkspace(t, seedTicket{ID: "APP-aaaaaa", Labels: map[string]string{"k": "v"}})
+			before := takeSnapshot(t, store)
+			req := tc.req
+			req.Shared = human()
+
+			// When
+			_, err := svc.LabelList(t.Context(), req)
+
+			// Then
+			requireRefused(t, err, core.CategoryValidationError, before, takeSnapshot(t, store))
+		})
 	}
 }
 

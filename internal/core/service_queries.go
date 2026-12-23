@@ -10,29 +10,88 @@ import (
 	"github.com/pinkhop/nitpicking/internal/crdt"
 )
 
-// QueryListRequest holds inputs for query list.
-type QueryListRequest struct {
-	Shared     SharedOptions
-	States     []string
-	Labels     []string
-	Priorities []string
-	Parent     string
-	Root       bool
-	Claimed    bool
-	Unclaimed  bool
-	Ready      bool
-	NotReady   bool
-	CreatedBy  string
-	OrderBy    []string
+// ReadyRequest holds inputs for ready (NP-CMD-READY-001).
+type ReadyRequest struct {
+	Shared       SharedOptions
+	Labels       []string
+	Parent       string
+	ParentSet    bool
+	Ancestors    []string
+	Priorities   []string
+	CreatedBy    string
+	CreatedBySet bool
+	OrderBy      []string
 }
 
-// QuerySearchRequest holds inputs for query search.
+// QueryListRequest holds inputs for query list (NP-CMD-QUERY-001).
+type QueryListRequest struct {
+	Shared       SharedOptions
+	States       []string
+	Labels       []string
+	Priorities   []string
+	Parent       string
+	ParentSet    bool
+	Ancestors    []string
+	Descendants  []string
+	Root         bool
+	Claimed      bool
+	Unclaimed    bool
+	Ready        bool
+	NotReady     bool
+	CreatedBy    string
+	CreatedBySet bool
+	OrderBy      []string
+}
+
+// QueryBlockedRequest holds inputs for query blocked (NP-CMD-QUERY-002).
+type QueryBlockedRequest struct {
+	Shared       SharedOptions
+	Labels       []string
+	Parent       string
+	ParentSet    bool
+	Ancestors    []string
+	Descendants  []string
+	Priorities   []string
+	Claimed      bool
+	Unclaimed    bool
+	CreatedBy    string
+	CreatedBySet bool
+	OrderBy      []string
+}
+
+// QueryClosableRequest holds inputs for query closable (NP-CMD-QUERY-003).
+type QueryClosableRequest struct {
+	Shared       SharedOptions
+	Labels       []string
+	Parent       string
+	ParentSet    bool
+	Ancestors    []string
+	Priorities   []string
+	Claimed      bool
+	Unclaimed    bool
+	CreatedBy    string
+	CreatedBySet bool
+	OrderBy      []string
+}
+
+// QuerySearchRequest holds inputs for query search (NP-CMD-QUERY-004).
 type QuerySearchRequest struct {
 	Shared          SharedOptions
 	Query           string
 	IncludeComments bool
 	States          []string
 	Labels          []string
+	Priorities      []string
+	Parent          string
+	ParentSet       bool
+	Ancestors       []string
+	Descendants     []string
+	Claimed         bool
+	Unclaimed       bool
+	Ready           bool
+	NotReady        bool
+	CreatedBy       string
+	CreatedBySet    bool
 }
 
 // QuerySearchHit is a matched ticket with optional match metadata for display.
@@ -53,39 +112,39 @@ type TallyResult struct {
 }
 
 // Ready lists ready leaf tickets (NP-CMD-READY-001).
-func (s *Service) Ready(ctx context.Context, shared SharedOptions, labels, orderBy []string) ([]*TicketView, error) {
+func (s *Service) Ready(ctx context.Context, req ReadyRequest) ([]*TicketView, error) {
 	return s.QueryList(ctx, QueryListRequest{
-		Shared:  shared,
-		Labels:  labels,
-		Ready:   true,
-		OrderBy: orderBy,
+		Shared:       req.Shared,
+		Labels:       req.Labels,
+		Parent:       req.Parent,
+		ParentSet:    req.ParentSet,
+		Ancestors:    req.Ancestors,
+		Priorities:   req.Priorities,
+		CreatedBy:    req.CreatedBy,
+		CreatedBySet: req.CreatedBySet,
+		Ready:        true,
+		OrderBy:      req.OrderBy,
 	})
 }
 
 // QueryList lists tickets matching composable AND filters (NP-CMD-QUERY-001).
 func (s *Service) QueryList(ctx context.Context, req QueryListRequest) ([]*TicketView, error) {
-	if req.Parent != "" && req.Root {
-		return nil, NewError(CategoryValidationError, "invalid_flag_combination", "Conflicting flags",
-			"--parent and --root are mutually exclusive")
-	}
-	if req.Claimed && req.Unclaimed {
-		return nil, NewError(CategoryValidationError, "invalid_flag_combination", "Conflicting flags",
-			"--claimed and --unclaimed are mutually exclusive")
-	}
-	if req.Ready && req.NotReady {
-		return nil, NewError(CategoryValidationError, "invalid_flag_combination", "Conflicting flags",
-			"--ready and --not-ready are mutually exclusive")
-	}
-
-	states, err := parseStateSet(req.States)
-	if err != nil {
-		return nil, err
-	}
-	filters, err := parseLabelFilters(req.Labels)
-	if err != nil {
-		return nil, err
-	}
-	priorities, err := parsePrioritySet(req.Priorities)
+	compiled, err := CompileTicketFilter(TicketFilter{
+		States:       req.States,
+		Labels:       req.Labels,
+		Priorities:   req.Priorities,
+		Parent:       req.Parent,
+		ParentSet:    req.ParentSet,
+		Ancestors:    req.Ancestors,
+		Descendants:  req.Descendants,
+		Root:         req.Root,
+		Claimed:      req.Claimed,
+		Unclaimed:    req.Unclaimed,
+		Ready:        req.Ready,
+		NotReady:     req.NotReady,
+		CreatedBy:    req.CreatedBy,
+		CreatedBySet: req.CreatedBySet,
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -94,57 +153,14 @@ func (s *Service) QueryList(ctx context.Context, req QueryListRequest) ([]*Ticke
 		return nil, err
 	}
 
-	var createdByLower string
-	if req.CreatedBy != "" {
-		if err := crdt.ValidateAuthor(req.CreatedBy); err != nil {
-			return nil, NewError(CategoryValidationError, "invalid_value", "Invalid --created-by", err.Error())
-		}
-		createdByLower = crdt.ASCIILower(req.CreatedBy)
-	}
-
-	var idPrefixes []string
-	var parentID string
-	if req.Parent != "" {
-		pPref, pNorm, err := ParseTicketID(req.Parent)
-		if err != nil {
-			return nil, err
-		}
-		idPrefixes = append(idPrefixes, pPref)
-		parentID = pNorm
-	}
-
 	var out []*TicketView
-	err = s.openRead(ctx, req.Shared, idPrefixes, func(_ WorkspaceInfo, rm ReadModel, _ WorkspaceReader) error {
+	err = s.openRead(ctx, req.Shared, compiled.IDPrefixes(), func(_ WorkspaceInfo, rm ReadModel, _ WorkspaceReader) error {
+		if err := compiled.ValidateAgainstReadModel(rm); err != nil {
+			return err
+		}
 		for _, tid := range rm.OrderedIDs {
 			tv := rm.Tickets[tid]
-			if len(states) > 0 && !states[tv.State] {
-				continue
-			}
-			if len(priorities) > 0 && !priorities[tv.Priority] {
-				continue
-			}
-			if req.Parent != "" && (tv.Parent == nil || *tv.Parent != parentID) {
-				continue
-			}
-			if req.Root && tv.Parent != nil {
-				continue
-			}
-			if req.Claimed && !tv.Claimed {
-				continue
-			}
-			if req.Unclaimed && tv.Claimed {
-				continue
-			}
-			if req.Ready && !tv.Ready {
-				continue
-			}
-			if req.NotReady && tv.Ready {
-				continue
-			}
-			if createdByLower != "" && crdt.ASCIILower(tv.Author) != createdByLower {
-				continue
-			}
-			if !matchesLabelFilters(tv, filters) {
+			if !compiled.Matches(tv, rm) {
 				continue
 			}
 			out = append(out, tv)
@@ -156,18 +172,32 @@ func (s *Service) QueryList(ctx context.Context, req QueryListRequest) ([]*Ticke
 }
 
 // QueryBlocked lists open tickets blocked directly or through an open ancestor (NP-CMD-QUERY-002).
-func (s *Service) QueryBlocked(ctx context.Context, shared SharedOptions, labels, orderBy []string) ([]*TicketView, error) {
-	filters, err := parseLabelFilters(labels)
+func (s *Service) QueryBlocked(ctx context.Context, req QueryBlockedRequest) ([]*TicketView, error) {
+	compiled, err := CompileTicketFilter(TicketFilter{
+		Labels:       req.Labels,
+		Parent:       req.Parent,
+		ParentSet:    req.ParentSet,
+		Ancestors:    req.Ancestors,
+		Descendants:  req.Descendants,
+		Priorities:   req.Priorities,
+		Claimed:      req.Claimed,
+		Unclaimed:    req.Unclaimed,
+		CreatedBy:    req.CreatedBy,
+		CreatedBySet: req.CreatedBySet,
+	})
 	if err != nil {
 		return nil, err
 	}
-	sorts, err := parseSortSpecs(orderBy)
+	sorts, err := parseSortSpecs(req.OrderBy)
 	if err != nil {
 		return nil, err
 	}
 
 	var out []*TicketView
-	err = s.openRead(ctx, shared, nil, func(_ WorkspaceInfo, rm ReadModel, _ WorkspaceReader) error {
+	err = s.openRead(ctx, req.Shared, compiled.IDPrefixes(), func(_ WorkspaceInfo, rm ReadModel, _ WorkspaceReader) error {
+		if err := compiled.ValidateAgainstReadModel(rm); err != nil {
+			return err
+		}
 		for _, tid := range rm.OrderedIDs {
 			tv := rm.Tickets[tid]
 			if tv.State != crdt.StateOpen {
@@ -176,7 +206,7 @@ func (s *Service) QueryBlocked(ctx context.Context, shared SharedOptions, labels
 			if !slices.Contains(tv.ReasonsNotReady, "blocked") && !slices.Contains(tv.ReasonsNotReady, "ancestor_blocked") {
 				continue
 			}
-			if !matchesLabelFilters(tv, filters) {
+			if !compiled.Matches(tv, rm) {
 				continue
 			}
 			out = append(out, tv)
@@ -188,24 +218,37 @@ func (s *Service) QueryBlocked(ctx context.Context, shared SharedOptions, labels
 }
 
 // QueryClosable lists open parent tickets whose non-deleted descendants are all closed (NP-CMD-QUERY-003).
-func (s *Service) QueryClosable(ctx context.Context, shared SharedOptions, labels, orderBy []string) ([]*TicketView, error) {
-	filters, err := parseLabelFilters(labels)
+func (s *Service) QueryClosable(ctx context.Context, req QueryClosableRequest) ([]*TicketView, error) {
+	compiled, err := CompileTicketFilter(TicketFilter{
+		Labels:       req.Labels,
+		Parent:       req.Parent,
+		ParentSet:    req.ParentSet,
+		Ancestors:    req.Ancestors,
+		Priorities:   req.Priorities,
+		Claimed:      req.Claimed,
+		Unclaimed:    req.Unclaimed,
+		CreatedBy:    req.CreatedBy,
+		CreatedBySet: req.CreatedBySet,
+	})
 	if err != nil {
 		return nil, err
 	}
-	sorts, err := parseSortSpecs(orderBy)
+	sorts, err := parseSortSpecs(req.OrderBy)
 	if err != nil {
 		return nil, err
 	}
 
 	var out []*TicketView
-	err = s.openRead(ctx, shared, nil, func(_ WorkspaceInfo, rm ReadModel, _ WorkspaceReader) error {
+	err = s.openRead(ctx, req.Shared, compiled.IDPrefixes(), func(_ WorkspaceInfo, rm ReadModel, _ WorkspaceReader) error {
+		if err := compiled.ValidateAgainstReadModel(rm); err != nil {
+			return err
+		}
 		for _, tid := range rm.OrderedIDs {
 			tv := rm.Tickets[tid]
 			if tv.State != crdt.StateOpen || !slices.Contains(tv.ReasonsNotReady, "descendants_closed") {
 				continue
 			}
-			if !matchesLabelFilters(tv, filters) {
+			if !compiled.Matches(tv, rm) {
 				continue
 			}
 			out = append(out, tv)
@@ -221,17 +264,30 @@ func (s *Service) QuerySearch(ctx context.Context, req QuerySearchRequest) ([]Qu
 	if err := validateSearchQuery(req.Query); err != nil {
 		return nil, err
 	}
-	states, err := parseStateSet(req.States)
-	if err != nil {
-		return nil, err
-	}
-	filters, err := parseLabelFilters(req.Labels)
+	compiled, err := CompileTicketFilter(TicketFilter{
+		States:       req.States,
+		Labels:       req.Labels,
+		Priorities:   req.Priorities,
+		Parent:       req.Parent,
+		ParentSet:    req.ParentSet,
+		Ancestors:    req.Ancestors,
+		Descendants:  req.Descendants,
+		Claimed:      req.Claimed,
+		Unclaimed:    req.Unclaimed,
+		Ready:        req.Ready,
+		NotReady:     req.NotReady,
+		CreatedBy:    req.CreatedBy,
+		CreatedBySet: req.CreatedBySet,
+	})
 	if err != nil {
 		return nil, err
 	}
 
 	var hits []QuerySearchHit
-	err = s.openRead(ctx, req.Shared, nil, func(_ WorkspaceInfo, rm ReadModel, r WorkspaceReader) error {
+	err = s.openRead(ctx, req.Shared, compiled.IDPrefixes(), func(_ WorkspaceInfo, rm ReadModel, r WorkspaceReader) error {
+		if err := compiled.ValidateAgainstReadModel(rm); err != nil {
+			return err
+		}
 		matchedIDs, err := r.SearchTickets(req.Query, req.IncludeComments)
 		if err != nil {
 			return err
@@ -245,10 +301,7 @@ func (s *Service) QuerySearch(ctx context.Context, req QuerySearchRequest) ([]Qu
 		var matchedTickets []*TicketView
 		for _, tid := range rm.OrderedIDs {
 			tv := rm.Tickets[tid]
-			if len(states) > 0 && !states[tv.State] {
-				continue
-			}
-			if !matchesLabelFilters(tv, filters) {
+			if !compiled.Matches(tv, rm) {
 				continue
 			}
 			if matchedSet[tid] || ticketMatchesQuerySubstring(tv, qFold, req.IncludeComments) {

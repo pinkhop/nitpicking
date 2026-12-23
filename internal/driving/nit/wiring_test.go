@@ -20,8 +20,6 @@ import (
 type stubTicketService struct {
 	calledMethod string
 	shared       core.SharedOptions
-	labels       []string
-	orderBy      []string
 	rawID        string
 	includeBool  bool
 	expandMode   core.ExpandMode
@@ -39,7 +37,11 @@ type stubTicketService struct {
 	claimListReq     core.ClaimListRequest
 	claimAcquireReq  core.ClaimAcquireRequest
 	claimNextReq     core.ClaimNextRequest
+	readyReq         core.ReadyRequest
 	queryListReq     core.QueryListRequest
+	queryBlockedReq  core.QueryBlockedRequest
+	queryClosableReq core.QueryClosableRequest
+	labelListReq     core.LabelListRequest
 	querySearchReq   core.QuerySearchRequest
 	relMutateReq     core.RelMutateRequest
 	commentSearchReq core.CommentSearchRequest
@@ -70,8 +72,8 @@ type stubTicketService struct {
 	fixResult         core.FixResult
 }
 
-func (s *stubTicketService) Ready(_ context.Context, sh core.SharedOptions, labels, orderBy []string) ([]*core.TicketView, error) {
-	s.calledMethod, s.shared, s.labels, s.orderBy = "Ready", sh, labels, orderBy
+func (s *stubTicketService) Ready(_ context.Context, req core.ReadyRequest) ([]*core.TicketView, error) {
+	s.calledMethod, s.shared, s.readyReq = "Ready", req.Shared, req
 	return s.ticketViews, s.err
 }
 
@@ -140,13 +142,13 @@ func (s *stubTicketService) QueryList(_ context.Context, req core.QueryListReque
 	return s.ticketViews, s.err
 }
 
-func (s *stubTicketService) QueryBlocked(_ context.Context, sh core.SharedOptions, labels, orderBy []string) ([]*core.TicketView, error) {
-	s.calledMethod, s.shared, s.labels, s.orderBy = "QueryBlocked", sh, labels, orderBy
+func (s *stubTicketService) QueryBlocked(_ context.Context, req core.QueryBlockedRequest) ([]*core.TicketView, error) {
+	s.calledMethod, s.shared, s.queryBlockedReq = "QueryBlocked", req.Shared, req
 	return s.ticketViews, s.err
 }
 
-func (s *stubTicketService) QueryClosable(_ context.Context, sh core.SharedOptions, labels, orderBy []string) ([]*core.TicketView, error) {
-	s.calledMethod, s.shared, s.labels, s.orderBy = "QueryClosable", sh, labels, orderBy
+func (s *stubTicketService) QueryClosable(_ context.Context, req core.QueryClosableRequest) ([]*core.TicketView, error) {
+	s.calledMethod, s.shared, s.queryClosableReq = "QueryClosable", req.Shared, req
 	return s.ticketViews, s.err
 }
 
@@ -200,8 +202,8 @@ func (s *stubTicketService) LabelPropagate(_ context.Context, sh core.SharedOpti
 	return s.labelPropagateRes, s.err
 }
 
-func (s *stubTicketService) LabelList(_ context.Context, sh core.SharedOptions) ([]core.LabelListGroup, error) {
-	s.calledMethod, s.shared = "LabelList", sh
+func (s *stubTicketService) LabelList(_ context.Context, req core.LabelListRequest) ([]core.LabelListGroup, error) {
+	s.calledMethod, s.shared, s.labelListReq = "LabelList", req.Shared, req
 	return s.labelGroups, s.err
 }
 
@@ -390,17 +392,29 @@ func TestNit_All35LeafCommands_WiringAndJSONFloor(t *testing.T) {
 		stub := &stubTicketService{ticketViews: []*core.TicketView{sampleTicketView()}}
 
 		// When
-		code, out, errOut := runNitStub(t, stub, "", false, nil, "ready", "--label", "env:prod", "--label", "area:*", "--order-by", "priority:asc", "--order-by", "created_at:desc")
+		code, out, errOut := runNitStub(t, stub, "", false, nil,
+			"ready", "--label", "env:prod", "--label", "area:*",
+			"--parent", "APP-000000", "--ancestors", "some",
+			"--priority", "P1", "--priority", "P2", "--created-by", "alice",
+			"--order-by", "priority:asc", "--order-by", "created_at:desc")
 
 		// Then
 		if code != 0 || errOut != "" || stub.calledMethod != "Ready" {
 			t.Fatalf("unexpected: code=%d err=%q method=%s", code, errOut, stub.calledMethod)
 		}
-		if diff := cmp.Diff([]string{"env:prod", "area:*"}, stub.labels); diff != "" {
-			t.Fatalf("labels mismatch:\n%s", diff)
+		want := core.ReadyRequest{
+			Shared:       nitShared(""),
+			Labels:       []string{"env:prod", "area:*"},
+			Parent:       "APP-000000",
+			ParentSet:    true,
+			Ancestors:    []string{"some"},
+			Priorities:   []string{"P1", "P2"},
+			CreatedBy:    "alice",
+			CreatedBySet: true,
+			OrderBy:      []string{"priority:asc", "created_at:desc"},
 		}
-		if diff := cmp.Diff([]string{"priority:asc", "created_at:desc"}, stub.orderBy); diff != "" {
-			t.Fatalf("orderBy mismatch:\n%s", diff)
+		if diff := cmp.Diff(want, stub.readyReq); diff != "" {
+			t.Fatalf("ReadyRequest mismatch:\n%s", diff)
 		}
 		arr := unmarshalJSONArray(t, out)
 		if len(arr) != 1 {
@@ -679,7 +693,9 @@ func TestNit_All35LeafCommands_WiringAndJSONFloor(t *testing.T) {
 		want := core.StateUndeferRequest{
 			Shared:         nitShared("agent-1"),
 			TicketID:       "APP-aaaaaa",
+			TicketIDSet:    true,
 			Labels:         []string{},
+			Priorities:     []string{},
 			Token:          core.OptionalToken{Present: true, Value: "tok"},
 			RetainClaim:    true,
 			RetainClaimSet: true,
@@ -710,6 +726,7 @@ func TestNit_All35LeafCommands_WiringAndJSONFloor(t *testing.T) {
 		want := core.StateUndeferRequest{
 			Shared:       nitShared("agent-1"),
 			Labels:       []string{"env:prod"},
+			Priorities:   []string{},
 			Cascade:      true,
 			OnClaimed:    core.OnClaimedSkip,
 			OnClaimedSet: true,
@@ -727,18 +744,28 @@ func TestNit_All35LeafCommands_WiringAndJSONFloor(t *testing.T) {
 		stub := &stubTicketService{ticketViews: []*core.TicketView{sampleTicketView()}}
 
 		// When
-		code, out, errOut := runNitStub(t, stub, "", false, nil, "claim", "list", "--state", "open", "--label", "k:v", "--priority", "P1", "--order-by", "priority:asc")
+		code, out, errOut := runNitStub(t, stub, "", false, nil, "claim", "list",
+			"--state", "open", "--label", "k:v", "--priority", "P1",
+			"--parent", "APP-pppppp", "--ancestors", "some", "--descendants", "none",
+			"--not-ready", "--created-by", "alice", "--order-by", "priority:asc")
 
 		// Then
 		if code != 0 || errOut != "" || stub.calledMethod != "ClaimList" {
 			t.Fatalf("unexpected: code=%d err=%q", code, errOut)
 		}
 		want := core.ClaimListRequest{
-			Shared:     nitShared(""),
-			States:     []string{"open"},
-			Labels:     []string{"k:v"},
-			Priorities: []string{"P1"},
-			OrderBy:    []string{"priority:asc"},
+			Shared:       nitShared(""),
+			States:       []string{"open"},
+			Labels:       []string{"k:v"},
+			Priorities:   []string{"P1"},
+			Parent:       "APP-pppppp",
+			ParentSet:    true,
+			Ancestors:    []string{"some"},
+			Descendants:  []string{"none"},
+			NotReady:     true,
+			CreatedBy:    "alice",
+			CreatedBySet: true,
+			OrderBy:      []string{"priority:asc"},
 		}
 		if diff := cmp.Diff(want, stub.claimListReq); diff != "" {
 			t.Fatalf("ClaimListRequest mismatch:\n%s", diff)
@@ -757,13 +784,28 @@ func TestNit_All35LeafCommands_WiringAndJSONFloor(t *testing.T) {
 		stub := &stubTicketService{claimReceipt: core.ClaimReceipt{TicketID: "APP-aaaaaa", ClaimToken: "npt_sec", ClaimAuthor: "agent-1", ClaimedAtMS: ts}}
 
 		// When
-		code, out, errOut := runNitStub(t, stub, "", false, nil, "claim", "acquire", "APP-aaaaaa", "--label", "k:v", "--author", "agent-1")
+		code, out, errOut := runNitStub(t, stub, "", false, nil, "claim", "acquire", "APP-aaaaaa",
+			"--label", "k:v", "--parent", "APP-pppppp", "--ancestors", "some", "--descendants", "none",
+			"--state", "open", "--priority", "P1", "--ready", "--created-by", "alice", "--author", "agent-1")
 
 		// Then
 		if code != 0 || errOut != "" || stub.calledMethod != "ClaimAcquire" {
 			t.Fatalf("unexpected: code=%d err=%q", code, errOut)
 		}
-		want := core.ClaimAcquireRequest{Shared: nitShared("agent-1"), TicketID: "APP-aaaaaa", Labels: []string{"k:v"}}
+		want := core.ClaimAcquireRequest{
+			Shared:       nitShared("agent-1"),
+			TicketID:     "APP-aaaaaa",
+			States:       []string{"open"},
+			Labels:       []string{"k:v"},
+			Priorities:   []string{"P1"},
+			Parent:       "APP-pppppp",
+			ParentSet:    true,
+			Ancestors:    []string{"some"},
+			Descendants:  []string{"none"},
+			Ready:        true,
+			CreatedBy:    "alice",
+			CreatedBySet: true,
+		}
 		if diff := cmp.Diff(want, stub.claimAcquireReq); diff != "" {
 			t.Fatalf("ClaimAcquireRequest mismatch:\n%s", diff)
 		}
@@ -777,13 +819,24 @@ func TestNit_All35LeafCommands_WiringAndJSONFloor(t *testing.T) {
 		stub := &stubTicketService{claimReceipt: core.ClaimReceipt{TicketID: "APP-aaaaaa", ClaimToken: "npt_sec", ClaimAuthor: "agent-1", ClaimedAtMS: ts}}
 
 		// When
-		code, out, errOut := runNitStub(t, stub, "", false, nil, "claim", "next", "--label", "k:v", "--author", "agent-1")
+		code, out, errOut := runNitStub(t, stub, "", false, nil, "claim", "next",
+			"--label", "k:v", "--parent", "APP-pppppp", "--ancestors", "some",
+			"--priority", "P1", "--created-by", "alice", "--author", "agent-1")
 
 		// Then
 		if code != 0 || errOut != "" || stub.calledMethod != "ClaimNext" {
 			t.Fatalf("unexpected: code=%d err=%q", code, errOut)
 		}
-		want := core.ClaimNextRequest{Shared: nitShared("agent-1"), Labels: []string{"k:v"}}
+		want := core.ClaimNextRequest{
+			Shared:       nitShared("agent-1"),
+			Labels:       []string{"k:v"},
+			Parent:       "APP-pppppp",
+			ParentSet:    true,
+			Ancestors:    []string{"some"},
+			Priorities:   []string{"P1"},
+			CreatedBy:    "alice",
+			CreatedBySet: true,
+		}
 		if diff := cmp.Diff(want, stub.claimNextReq); diff != "" {
 			t.Fatalf("ClaimNextRequest mismatch:\n%s", diff)
 		}
@@ -815,7 +868,8 @@ func TestNit_All35LeafCommands_WiringAndJSONFloor(t *testing.T) {
 		// When
 		code, out, errOut := runNitStub(t, stub, "", false, nil,
 			"query", "list", "--state", "open", "--label", "k:v", "--priority", "P1",
-			"--parent", "APP-000000", "--root", "--claimed", "--unclaimed", "--ready", "--not-ready",
+			"--parent", "APP-000000", "--ancestors", "some", "--descendants", "none",
+			"--root", "--claimed", "--unclaimed", "--ready", "--not-ready",
 			"--created-by", "alice", "--order-by", "ticket_id:asc")
 
 		// Then
@@ -823,24 +877,87 @@ func TestNit_All35LeafCommands_WiringAndJSONFloor(t *testing.T) {
 			t.Fatalf("unexpected: code=%d err=%q", code, errOut)
 		}
 		want := core.QueryListRequest{
-			Shared:     nitShared(""),
-			States:     []string{"open"},
-			Labels:     []string{"k:v"},
-			Priorities: []string{"P1"},
-			Parent:     "APP-000000",
-			Root:       true,
-			Claimed:    true,
-			Unclaimed:  true,
-			Ready:      true,
-			NotReady:   true,
-			CreatedBy:  "alice",
-			OrderBy:    []string{"ticket_id:asc"},
+			Shared:       nitShared(""),
+			States:       []string{"open"},
+			Labels:       []string{"k:v"},
+			Priorities:   []string{"P1"},
+			Parent:       "APP-000000",
+			ParentSet:    true,
+			Ancestors:    []string{"some"},
+			Descendants:  []string{"none"},
+			Root:         true,
+			Claimed:      true,
+			Unclaimed:    true,
+			Ready:        true,
+			NotReady:     true,
+			CreatedBy:    "alice",
+			CreatedBySet: true,
+			OrderBy:      []string{"ticket_id:asc"},
 		}
 		if diff := cmp.Diff(want, stub.queryListReq); diff != "" {
 			t.Fatalf("QueryListRequest mismatch:\n%s", diff)
 		}
 		arr := unmarshalJSONArray(t, out)
 		assertTicketSummaryFloor(t, arr[0])
+	})
+
+	t.Run("query list rejects repeated ancestors at parse time", func(t *testing.T) {
+		t.Parallel()
+
+		// Given
+		stub := &stubTicketService{ticketViews: []*core.TicketView{sampleTicketView()}}
+
+		// When
+		code, out, errOut := runNitStub(t, stub, "", false, nil,
+			"query", "list", "--ancestors", "none", "--ancestors", "some")
+
+		// Then
+		if code != 2 || out != "" || errOut == "" || stub.calledMethod != "" {
+			t.Fatalf("expected validation error exit 2 at parse time, got code=%d out=%q err=%q called=%q", code, out, errOut, stub.calledMethod)
+		}
+	})
+
+	t.Run("query list preserves comma-containing ancestors value without splitting", func(t *testing.T) {
+		t.Parallel()
+
+		// Given
+		stub := &stubTicketService{ticketViews: []*core.TicketView{sampleTicketView()}}
+
+		// When
+		code, _, errOut := runNitStub(t, stub, "", false, nil,
+			"query", "list", "--ancestors=none,some")
+
+		// Then
+		if code != 0 || errOut != "" || stub.calledMethod != "QueryList" {
+			t.Fatalf("unexpected: code=%d err=%q", code, errOut)
+		}
+		if diff := cmp.Diff([]string{"none,some"}, stub.queryListReq.Ancestors); diff != "" {
+			t.Fatalf("Ancestors mismatch:\n%s", diff)
+		}
+	})
+
+	t.Run("query list help shows single-occurrence ancestors and descendants and hides root", func(t *testing.T) {
+		t.Parallel()
+
+		// Given
+		stub := &stubTicketService{}
+
+		// When
+		code, out, errOut := runNitStub(t, stub, "", false, nil, "query", "list", "--help")
+
+		// Then
+		if code != 0 || errOut != "" {
+			t.Fatalf("unexpected: code=%d err=%q", code, errOut)
+		}
+		if !strings.Contains(out, "--ancestors") || !strings.Contains(out, "--descendants") {
+			t.Fatalf("expected --ancestors and --descendants in query list --help, got:\n%s", out)
+		}
+		if strings.Contains(out, "[ --ancestors") || strings.Contains(out, "[ --descendants") {
+			t.Fatalf("single-occurrence flags must not render as repeatable in --help, got:\n%s", out)
+		}
+		if strings.Contains(out, "--root") {
+			t.Fatalf("deprecated --root must be hidden from query list --help, got:\n%s", out)
+		}
 	})
 
 	t.Run("query blocked", func(t *testing.T) {
@@ -853,17 +970,31 @@ func TestNit_All35LeafCommands_WiringAndJSONFloor(t *testing.T) {
 		stub := &stubTicketService{ticketViews: []*core.TicketView{tv}}
 
 		// When
-		code, out, errOut := runNitStub(t, stub, "", false, nil, "query", "blocked", "--label", "k:v", "--order-by", "priority:asc")
+		code, out, errOut := runNitStub(t, stub, "", false, nil,
+			"query", "blocked", "--label", "k:v", "--parent", "APP-000000",
+			"--ancestors", "some", "--descendants", "none", "--priority", "P1",
+			"--claimed", "--unclaimed", "--created-by", "alice", "--order-by", "priority:asc")
 
 		// Then
 		if code != 0 || errOut != "" || stub.calledMethod != "QueryBlocked" {
 			t.Fatalf("unexpected: code=%d err=%q", code, errOut)
 		}
-		if diff := cmp.Diff([]string{"k:v"}, stub.labels); diff != "" {
-			t.Fatalf("labels mismatch:\n%s", diff)
+		want := core.QueryBlockedRequest{
+			Shared:       nitShared(""),
+			Labels:       []string{"k:v"},
+			Parent:       "APP-000000",
+			ParentSet:    true,
+			Ancestors:    []string{"some"},
+			Descendants:  []string{"none"},
+			Priorities:   []string{"P1"},
+			Claimed:      true,
+			Unclaimed:    true,
+			CreatedBy:    "alice",
+			CreatedBySet: true,
+			OrderBy:      []string{"priority:asc"},
 		}
-		if diff := cmp.Diff([]string{"priority:asc"}, stub.orderBy); diff != "" {
-			t.Fatalf("orderBy mismatch:\n%s", diff)
+		if diff := cmp.Diff(want, stub.queryBlockedReq); diff != "" {
+			t.Fatalf("QueryBlockedRequest mismatch:\n%s", diff)
 		}
 		arr := unmarshalJSONArray(t, out)
 		assertHasKeys(t, arr[0], "ticket_id", "title", "priority", "claimed", "direct_blocker_ids", "inherited_blocker_ids")
@@ -879,17 +1010,30 @@ func TestNit_All35LeafCommands_WiringAndJSONFloor(t *testing.T) {
 		stub := &stubTicketService{ticketViews: []*core.TicketView{sampleTicketView()}}
 
 		// When
-		code, out, errOut := runNitStub(t, stub, "", false, nil, "query", "closable", "--label", "k:v", "--order-by", "priority:asc")
+		code, out, errOut := runNitStub(t, stub, "", false, nil,
+			"query", "closable", "--label", "k:v", "--parent", "APP-000000",
+			"--ancestors", "some", "--priority", "P1", "--claimed", "--unclaimed",
+			"--created-by", "alice", "--order-by", "priority:asc")
 
 		// Then
 		if code != 0 || errOut != "" || stub.calledMethod != "QueryClosable" {
 			t.Fatalf("unexpected: code=%d err=%q", code, errOut)
 		}
-		if diff := cmp.Diff([]string{"k:v"}, stub.labels); diff != "" {
-			t.Fatalf("labels mismatch:\n%s", diff)
+		want := core.QueryClosableRequest{
+			Shared:       nitShared(""),
+			Labels:       []string{"k:v"},
+			Parent:       "APP-000000",
+			ParentSet:    true,
+			Ancestors:    []string{"some"},
+			Priorities:   []string{"P1"},
+			Claimed:      true,
+			Unclaimed:    true,
+			CreatedBy:    "alice",
+			CreatedBySet: true,
+			OrderBy:      []string{"priority:asc"},
 		}
-		if diff := cmp.Diff([]string{"priority:asc"}, stub.orderBy); diff != "" {
-			t.Fatalf("orderBy mismatch:\n%s", diff)
+		if diff := cmp.Diff(want, stub.queryClosableReq); diff != "" {
+			t.Fatalf("QueryClosableRequest mismatch:\n%s", diff)
 		}
 		arr := unmarshalJSONArray(t, out)
 		assertTicketSummaryFloor(t, arr[0])
@@ -902,7 +1046,11 @@ func TestNit_All35LeafCommands_WiringAndJSONFloor(t *testing.T) {
 		stub := &stubTicketService{querySearchHits: []core.QuerySearchHit{{Ticket: sampleTicketView()}}}
 
 		// When
-		code, out, errOut := runNitStub(t, stub, "", false, nil, "query", "search", "needle", "--include-comments", "--state", "open", "--label", "k:v")
+		code, out, errOut := runNitStub(t, stub, "", false, nil,
+			"query", "search", "needle", "--include-comments", "--state", "open",
+			"--label", "k:v", "--priority", "P1", "--parent", "APP-000000",
+			"--ancestors", "some", "--descendants", "none",
+			"--claimed", "--unclaimed", "--ready", "--not-ready", "--created-by", "alice")
 
 		// Then
 		if code != 0 || errOut != "" || stub.calledMethod != "QuerySearch" {
@@ -914,6 +1062,17 @@ func TestNit_All35LeafCommands_WiringAndJSONFloor(t *testing.T) {
 			IncludeComments: true,
 			States:          []string{"open"},
 			Labels:          []string{"k:v"},
+			Priorities:      []string{"P1"},
+			Parent:          "APP-000000",
+			ParentSet:       true,
+			Ancestors:       []string{"some"},
+			Descendants:     []string{"none"},
+			Claimed:         true,
+			Unclaimed:       true,
+			Ready:           true,
+			NotReady:        true,
+			CreatedBy:       "alice",
+			CreatedBySet:    true,
 		}
 		if diff := cmp.Diff(want, stub.querySearchReq); diff != "" {
 			t.Fatalf("QuerySearchRequest mismatch:\n%s", diff)
@@ -1098,17 +1257,64 @@ func TestNit_All35LeafCommands_WiringAndJSONFloor(t *testing.T) {
 		stub := &stubTicketService{labelGroups: []core.LabelListGroup{{Key: "env", Values: []core.LabelValueStat{{Value: "prod", Total: 1, Open: 1}}}}}
 
 		// When
-		code, out, errOut := runNitStub(t, stub, "", false, nil, "label", "list")
+		code, out, errOut := runNitStub(t, stub, "", false, nil, "label", "list", "--ancestors", "none", "--descendants", "some")
 
 		// Then
 		if code != 0 || errOut != "" || stub.calledMethod != "LabelList" {
 			t.Fatalf("unexpected: code=%d err=%q", code, errOut)
+		}
+		want := core.LabelListRequest{
+			Shared:      nitShared(""),
+			Ancestors:   []string{"none"},
+			Descendants: []string{"some"},
+		}
+		if diff := cmp.Diff(want, stub.labelListReq); diff != "" {
+			t.Fatalf("LabelListRequest mismatch:\n%s", diff)
 		}
 		arr := unmarshalJSONArray(t, out)
 		if len(arr) != 1 {
 			t.Fatalf("expected 1 group, got %d", len(arr))
 		}
 		assertHasKeys(t, arr[0], "key", "values")
+	})
+
+	t.Run("label list rejects --root", func(t *testing.T) {
+		t.Parallel()
+
+		// Given
+		stub := &stubTicketService{}
+
+		// When
+		code, out, errOut := runNitStub(t, stub, "", false, nil, "label", "list", "--root")
+
+		// Then
+		if code != 2 || out != "" || errOut == "" || stub.calledMethod != "" {
+			t.Fatalf("expected validation error exit 2, got code=%d out=%q err=%q called=%q", code, out, errOut, stub.calledMethod)
+		}
+	})
+
+	t.Run("label list help shows ancestors and descendants and omits root", func(t *testing.T) {
+		t.Parallel()
+
+		// Given
+		stub := &stubTicketService{}
+
+		// When
+		code, out, errOut := runNitStub(t, stub, "", false, nil, "label", "list", "--help")
+
+		// Then
+		if code != 0 || errOut != "" {
+			t.Fatalf("unexpected: code=%d err=%q", code, errOut)
+		}
+		if !strings.Contains(out, "--ancestors") || !strings.Contains(out, "--descendants") {
+			t.Fatalf("expected --ancestors and --descendants in label list --help, got:\n%s", out)
+		}
+		if strings.Contains(out, "[ --ancestors") || strings.Contains(out, "[ --descendants") {
+			t.Fatalf("single-occurrence flags must not render as repeatable in label list --help, got:\n%s", out)
+		}
+		if strings.Contains(out, "--root") {
+			t.Fatalf("--root must not appear in label list --help, got:\n%s", out)
+		}
 	})
 
 	t.Run("comment add", func(t *testing.T) {
@@ -1162,21 +1368,38 @@ func TestNit_All35LeafCommands_WiringAndJSONFloor(t *testing.T) {
 		// When
 		code, out, errOut := runNitStub(t, stub, "", false, nil,
 			"comment", "search", "Note", "--ticket", "APP-aaaaaa", "--comment-author", "alice",
-			"--label", "k:v", "--parent", "APP-000000", "--tree", "APP-000000", "--related-to", "APP-bbbbbb")
+			"--label", "k:v", "--parent", "APP-000000", "--ancestors", "some", "--descendants", "none",
+			"--state", "open", "--priority", "P1", "--claimed", "--unclaimed", "--ready", "--not-ready",
+			"--created-by", "bob", "--tree", "APP-000000", "--related-to", "APP-bbbbbb")
 
 		// Then
 		if code != 0 || errOut != "" || stub.calledMethod != "CommentSearch" {
 			t.Fatalf("unexpected: code=%d err=%q", code, errOut)
 		}
 		want := core.CommentSearchRequest{
-			Shared:        nitShared(""),
-			Query:         "Note",
-			TicketID:      "APP-aaaaaa",
-			CommentAuthor: "alice",
-			Labels:        []string{"k:v"},
-			Parent:        "APP-000000",
-			Tree:          "APP-000000",
-			RelatedTo:     "APP-bbbbbb",
+			Shared:           nitShared(""),
+			Query:            "Note",
+			TicketID:         "APP-aaaaaa",
+			TicketIDSet:      true,
+			CommentAuthor:    "alice",
+			CommentAuthorSet: true,
+			Labels:           []string{"k:v"},
+			Parent:           "APP-000000",
+			ParentSet:        true,
+			Ancestors:        []string{"some"},
+			Descendants:      []string{"none"},
+			States:           []string{"open"},
+			Priorities:       []string{"P1"},
+			Claimed:          true,
+			Unclaimed:        true,
+			Ready:            true,
+			NotReady:         true,
+			CreatedBy:        "bob",
+			CreatedBySet:     true,
+			Tree:             "APP-000000",
+			TreeSet:          true,
+			RelatedTo:        "APP-bbbbbb",
+			RelatedToSet:     true,
 		}
 		if diff := cmp.Diff(want, stub.commentSearchReq); diff != "" {
 			t.Fatalf("CommentSearchRequest mismatch:\n%s", diff)

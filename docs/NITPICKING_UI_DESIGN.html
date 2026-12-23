@@ -610,7 +610,7 @@
               </tr>
               <tr>
                 <td><code>yellow</code> (<code>bold</code> / regular)</td>
-                <td><strong>Caution / Deferred / <code>P1</code> / Dry-Run / Indirect Block / Skipped</strong> (<code>P1</code>, <code>deferred</code>, <code>warning</code>, <code>[dangling_parent]</code>, <code>concurrent_field_write</code>, <code>[DRY RUN]</code>, <code>inherited:</code>/<code>blocks:</code>/<code>ancestor_blocked</code>, <code>skipped (claimed)</code>)</td>
+                <td><strong>Caution / Deferred / <code>P1</code> / Dry-Run / Indirect Block / Skipped / Privileged Confirmation</strong> (<code>P1</code>, <code>deferred</code>, <code>warning</code>, <code>[dangling_parent]</code>, <code>concurrent_field_write</code>, <code>[DRY RUN]</code>, <code>inherited:</code>/<code>blocks:</code>/<code>ancestor_blocked</code>, <code>skipped (claimed)</code>, privileged command challenge lead line &amp; 4-char code)</td>
                 <td>Never use for <code>comment_add</code> in <code>ticket history</code> or healthy/positive confirmations</td>
               </tr>
               <tr>
@@ -2001,7 +2001,7 @@ only in second       5  <span class="c-dim">2026-12-06 16:05:00Z (2h ago)</span>
             <span class="lineage">Satisfies <code>NP-CMD-TICKET-005</code> and <code>NP-CMD-TICKET-006</code> (<code>--children &lt;delete|detach&gt;</code>)</span>
           </div>
           <p>
-            Deleting a leaf ticket emits a 1-line confirmation. Deleting a ticket with children requires <code>--children &lt;delete|detach&gt;</code> and reuses the two-column Action-Delta Table to report the applied child-handling mode and every deleted or detached descendant of the one atomic deletion (executing without a TTY confirmation prompt, which is this design's choice under <code>NP-NITPICKING-002</code>; illustrative destructive scenarios shown below). Keep <code>red</code> reserved for errors/<code>P0</code>/blockers/cycles — successful deletions use bold white action verbs.
+            Deleting a leaf ticket emits a 1-line confirmation. Deleting a ticket with children requires <code>--children &lt;delete|detach&gt;</code> and reuses the two-column Action-Delta Table to report the applied child-handling mode and every deleted or detached descendant of the one atomic deletion (gated behind the controlling-terminal challenge in <a href="#sec-confirmations">Section 16</a> under <code>NP-NITPICKING-002</code>; illustrative post-confirmation outputs shown below). Keep <code>red</code> reserved for errors/<code>P0</code>/blockers/cycles — successful deletions use bold white action verbs.
           </p>
           <div class="term-wrap"><div class="term-frame">
             <div class="term-bar"><span><span class="term-dots"><i></i><i></i><i></i></span>TTY · 80 columns</span><span><code>nitpicking ticket delete</code> (leaf, <code>detach</code>, and <code>delete</code>)</span></div>
@@ -2072,7 +2072,7 @@ only in second       5  <span class="c-dim">2026-12-06 16:05:00Z (2h ago)</span>
             <span class="lineage">Covers <code>workspace init</code>, <code>workspace info</code>, <code>workspace reset</code>, <code>bundle create</code>, <code>bundle restore</code>, <code>author</code>, and <code>version</code></span>
           </div>
           <p>
-            Multi-line key-value confirmations (<code>workspace init</code>, <code>workspace info</code>, <code>workspace reset</code>, <code>bundle create</code>, <code>bundle restore</code>, <code>version</code>) align their leading verb or CLI name and <code>c-dim</code> field labels (<code>Prefix:</code>, <code>spec:</code>) in a 13-character column, while <code>author</code> emits the bare author string for direct shell substitution. <code>bundle create</code> accepts an optional <code>[&lt;output_path&gt;]</code> defaulting to <code>&lt;prefix&gt;.npb</code> in the current working directory, and replaces an existing destination file only when this design's <code>--overwrite</code> extension is passed (<a href="#sec-alignment">Section 21</a>). Every required fact appears: the workspace path and prefix; the destination path, bundle format version, and operation count on <code>bundle create</code>; and the restored operation count and cleared-claims notice on <code>bundle restore</code>. This design also shows <code>replica_id</code> by default, which the specification allows on request. <code>version</code> shows the CLI version, the supported specification version (<code>spec_version</code>), every supported bundle format version (<code>bundle_versions</code>), and the platform (<code>NP-CMD-VERSION-001</code>, <code>NP-FLAGS-007</code>). <code>bundle restore</code> accepts <code>--tolerance-seconds</code> exactly as <code>bundle merge</code> does (<a href="#sec-merge">Section 11</a>). <code>workspace reset</code> / <code>bundle restore</code> run without TTY confirmation prompts, this design's choice under <code>NP-NITPICKING-002</code>.
+            Multi-line key-value confirmations (<code>workspace init</code>, <code>workspace info</code>, <code>workspace reset</code>, <code>bundle create</code>, <code>bundle restore</code>, <code>version</code>) align their leading verb or CLI name and <code>c-dim</code> field labels (<code>Prefix:</code>, <code>spec:</code>) in a 13-character column, while <code>author</code> emits the bare author string for direct shell substitution. <code>bundle create</code> accepts an optional <code>[&lt;output_path&gt;]</code> defaulting to <code>&lt;prefix&gt;.npb</code> in the current working directory, and replaces an existing destination file only when this design's <code>--overwrite</code> extension is passed (<a href="#sec-alignment">Section 21</a>). Every required fact appears: the workspace path and prefix; the destination path, bundle format version, and operation count on <code>bundle create</code>; and the restored operation count and cleared-claims notice on <code>bundle restore</code>. This design also shows <code>replica_id</code> by default, which the specification allows on request. <code>version</code> shows the CLI version, the supported specification version (<code>spec_version</code>), every supported bundle format version (<code>bundle_versions</code>), and the platform (<code>NP-CMD-VERSION-001</code>, <code>NP-FLAGS-007</code>). <code>bundle restore</code> accepts <code>--tolerance-seconds</code> exactly as <code>bundle merge</code> does (<a href="#sec-merge">Section 11</a>). Privileged workspace-mutating commands (<code>workspace init</code>, <code>workspace reset</code>, <code>bundle restore</code>, etc.) require the controlling-terminal challenge below before mutating state (this design's choice under <code>NP-NITPICKING-002</code>; post-confirmation <code>stdout</code> outputs shown here).
           </p>
           <div class="term-wrap"><div class="term-frame">
             <div class="term-bar"><span><span class="term-dots"><i></i><i></i><i></i></span>TTY · 80 columns</span><span>Workspace, bundle, and utility confirmations</span></div>
@@ -2103,7 +2103,7 @@ agent-auth-4f9a
 
 <span class="c-prompt">$</span> nitpicking version
 <span class="c-white b">nitpicking</span>   0.8.0
-<span class="c-dim">spec:</span>        1.0.0  <span class="c-dim">·</span>  <span class="c-dim">bundle formats:</span> 1  <span class="c-dim">·</span>  <span class="c-dim">platform:</span> darwin/arm64</pre>
+<span class="c-dim">spec:</span>        1.1.0  <span class="c-dim">·</span>  <span class="c-dim">bundle formats:</span> 1  <span class="c-dim">·</span>  <span class="c-dim">platform:</span> darwin/arm64</pre>
           </div></div>
         </div>
 
@@ -2133,6 +2133,39 @@ agent-auth-4f9a
 
 <span class="c-prompt">$</span> nitpicking label set area:auth --author alice --ticket AUTH-4c5d6e
 <span class="c-green b">Set</span> <span class="c-cyan b">AUTH-4c5d6e</span>  <span class="c-blue">area:auth</span></pre>
+          </div></div>
+        </div>
+
+        <div class="pattern">
+          <div class="pattern-head">
+            <h3>Privileged Command Controlling-Terminal Challenge</h3>
+            <span class="lineage">Gates the 8 <code>nitpicking</code>-only workspace-mutating commands under <code>NP-NITPICKING-002</code></span>
+          </div>
+          <p>
+            The 8 <code>nitpicking</code>-only workspace-mutating operations — <code>ticket delete</code>, <code>state close-completed</code> (except <code>--dry-run</code>), <code>claim break</code>, <code>workspace init</code>, <code>workspace fix search_index</code>, <code>workspace reset</code>, <code>bundle restore</code>, and <code>bundle merge</code> (except <code>--dry-run</code>) — require a random 4-character Crockford Base32 challenge (no hyphen) written to and read directly from the controlling terminal (<code>/dev/tty</code> on Unix, <code>CONIN$</code>/<code>CONOUT$</code> on Windows) with no bypass flag. Pre-flight flag/argument validation runs before prompting so invalid invocations fail immediately. Line 1 and the 4-character code render in <code>yellow bold</code> (plain text under <code>NO_COLOR</code> or <code>TERM=dumb</code>), keeping <code>stdout</code> clean; one blank line is written to the controlling terminal after input before the command's <code>stdout</code> confirmation or <code>stderr</code> error diagnostic. Input matching is case-insensitive and accepts Crockford <code>i</code>/<code>l</code>→<code>1</code> and <code>o</code>→<code>0</code>; empty input, mismatch, EOF, interrupt, or no controlling terminal aborts without mutating the workspace (<code>validation_error</code>, exit <code>2</code>).
+          </p>
+          <div class="term-wrap"><div class="term-frame">
+            <div class="term-bar"><span><span class="term-dots"><i></i><i></i><i></i></span>TTY · /dev/tty + stdout/stderr · 80 columns</span><span>Privileged command challenge (confirm, mismatch, no TTY)</span></div>
+            <pre class="term-ruler">12345678901234567890123456789012345678901234567890123456789012345678901234567890</pre>
+            <pre class="term-body"><span class="c-prompt">$</span> nitpicking claim break AUTH-4c5d6e
+<span class="c-yellow b">Privileged operation — interactive confirmation required.</span>
+Confirm claim break AUTH-4c5d6e
+Type <span class="c-yellow b">K7MP</span> to confirm (or press Enter / Ctrl-C to abort): k7mp
+
+<span class="c-magenta b">Claim broken</span> <span class="c-cyan b">AUTH-4c5d6e</span>  <span class="c-dim">(was</span> <span class="c-white b">codex-worker-auth-04</span> <span class="c-dim">· 2026-12-06 16:10:00Z)</span>
+
+<span class="c-prompt">$</span> nitpicking workspace reset
+<span class="c-yellow b">Privileged operation — interactive confirmation required.</span>
+Confirm workspace reset
+Type <span class="c-yellow b">9X2B</span> to confirm (or press Enter / Ctrl-C to abort): 9X2Z
+
+<span class="c-red b">error[validation_error]:</span> entered confirmation code did not match; workspace was not modified
+  <span class="c-dim">Exit code: 2</span>
+
+<span class="c-prompt">$</span> echo "K7MP" | nitpicking workspace reset
+<span class="c-red b">error[validation_error]:</span> this operation requires an attached controlling terminal for confirmation (open /dev/tty: device not configured); workspace was not modified
+  <span class="c-dim">Exit code: 2</span>
+  <span class="c-dim">Hint: Run this command directly from an interactive terminal (redirected stdin and non-interactive shells are not accepted).</span></pre>
           </div></div>
         </div>
 
@@ -2889,9 +2922,9 @@ AUTH-9p1q2r<span class="c-dim">⇥</span>P1<span class="c-dim">⇥</span>open<sp
               <td>Reports the deleted ticket, the applied child-handling mode (<code>delete</code> or <code>detach</code>), and every deleted or detached descendant of the one atomic deletion.</td>
             </tr>
             <tr>
-              <td>Non-interactive destructive commands (<a href="#sec-batch">Sections 15</a>–<a href="#sec-confirmations">16</a>)</td>
+              <td>Privileged command controlling-terminal challenge (<a href="#sec-batch">Sections 15</a>–<a href="#sec-confirmations">16</a>)</td>
               <td><code>NP-NITPICKING-002</code>, <code>NP-CMD-TICKET-006</code>, <code>NP-FLAGS-004</code></td>
-              <td>The specification leaves confirmation prompts to the implementation. This design runs <code>ticket delete</code>, <code>workspace reset</code>, and <code>bundle restore</code> without TTY confirmation prompts while enforcing the required <code>--children</code> choice and <code>--claim-token</code> authorization, and guards bundle file replacement with its <code>--overwrite</code> extension.</td>
+              <td>The specification leaves confirmation prompts to the implementation. This design gates the 8 <code>nitpicking</code>-only workspace-mutating operations (<code>ticket delete</code>, <code>state close-completed</code> without <code>--dry-run</code>, <code>claim break</code>, <code>workspace init</code>, <code>workspace fix search_index</code>, <code>workspace reset</code>, <code>bundle restore</code>, and <code>bundle merge</code> without <code>--dry-run</code>) behind a 4-character Crockford Base32 challenge on the controlling terminal (<code>/dev/tty</code> / <code>CONIN$</code>+<code>CONOUT$</code>) with no bypass flag, while still enforcing <code>--children</code>, <code>--claim-token</code>, and <code>--overwrite</code>.</td>
             </tr>
             <tr>
               <td><code>comment show</code> &amp; <code>CommentID</code> (<a href="#sec-search">Section 13</a>)</td>
@@ -2906,7 +2939,7 @@ AUTH-9p1q2r<span class="c-dim">⇥</span>P1<span class="c-dim">⇥</span>open<sp
             <tr>
               <td><code>version</code> specification &amp; bundle formats (<a href="#sec-confirmations">Section 16</a>)</td>
               <td><code>NP-CMD-VERSION-001</code>, <code>NP-FLAGS-007</code></td>
-              <td>Shows the supported specification version (<code>spec: 1.0.0</code>) and every supported bundle format version (<code>bundle formats: 1</code>), matching the version written by <code>bundle create</code> and <code>bundle combine</code>.</td>
+              <td>Shows the supported specification version (<code>spec: 1.1.0</code>) and every supported bundle format version (<code>bundle formats: 1</code>), matching the version written by <code>bundle create</code> and <code>bundle combine</code>.</td>
             </tr>
             <tr>
               <td>Crockford Base32 IDs &amp; sorted blockers (<a href="#sec-blocked">Section 4</a>)</td>

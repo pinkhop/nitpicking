@@ -38,8 +38,6 @@ func (failWriter) Write([]byte) (int, error) {
 type stubService struct {
 	calledMethod string
 	shared       core.SharedOptions
-	labels       []string
-	orderBy      []string
 	rawID        string
 	expandMode   core.ExpandMode
 	includeBool  bool
@@ -68,7 +66,11 @@ type stubService struct {
 	claimListReq           core.ClaimListRequest
 	claimAcquireReq        core.ClaimAcquireRequest
 	claimNextReq           core.ClaimNextRequest
+	readyReq               core.ReadyRequest
 	queryListReq           core.QueryListRequest
+	queryBlockedReq        core.QueryBlockedRequest
+	queryClosableReq       core.QueryClosableRequest
+	labelListReq           core.LabelListRequest
 	querySearchReq         core.QuerySearchRequest
 	relMutateReq           core.RelMutateRequest
 	commentSearchReq       core.CommentSearchRequest
@@ -107,8 +109,8 @@ type stubService struct {
 	bundleCompareRes       core.BundleCompareResult
 }
 
-func (s *stubService) Ready(_ context.Context, sh core.SharedOptions, labels, orderBy []string) ([]*core.TicketView, error) {
-	s.calledMethod, s.shared, s.labels, s.orderBy = "Ready", sh, labels, orderBy
+func (s *stubService) Ready(_ context.Context, req core.ReadyRequest) ([]*core.TicketView, error) {
+	s.calledMethod, s.shared, s.readyReq = "Ready", req.Shared, req
 	return s.ticketViews, s.err
 }
 
@@ -192,13 +194,13 @@ func (s *stubService) QueryList(_ context.Context, req core.QueryListRequest) ([
 	return s.ticketViews, s.err
 }
 
-func (s *stubService) QueryBlocked(_ context.Context, sh core.SharedOptions, labels, orderBy []string) ([]*core.TicketView, error) {
-	s.calledMethod, s.shared, s.labels, s.orderBy = "QueryBlocked", sh, labels, orderBy
+func (s *stubService) QueryBlocked(_ context.Context, req core.QueryBlockedRequest) ([]*core.TicketView, error) {
+	s.calledMethod, s.shared, s.queryBlockedReq = "QueryBlocked", req.Shared, req
 	return s.ticketViews, s.err
 }
 
-func (s *stubService) QueryClosable(_ context.Context, sh core.SharedOptions, labels, orderBy []string) ([]*core.TicketView, error) {
-	s.calledMethod, s.shared, s.labels, s.orderBy = "QueryClosable", sh, labels, orderBy
+func (s *stubService) QueryClosable(_ context.Context, req core.QueryClosableRequest) ([]*core.TicketView, error) {
+	s.calledMethod, s.shared, s.queryClosableReq = "QueryClosable", req.Shared, req
 	return s.ticketViews, s.err
 }
 
@@ -252,8 +254,8 @@ func (s *stubService) LabelPropagate(_ context.Context, sh core.SharedOptions, r
 	return s.labelPropagateRes, s.err
 }
 
-func (s *stubService) LabelList(_ context.Context, sh core.SharedOptions) ([]core.LabelListGroup, error) {
-	s.calledMethod, s.shared = "LabelList", sh
+func (s *stubService) LabelList(_ context.Context, req core.LabelListRequest) ([]core.LabelListGroup, error) {
+	s.calledMethod, s.shared, s.labelListReq = "LabelList", req.Shared, req
 	return s.labelGroups, s.err
 }
 
@@ -322,7 +324,67 @@ func (s *stubService) BundleCompare(_ context.Context, sh core.SharedOptions, in
 	return s.bundleCompareRes, s.err
 }
 
+func noTTYOpener(t *testing.T) nitpicking.TerminalOpener {
+	t.Helper()
+	return func() (io.Reader, io.Writer, func() error, error) {
+		return nil, nil, nil, errors.New("no controlling terminal")
+	}
+}
+
+type autoConfirmTTY struct {
+	replyTransform func(displayCode string) string
+	promptBuf      bytes.Buffer
+	reader         *bytes.Reader
+	opened         bool
+}
+
+func (a *autoConfirmTTY) Write(p []byte) (int, error) {
+	n, err := a.promptBuf.Write(p)
+	if a.reader == nil {
+		if idx := strings.Index(a.promptBuf.String(), "Type "); idx >= 0 {
+			rest := a.promptBuf.String()[idx+len("Type "):]
+			if code, _, ok := strings.Cut(rest, " "); ok {
+				reply := code + "\n"
+				if a.replyTransform != nil {
+					reply = a.replyTransform(code)
+				}
+				a.reader = bytes.NewReader([]byte(reply))
+			}
+		}
+	}
+	return n, err
+}
+
+func (a *autoConfirmTTY) Read(p []byte) (int, error) {
+	if a.reader == nil {
+		return 0, io.EOF
+	}
+	return a.reader.Read(p)
+}
+
+func (a *autoConfirmTTY) opener() nitpicking.TerminalOpener {
+	return func() (io.Reader, io.Writer, func() error, error) {
+		a.opened = true
+		return a, a, func() error { return nil }, nil
+	}
+}
+
 func runNP(t *testing.T, svc nitpicking.Service, env shared.EnvLookup, args ...string) (int, string, string) {
+	t.Helper()
+	return runNPWithOpener(t, svc, env, noTTYOpener(t), args...)
+}
+
+func runNPConfirmed(t *testing.T, svc nitpicking.Service, env shared.EnvLookup, args ...string) (int, string, string) {
+	t.Helper()
+	tty := &autoConfirmTTY{}
+	code, out, errOut := runNPWithOpener(t, svc, env, tty.opener(), args...)
+	if !tty.opened {
+		t.Fatalf("expected %v to prompt controlling terminal", args)
+	}
+	return code, out, errOut
+}
+
+func runNPWithOpener(t *testing.T, svc nitpicking.Service, env shared.EnvLookup, opener nitpicking.TerminalOpener, args ...string) (int, string, string) {
 	t.Helper()
 	if env == nil {
 		env = func(k string) string {
@@ -339,7 +401,7 @@ func runNP(t *testing.T, svc nitpicking.Service, env shared.EnvLookup, args ...s
 		Stderr: &errBuf,
 	}
 	now := fixedClock{time.Date(2026, 12, 15, 12, 0, 0, 0, time.UTC)}
-	code := nitpicking.Run(t.Context(), svc, now, cryptoRNG{}, streams, env, "/work", append([]string{"nitpicking"}, args...))
+	code := nitpicking.RunWithTerminalOpener(t.Context(), svc, now, cryptoRNG{}, streams, env, "/work", append([]string{"nitpicking"}, args...), opener)
 	return code, outBuf.String(), errBuf.String()
 }
 
@@ -375,17 +437,27 @@ func TestNitpicking_All45LeafCommands_Wiring(t *testing.T) {
 		stub := &stubService{ticketViews: []*core.TicketView{sampleTicket()}}
 
 		// When
-		code, out, errOut := runNP(t, stub, nil, "ready", "--label", "env:prod", "--order-by", "priority:asc", "--no-trunc")
+		code, out, errOut := runNP(t, stub, nil,
+			"ready", "--label", "env:prod", "--parent", "APP-000000", "--ancestors", "some",
+			"--priority", "P1", "--created-by", "alice", "--order-by", "priority:asc", "--no-trunc")
 
 		// Then
 		if code != 0 || errOut != "" || stub.calledMethod != "Ready" || !strings.Contains(out, "APP-aaaaaa") {
 			t.Fatalf("code=%d err=%q out=%q", code, errOut, out)
 		}
-		if diff := cmp.Diff([]string{"env:prod"}, stub.labels); diff != "" {
-			t.Fatalf("labels mismatch:\n%s", diff)
+		want := core.ReadyRequest{
+			Shared:       npShared(""),
+			Labels:       []string{"env:prod"},
+			Parent:       "APP-000000",
+			ParentSet:    true,
+			Ancestors:    []string{"some"},
+			Priorities:   []string{"P1"},
+			CreatedBy:    "alice",
+			CreatedBySet: true,
+			OrderBy:      []string{"priority:asc"},
 		}
-		if diff := cmp.Diff([]string{"priority:asc"}, stub.orderBy); diff != "" {
-			t.Fatalf("orderBy mismatch:\n%s", diff)
+		if diff := cmp.Diff(want, stub.readyReq); diff != "" {
+			t.Fatalf("ReadyRequest mismatch:\n%s", diff)
 		}
 	})
 
@@ -504,7 +576,7 @@ func TestNitpicking_All45LeafCommands_Wiring(t *testing.T) {
 		}}
 
 		// When
-		code, out, errOut := runNP(t, stub, nil, "ticket", "delete", "APP-aaaaaa", "--children", "detach", "--claim-token", "tok", "--author", "alice")
+		code, out, errOut := runNPConfirmed(t, stub, nil, "ticket", "delete", "APP-aaaaaa", "--children", "detach", "--claim-token", "tok", "--author", "alice")
 
 		// Then
 		if code != 0 || errOut != "" || stub.calledMethod != "TicketDelete" || !strings.Contains(out, "APP-aaaaaa") {
@@ -591,11 +663,67 @@ func TestNitpicking_All45LeafCommands_Wiring(t *testing.T) {
 			t.Fatalf("code=%d err=%q out=%q", code, errOut, out)
 		}
 		want := core.StateCloseCompletedRequest{
-			Shared:        npShared("alice"),
-			ClosingReason: "All done",
-			Labels:        []string{"env:prod"},
-			OnClaimed:     core.OnClaimedSkip,
-			DryRun:        true,
+			Shared:           npShared("alice"),
+			ClosingReason:    "All done",
+			ClosingReasonSet: true,
+			Labels:           []string{"env:prod"},
+			Priorities:       []string{},
+			OnClaimed:        core.OnClaimedSkip,
+			DryRun:           true,
+		}
+		if diff := cmp.Diff(want, stub.stateCloseCompletedReq); diff != "" {
+			t.Fatalf("StateCloseCompletedRequest mismatch:\n%s", diff)
+		}
+	})
+
+	t.Run("state close-completed omitted reason dry-run", func(t *testing.T) {
+		t.Parallel()
+
+		// Given
+		stub := &stubService{stateCloseCompletedRes: core.StateCloseCompletedResult{DryRun: true, Entries: []core.CloseCompletedEntry{{TicketID: "APP-000000", Outcome: "would_close"}}}}
+
+		// When
+		code, out, errOut := runNP(t, stub, nil, "state", "close-completed", "--dry-run", "--author", "alice")
+
+		// Then
+		if code != 0 || errOut != "" || stub.calledMethod != "StateCloseCompleted" || !strings.Contains(out, "APP-000000") {
+			t.Fatalf("code=%d err=%q out=%q", code, errOut, out)
+		}
+		want := core.StateCloseCompletedRequest{
+			Shared:           npShared("alice"),
+			ClosingReason:    "",
+			ClosingReasonSet: false,
+			Labels:           []string{},
+			Priorities:       []string{},
+			OnClaimed:        core.OnClaimedFail,
+			DryRun:           true,
+		}
+		if diff := cmp.Diff(want, stub.stateCloseCompletedReq); diff != "" {
+			t.Fatalf("StateCloseCompletedRequest mismatch:\n%s", diff)
+		}
+	})
+
+	t.Run("state close-completed explicit empty reason dry-run forwards flag as set", func(t *testing.T) {
+		t.Parallel()
+
+		// Given
+		stub := &stubService{}
+
+		// When
+		code, _, errOut := runNP(t, stub, nil, "state", "close-completed", "--reason", "", "--dry-run", "--author", "alice")
+
+		// Then
+		if code != 0 || errOut != "" || stub.calledMethod != "StateCloseCompleted" {
+			t.Fatalf("code=%d err=%q called=%q", code, errOut, stub.calledMethod)
+		}
+		want := core.StateCloseCompletedRequest{
+			Shared:           npShared("alice"),
+			ClosingReason:    "",
+			ClosingReasonSet: true,
+			Labels:           []string{},
+			Priorities:       []string{},
+			OnClaimed:        core.OnClaimedFail,
+			DryRun:           true,
 		}
 		if diff := cmp.Diff(want, stub.stateCloseCompletedReq); diff != "" {
 			t.Fatalf("StateCloseCompletedRequest mismatch:\n%s", diff)
@@ -645,6 +773,7 @@ func TestNitpicking_All45LeafCommands_Wiring(t *testing.T) {
 		want := core.StateUndeferRequest{
 			Shared:       npShared("alice"),
 			Labels:       []string{"env:prod"},
+			Priorities:   []string{},
 			Cascade:      true,
 			OnClaimed:    core.OnClaimedSkip,
 			OnClaimedSet: true,
@@ -661,18 +790,28 @@ func TestNitpicking_All45LeafCommands_Wiring(t *testing.T) {
 		stub := &stubService{ticketViews: []*core.TicketView{sampleTicket()}}
 
 		// When
-		code, _, errOut := runNP(t, stub, nil, "claim", "list", "--state", "open", "--label", "k:v", "--priority", "P1", "--order-by", "priority:asc")
+		code, _, errOut := runNP(t, stub, nil, "claim", "list",
+			"--state", "open", "--label", "k:v", "--priority", "P1",
+			"--parent", "APP-pppppp", "--ancestors", "some", "--descendants", "none",
+			"--not-ready", "--created-by", "alice", "--order-by", "priority:asc")
 
 		// Then
 		if code != 0 || errOut != "" || stub.calledMethod != "ClaimList" {
 			t.Fatalf("code=%d err=%q", code, errOut)
 		}
 		want := core.ClaimListRequest{
-			Shared:     npShared(""),
-			States:     []string{"open"},
-			Labels:     []string{"k:v"},
-			Priorities: []string{"P1"},
-			OrderBy:    []string{"priority:asc"},
+			Shared:       npShared(""),
+			States:       []string{"open"},
+			Labels:       []string{"k:v"},
+			Priorities:   []string{"P1"},
+			Parent:       "APP-pppppp",
+			ParentSet:    true,
+			Ancestors:    []string{"some"},
+			Descendants:  []string{"none"},
+			NotReady:     true,
+			CreatedBy:    "alice",
+			CreatedBySet: true,
+			OrderBy:      []string{"priority:asc"},
 		}
 		if diff := cmp.Diff(want, stub.claimListReq); diff != "" {
 			t.Fatalf("ClaimListRequest mismatch:\n%s", diff)
@@ -686,13 +825,28 @@ func TestNitpicking_All45LeafCommands_Wiring(t *testing.T) {
 		stub := &stubService{claimReceipt: core.ClaimReceipt{TicketID: "APP-aaaaaa", ClaimToken: "npt_tok", ClaimAuthor: "alice", ClaimedAtMS: ts}}
 
 		// When
-		code, out, errOut := runNP(t, stub, nil, "claim", "acquire", "APP-aaaaaa", "--label", "k:v", "--author", "alice")
+		code, out, errOut := runNP(t, stub, nil, "claim", "acquire", "APP-aaaaaa",
+			"--label", "k:v", "--parent", "APP-pppppp", "--ancestors", "some", "--descendants", "none",
+			"--state", "open", "--priority", "P1", "--ready", "--created-by", "alice", "--author", "alice")
 
 		// Then
 		if code != 0 || errOut != "" || stub.calledMethod != "ClaimAcquire" || !strings.Contains(out, "npt_tok") {
 			t.Fatalf("code=%d err=%q", code, errOut)
 		}
-		want := core.ClaimAcquireRequest{Shared: npShared("alice"), TicketID: "APP-aaaaaa", Labels: []string{"k:v"}}
+		want := core.ClaimAcquireRequest{
+			Shared:       npShared("alice"),
+			TicketID:     "APP-aaaaaa",
+			States:       []string{"open"},
+			Labels:       []string{"k:v"},
+			Priorities:   []string{"P1"},
+			Parent:       "APP-pppppp",
+			ParentSet:    true,
+			Ancestors:    []string{"some"},
+			Descendants:  []string{"none"},
+			Ready:        true,
+			CreatedBy:    "alice",
+			CreatedBySet: true,
+		}
 		if diff := cmp.Diff(want, stub.claimAcquireReq); diff != "" {
 			t.Fatalf("ClaimAcquireRequest mismatch:\n%s", diff)
 		}
@@ -705,13 +859,24 @@ func TestNitpicking_All45LeafCommands_Wiring(t *testing.T) {
 		stub := &stubService{claimReceipt: core.ClaimReceipt{TicketID: "APP-aaaaaa", ClaimToken: "npt_tok", ClaimAuthor: "alice", ClaimedAtMS: ts}}
 
 		// When
-		code, out, errOut := runNP(t, stub, nil, "claim", "next", "--label", "k:v", "--author", "alice")
+		code, out, errOut := runNP(t, stub, nil, "claim", "next",
+			"--label", "k:v", "--parent", "APP-pppppp", "--ancestors", "some",
+			"--priority", "P1", "--created-by", "alice", "--author", "alice")
 
 		// Then
 		if code != 0 || errOut != "" || stub.calledMethod != "ClaimNext" || !strings.Contains(out, "npt_tok") {
 			t.Fatalf("code=%d err=%q", code, errOut)
 		}
-		want := core.ClaimNextRequest{Shared: npShared("alice"), Labels: []string{"k:v"}}
+		want := core.ClaimNextRequest{
+			Shared:       npShared("alice"),
+			Labels:       []string{"k:v"},
+			Parent:       "APP-pppppp",
+			ParentSet:    true,
+			Ancestors:    []string{"some"},
+			Priorities:   []string{"P1"},
+			CreatedBy:    "alice",
+			CreatedBySet: true,
+		}
 		if diff := cmp.Diff(want, stub.claimNextReq); diff != "" {
 			t.Fatalf("ClaimNextRequest mismatch:\n%s", diff)
 		}
@@ -740,8 +905,8 @@ func TestNitpicking_All45LeafCommands_Wiring(t *testing.T) {
 		stubUnclaimed := &stubService{claimBreakRes: core.ClaimBreakResult{TicketID: "APP-aaaaaa", WasClaimed: false}}
 
 		// When
-		code1, out1, err1 := runNP(t, stubClaimed, nil, "claim", "break", "APP-aaaaaa")
-		code2, out2, err2 := runNP(t, stubUnclaimed, nil, "claim", "break", "APP-aaaaaa")
+		code1, out1, err1 := runNPConfirmed(t, stubClaimed, nil, "claim", "break", "APP-aaaaaa")
+		code2, out2, err2 := runNPConfirmed(t, stubUnclaimed, nil, "claim", "break", "APP-aaaaaa")
 
 		// Then
 		if code1 != 0 || err1 != "" || !strings.Contains(out1, "Claim broken") {
@@ -759,28 +924,94 @@ func TestNitpicking_All45LeafCommands_Wiring(t *testing.T) {
 		stub := &stubService{ticketViews: []*core.TicketView{sampleTicket()}}
 
 		// When
-		code, _, errOut := runNP(t, stub, nil, "query", "list", "--state", "open", "--label", "k:v", "--priority", "P1", "--parent", "APP-000000", "--root", "--claimed", "--unclaimed", "--ready", "--not-ready", "--created-by", "alice", "--order-by", "priority:asc", "--no-trunc")
+		code, _, errOut := runNP(t, stub, nil, "query", "list", "--state", "open", "--label", "k:v", "--priority", "P1", "--parent", "APP-000000", "--ancestors", "some", "--descendants", "none", "--claimed", "--unclaimed", "--ready", "--not-ready", "--created-by", "alice", "--order-by", "priority:asc", "--no-trunc")
 
 		// Then
 		if code != 0 || errOut != "" || stub.calledMethod != "QueryList" {
 			t.Fatalf("code=%d err=%q", code, errOut)
 		}
 		want := core.QueryListRequest{
-			Shared:     npShared(""),
-			States:     []string{"open"},
-			Labels:     []string{"k:v"},
-			Priorities: []string{"P1"},
-			Parent:     "APP-000000",
-			Root:       true,
-			Claimed:    true,
-			Unclaimed:  true,
-			Ready:      true,
-			NotReady:   true,
-			CreatedBy:  "alice",
-			OrderBy:    []string{"priority:asc"},
+			Shared:       npShared(""),
+			States:       []string{"open"},
+			Labels:       []string{"k:v"},
+			Priorities:   []string{"P1"},
+			Parent:       "APP-000000",
+			ParentSet:    true,
+			Ancestors:    []string{"some"},
+			Descendants:  []string{"none"},
+			Claimed:      true,
+			Unclaimed:    true,
+			Ready:        true,
+			NotReady:     true,
+			CreatedBy:    "alice",
+			CreatedBySet: true,
+			OrderBy:      []string{"priority:asc"},
 		}
 		if diff := cmp.Diff(want, stub.queryListReq); diff != "" {
 			t.Fatalf("QueryListRequest mismatch:\n%s", diff)
+		}
+	})
+
+	t.Run("query list --root emits deprecation warning on stderr and keeps stdout clean", func(t *testing.T) {
+		t.Parallel()
+
+		// Given
+		stub := &stubService{ticketViews: []*core.TicketView{sampleTicket()}}
+
+		// When
+		code, out, errOut := runNP(t, stub, nil, "query", "list", "--root")
+
+		// Then
+		if code != 0 || stub.calledMethod != "QueryList" || !stub.queryListReq.Root {
+			t.Fatalf("code=%d method=%q root=%v err=%q", code, stub.calledMethod, stub.queryListReq.Root, errOut)
+		}
+		if !strings.Contains(errOut, "--root") || !strings.Contains(errOut, "--ancestors=none") {
+			t.Fatalf("expected deprecation warning mentioning --root and --ancestors=none on stderr, got %q", errOut)
+		}
+		if strings.Contains(out, "deprecated") {
+			t.Fatalf("deprecation warning leaked into stdout: %q", out)
+		}
+	})
+
+	t.Run("query list --root does not emit deprecation warning on error", func(t *testing.T) {
+		t.Parallel()
+
+		// Given
+		stub := &stubService{err: core.NewError(core.CategoryValidationError, "duplicate_flag", "Conflicting flags", "conflict")}
+
+		// When
+		code, out, errOut := runNP(t, stub, nil, "query", "list", "--root", "--ancestors", "none")
+
+		// Then
+		if code != 2 || out != "" {
+			t.Fatalf("expected exit 2 and empty stdout, got code=%d out=%q err=%q", code, out, errOut)
+		}
+		if strings.Contains(errOut, "Warning: --root is deprecated") {
+			t.Fatalf("unexpected deprecation warning on failed invocation: %q", errOut)
+		}
+	})
+
+	t.Run("query list help shows ancestors and descendants and hides root", func(t *testing.T) {
+		t.Parallel()
+
+		// Given
+		stub := &stubService{}
+
+		// When
+		code, out, errOut := runNP(t, stub, nil, "query", "list", "--help")
+
+		// Then
+		if code != 0 || errOut != "" {
+			t.Fatalf("code=%d err=%q", code, errOut)
+		}
+		if !strings.Contains(out, "--ancestors") || !strings.Contains(out, "--descendants") {
+			t.Fatalf("expected --ancestors and --descendants in query list --help, got:\n%s", out)
+		}
+		if strings.Contains(out, "[ --ancestors") || strings.Contains(out, "[ --descendants") {
+			t.Fatalf("single-occurrence flags must not render as repeatable in query list --help, got:\n%s", out)
+		}
+		if strings.Contains(out, "--root") {
+			t.Fatalf("deprecated --root must be hidden from query list --help, got:\n%s", out)
 		}
 	})
 
@@ -791,11 +1022,31 @@ func TestNitpicking_All45LeafCommands_Wiring(t *testing.T) {
 		stub := &stubService{ticketViews: []*core.TicketView{sampleTicket()}}
 
 		// When
-		code, _, errOut := runNP(t, stub, nil, "query", "blocked", "--label", "k:v", "--order-by", "priority:asc", "--no-trunc")
+		code, _, errOut := runNP(t, stub, nil,
+			"query", "blocked", "--label", "k:v", "--parent", "APP-000000",
+			"--ancestors", "some", "--descendants", "none", "--priority", "P1",
+			"--claimed", "--unclaimed", "--created-by", "alice", "--order-by", "priority:asc", "--no-trunc")
 
 		// Then
-		if code != 0 || errOut != "" || stub.calledMethod != "QueryBlocked" || !cmp.Equal(stub.labels, []string{"k:v"}) || !cmp.Equal(stub.orderBy, []string{"priority:asc"}) {
+		if code != 0 || errOut != "" || stub.calledMethod != "QueryBlocked" {
 			t.Fatalf("code=%d err=%q", code, errOut)
+		}
+		want := core.QueryBlockedRequest{
+			Shared:       npShared(""),
+			Labels:       []string{"k:v"},
+			Parent:       "APP-000000",
+			ParentSet:    true,
+			Ancestors:    []string{"some"},
+			Descendants:  []string{"none"},
+			Priorities:   []string{"P1"},
+			Claimed:      true,
+			Unclaimed:    true,
+			CreatedBy:    "alice",
+			CreatedBySet: true,
+			OrderBy:      []string{"priority:asc"},
+		}
+		if diff := cmp.Diff(want, stub.queryBlockedReq); diff != "" {
+			t.Fatalf("QueryBlockedRequest mismatch:\n%s", diff)
 		}
 	})
 
@@ -806,11 +1057,30 @@ func TestNitpicking_All45LeafCommands_Wiring(t *testing.T) {
 		stub := &stubService{ticketViews: []*core.TicketView{sampleTicket()}}
 
 		// When
-		code, _, errOut := runNP(t, stub, nil, "query", "closable", "--label", "k:v", "--order-by", "priority:asc", "--no-trunc")
+		code, _, errOut := runNP(t, stub, nil,
+			"query", "closable", "--label", "k:v", "--parent", "APP-000000",
+			"--ancestors", "some", "--priority", "P1", "--claimed", "--unclaimed",
+			"--created-by", "alice", "--order-by", "priority:asc", "--no-trunc")
 
 		// Then
-		if code != 0 || errOut != "" || stub.calledMethod != "QueryClosable" || !cmp.Equal(stub.labels, []string{"k:v"}) || !cmp.Equal(stub.orderBy, []string{"priority:asc"}) {
+		if code != 0 || errOut != "" || stub.calledMethod != "QueryClosable" {
 			t.Fatalf("code=%d err=%q", code, errOut)
+		}
+		want := core.QueryClosableRequest{
+			Shared:       npShared(""),
+			Labels:       []string{"k:v"},
+			Parent:       "APP-000000",
+			ParentSet:    true,
+			Ancestors:    []string{"some"},
+			Priorities:   []string{"P1"},
+			Claimed:      true,
+			Unclaimed:    true,
+			CreatedBy:    "alice",
+			CreatedBySet: true,
+			OrderBy:      []string{"priority:asc"},
+		}
+		if diff := cmp.Diff(want, stub.queryClosableReq); diff != "" {
+			t.Fatalf("QueryClosableRequest mismatch:\n%s", diff)
 		}
 	})
 
@@ -821,13 +1091,34 @@ func TestNitpicking_All45LeafCommands_Wiring(t *testing.T) {
 		stub := &stubService{querySearchHits: []core.QuerySearchHit{{Ticket: sampleTicket()}}}
 
 		// When
-		code, _, errOut := runNP(t, stub, nil, "query", "search", "needle", "--include-comments", "--state", "open", "--label", "k:v")
+		code, _, errOut := runNP(t, stub, nil,
+			"query", "search", "needle", "--include-comments", "--state", "open",
+			"--label", "k:v", "--priority", "P1", "--parent", "APP-000000",
+			"--ancestors", "some", "--descendants", "none",
+			"--claimed", "--unclaimed", "--ready", "--not-ready", "--created-by", "alice")
 
 		// Then
 		if code != 0 || errOut != "" || stub.calledMethod != "QuerySearch" {
 			t.Fatalf("code=%d err=%q", code, errOut)
 		}
-		want := core.QuerySearchRequest{Shared: npShared(""), Query: "needle", IncludeComments: true, States: []string{"open"}, Labels: []string{"k:v"}}
+		want := core.QuerySearchRequest{
+			Shared:          npShared(""),
+			Query:           "needle",
+			IncludeComments: true,
+			States:          []string{"open"},
+			Labels:          []string{"k:v"},
+			Priorities:      []string{"P1"},
+			Parent:          "APP-000000",
+			ParentSet:       true,
+			Ancestors:       []string{"some"},
+			Descendants:     []string{"none"},
+			Claimed:         true,
+			Unclaimed:       true,
+			Ready:           true,
+			NotReady:        true,
+			CreatedBy:       "alice",
+			CreatedBySet:    true,
+		}
 		if diff := cmp.Diff(want, stub.querySearchReq); diff != "" {
 			t.Fatalf("QuerySearchRequest mismatch:\n%s", diff)
 		}
@@ -983,11 +1274,58 @@ func TestNitpicking_All45LeafCommands_Wiring(t *testing.T) {
 		stub := &stubService{labelGroups: []core.LabelListGroup{{Key: "env", Values: []core.LabelValueStat{{Value: "prod", Total: 1, Open: 1}}}}}
 
 		// When
-		code, _, errOut := runNP(t, stub, nil, "label", "list", "--no-trunc")
+		code, _, errOut := runNP(t, stub, nil, "label", "list", "--ancestors", "some", "--descendants", "none", "--no-trunc")
 
 		// Then
 		if code != 0 || errOut != "" || stub.calledMethod != "LabelList" {
 			t.Fatalf("code=%d err=%q", code, errOut)
+		}
+		want := core.LabelListRequest{
+			Shared:      npShared(""),
+			Ancestors:   []string{"some"},
+			Descendants: []string{"none"},
+		}
+		if diff := cmp.Diff(want, stub.labelListReq); diff != "" {
+			t.Fatalf("LabelListRequest mismatch:\n%s", diff)
+		}
+	})
+
+	t.Run("label list rejects --root", func(t *testing.T) {
+		t.Parallel()
+
+		// Given
+		stub := &stubService{}
+
+		// When
+		code, out, errOut := runNP(t, stub, nil, "label", "list", "--root")
+
+		// Then
+		if code != 2 || out != "" || errOut == "" || stub.calledMethod != "" {
+			t.Fatalf("expected validation error exit 2, got code=%d out=%q err=%q called=%q", code, out, errOut, stub.calledMethod)
+		}
+	})
+
+	t.Run("label list help shows ancestors and descendants and omits root", func(t *testing.T) {
+		t.Parallel()
+
+		// Given
+		stub := &stubService{}
+
+		// When
+		code, out, errOut := runNP(t, stub, nil, "label", "list", "--help")
+
+		// Then
+		if code != 0 || errOut != "" {
+			t.Fatalf("code=%d err=%q", code, errOut)
+		}
+		if !strings.Contains(out, "--ancestors") || !strings.Contains(out, "--descendants") {
+			t.Fatalf("expected --ancestors and --descendants in label list --help, got:\n%s", out)
+		}
+		if strings.Contains(out, "[ --ancestors") || strings.Contains(out, "[ --descendants") {
+			t.Fatalf("single-occurrence flags must not render as repeatable in label list --help, got:\n%s", out)
+		}
+		if strings.Contains(out, "--root") {
+			t.Fatalf("--root must not appear in label list --help, got:\n%s", out)
 		}
 	})
 
@@ -1028,21 +1366,40 @@ func TestNitpicking_All45LeafCommands_Wiring(t *testing.T) {
 		stub := &stubService{commentMatches: []core.CommentMatch{{TicketID: "APP-aaaaaa", Comment: core.CommentView{CommentID: "APP-aaaaaa-c000001", Author: "alice", Body: "hi", CreatedAtMS: ts}}}}
 
 		// When
-		code, _, errOut := runNP(t, stub, nil, "comment", "search", "hi", "--ticket", "APP-aaaaaa", "--comment-author", "alice", "--label", "k:v", "--parent", "APP-000000", "--tree", "APP-000000", "--related-to", "APP-bbbbbb")
+		code, _, errOut := runNP(t, stub, nil,
+			"comment", "search", "hi", "--ticket", "APP-aaaaaa", "--comment-author", "alice",
+			"--label", "k:v", "--parent", "APP-000000", "--ancestors", "some", "--descendants", "none",
+			"--state", "open", "--priority", "P1", "--claimed", "--unclaimed", "--ready", "--not-ready",
+			"--created-by", "bob", "--tree", "APP-000000", "--related-to", "APP-bbbbbb")
 
 		// Then
 		if code != 0 || errOut != "" || stub.calledMethod != "CommentSearch" {
 			t.Fatalf("code=%d err=%q", code, errOut)
 		}
 		want := core.CommentSearchRequest{
-			Shared:        npShared(""),
-			Query:         "hi",
-			TicketID:      "APP-aaaaaa",
-			CommentAuthor: "alice",
-			Labels:        []string{"k:v"},
-			Parent:        "APP-000000",
-			Tree:          "APP-000000",
-			RelatedTo:     "APP-bbbbbb",
+			Shared:           npShared(""),
+			Query:            "hi",
+			TicketID:         "APP-aaaaaa",
+			TicketIDSet:      true,
+			CommentAuthor:    "alice",
+			CommentAuthorSet: true,
+			Labels:           []string{"k:v"},
+			Parent:           "APP-000000",
+			ParentSet:        true,
+			Ancestors:        []string{"some"},
+			Descendants:      []string{"none"},
+			States:           []string{"open"},
+			Priorities:       []string{"P1"},
+			Claimed:          true,
+			Unclaimed:        true,
+			Ready:            true,
+			NotReady:         true,
+			CreatedBy:        "bob",
+			CreatedBySet:     true,
+			Tree:             "APP-000000",
+			TreeSet:          true,
+			RelatedTo:        "APP-bbbbbb",
+			RelatedToSet:     true,
 		}
 		if diff := cmp.Diff(want, stub.commentSearchReq); diff != "" {
 			t.Fatalf("CommentSearchRequest mismatch:\n%s", diff)
@@ -1057,8 +1414,8 @@ func TestNitpicking_All45LeafCommands_Wiring(t *testing.T) {
 		stubFlag := &stubService{workspaceInfo: core.WorkspaceInfo{Path: "/work/.np", Prefix: "FLAG", ReplicaID: "rep-1"}}
 
 		// When
-		code1, _, err1 := runNP(t, stubPos, nil, "workspace", "init", "APP")
-		code2, _, err2 := runNP(t, stubFlag, nil, "workspace", "init", "--prefix", "FLAG")
+		code1, _, err1 := runNPConfirmed(t, stubPos, nil, "workspace", "init", "APP")
+		code2, _, err2 := runNPConfirmed(t, stubFlag, nil, "workspace", "init", "--prefix", "FLAG")
 
 		// Then
 		if code1 != 0 || err1 != "" || stubPos.posPrefix != "APP" {
@@ -1121,7 +1478,7 @@ func TestNitpicking_All45LeafCommands_Wiring(t *testing.T) {
 		stub := &stubService{workspaceInfo: core.WorkspaceInfo{Path: "/work/.np", Prefix: "APP", ReplicaID: "rep-2"}}
 
 		// When
-		code, _, errOut := runNP(t, stub, nil, "workspace", "reset")
+		code, _, errOut := runNPConfirmed(t, stub, nil, "workspace", "reset")
 
 		// Then
 		if code != 0 || errOut != "" || stub.calledMethod != "WorkspaceReset" {
@@ -1156,7 +1513,7 @@ func TestNitpicking_All45LeafCommands_Wiring(t *testing.T) {
 		stub := &stubService{bundleRestoreRes: core.BundleRestoreResult{WorkspacePath: "/work/.np", Prefix: "APP"}}
 
 		// When
-		code, _, errOut := runNP(t, stub, nil, "bundle", "restore", "in.npb", "--tolerance-seconds", "120")
+		code, _, errOut := runNPConfirmed(t, stub, nil, "bundle", "restore", "in.npb", "--tolerance-seconds", "120")
 
 		// Then
 		if code != 0 || errOut != "" || stub.calledMethod != "BundleRestore" || stub.inputPath != "in.npb" || stub.toleranceSec != 120 {
@@ -1261,6 +1618,8 @@ func TestNitpicking_OrientationHelpFlagConflictsAndExitCodes(t *testing.T) {
 			{"claim"},
 			{"query"},
 			{"rel"},
+			{"rel", "--help"},
+			{"rel", "add", "--help"},
 			{"label"},
 			{"comment"},
 			{"workspace"},
@@ -1272,6 +1631,13 @@ func TestNitpicking_OrientationHelpFlagConflictsAndExitCodes(t *testing.T) {
 			code, out, errOut := runNP(t, stub, nil, argv...)
 			if code != 0 || errOut != "" || out == "" {
 				t.Fatalf("nitpicking %v: code=%d err=%q out=%q", argv, code, errOut, out)
+			}
+			if len(argv) > 0 {
+				for _, flag := range []string{"--workspace", "--prefix", "--author"} {
+					if n := strings.Count(out, flag); n != 1 {
+						t.Fatalf("nitpicking %v: expected %s exactly once in help output, got %d:\n%s", argv, flag, n, out)
+					}
+				}
 			}
 		}
 	})
@@ -1344,7 +1710,7 @@ func TestNitpicking_OrientationHelpFlagConflictsAndExitCodes(t *testing.T) {
 				}}
 
 				// When
-				code, out, errOut := runNP(t, stub, nil, "workspace", "init", "APP")
+				code, out, errOut := runNPConfirmed(t, stub, nil, "workspace", "init", "APP")
 
 				// Then
 				if code != tc.wantCode || out != "" || !strings.Contains(errOut, "error["+tc.cat.String()+"]:") {

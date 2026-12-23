@@ -219,3 +219,79 @@ func ValidateParentChange(tickets map[string]*crdt.MaterializedTicket, activeBlo
 
 	return nil
 }
+
+// HierarchyPresence is the closed-enum filter value for --ancestors and --descendants
+// (NP-FLAGS-008, NP-CMD-QUERY-001, NP-CMD-LABEL-004).
+type HierarchyPresence string
+
+const (
+	// HierarchyPresenceUnset indicates no hierarchy presence filter was supplied.
+	HierarchyPresenceUnset HierarchyPresence = ""
+	// HierarchyPresenceNone matches tickets with zero ancestors/descendants.
+	HierarchyPresenceNone HierarchyPresence = "none"
+	// HierarchyPresenceSome matches tickets with one or more ancestors/descendants.
+	HierarchyPresenceSome HierarchyPresence = "some"
+)
+
+// ParseHierarchyPresence parses a single-occurrence closed-enum --ancestors or
+// --descendants flag slice, rejecting duplicate occurrences and values outside
+// canonical lowercase "none" or "some" with validation_error.
+func ParseHierarchyPresence(flagName string, values []string) (HierarchyPresence, error) {
+	if len(values) == 0 {
+		return HierarchyPresenceUnset, nil
+	}
+	if len(values) > 1 {
+		return HierarchyPresenceUnset, NewError(
+			CategoryValidationError,
+			"duplicate_flag",
+			"Duplicate flag",
+			fmt.Sprintf("--%s may be specified at most once", flagName),
+		)
+	}
+	switch values[0] {
+	case string(HierarchyPresenceNone):
+		return HierarchyPresenceNone, nil
+	case string(HierarchyPresenceSome):
+		return HierarchyPresenceSome, nil
+	default:
+		return HierarchyPresenceUnset, NewError(
+			CategoryValidationError,
+			"invalid_value",
+			fmt.Sprintf("Invalid --%s value", flagName),
+			fmt.Sprintf("--%s must be \"none\" or \"some\", got %q", flagName, values[0]),
+		)
+	}
+}
+
+// MatchesHierarchyPresence reports whether tv satisfies the supplied --ancestors
+// and --descendants filters against rm (NP-CMD-QUERY-001, NP-CMD-LABEL-004).
+func MatchesHierarchyPresence(tv *TicketView, rm ReadModel, ancestors, descendants HierarchyPresence) bool {
+	switch ancestors {
+	case HierarchyPresenceUnset:
+	case HierarchyPresenceNone:
+		if tv.Parent != nil {
+			return false
+		}
+	case HierarchyPresenceSome:
+		if tv.Parent == nil {
+			return false
+		}
+		if _, ok := rm.Tickets[*tv.Parent]; !ok {
+			return false
+		}
+	}
+
+	switch descendants {
+	case HierarchyPresenceUnset:
+	case HierarchyPresenceNone:
+		if tv.ChildCount > 0 {
+			return false
+		}
+	case HierarchyPresenceSome:
+		if tv.ChildCount == 0 {
+			return false
+		}
+	}
+
+	return true
+}

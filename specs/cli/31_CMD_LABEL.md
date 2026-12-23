@@ -47,9 +47,18 @@
 ## `label list`
 
 - **Availability:** `nitpicking`, `nit`
-- **Synopsis:** `<cli> label list [shared-flags]`
+- **Synopsis:** `<cli> label list [--ancestors <none|some>] [--descendants <none|some>] [shared-flags]`
 
-**NP-CMD-LABEL-004:** `label list` MUST aggregate every distinct lowercase ASCII case-folded label key (`NP-TYPES-009` aggregate-surface exception) currently attached to at least one non-deleted ticket (including any durable or virtual `np-*` labels present on tickets), ordered by lowercase ASCII key ascending in unsigned ASCII byte order, with each key's distinct values ordered by `(total descending, value ascending in unsigned UTF-8 byte order)` and partitioned by state (`open`, `deferred`, `closed`, where `total == open + deferred + closed`):
+**NP-CMD-LABEL-004:** `label list` MUST aggregate every distinct lowercase ASCII case-folded label key (`NP-TYPES-009` aggregate-surface exception) currently attached to at least one matching non-deleted ticket (including any durable or virtual `np-*` labels present on matching tickets), ordered by lowercase ASCII key ascending in unsigned ASCII byte order, with each key's distinct values ordered by `(total descending, value ascending in unsigned UTF-8 byte order)` and partitioned by state (`open`, `deferred`, `closed`, where `total == open + deferred + closed`):
 
-- **Output (`nit`):** Write a JSON array of objects (`NP-NIT-012`) to `stdout` (`[]` when no labels are in use), each containing at minimum `{"key": "<lowercase_ascii_key>", "values": [{"value": "<value>", "total": <int>, "open": <int>, "deferred": <int>, "closed": <int>}, ...]}`.
-- **Output (`nitpicking`):** Display every in-use label key and value with its total, open, deferred, and closed ticket counts, or indicate that no labels are in use when empty (`NP-NITPICKING-008`).
+1.  **Validation and Hierarchy Filtering:** Accept optional single-occurrence closed-enum value flags `--ancestors <none|some>` and `--descendants <none|some>` (not two-state boolean flags under `NP-FLAGS-009`, and without `--root`), combining them under AND semantics when both are supplied. Values outside canonical lowercase `none` or `some` (`NP-FLAGS-008`), or supplying `--ancestors` or `--descendants` more than once, MUST fail with `validation_error` (exit code `2`, overriding the permissive repeated-flag latitude in `NP-ERRORS-005`). Ticket classification matches `NP-CMD-QUERY-001`:
+    - `--ancestors=none` selects non-deleted tickets whose `parent` is absent; `--ancestors=some` selects non-deleted tickets whose `parent` references an existing non-deleted ticket; tickets with a dangling `parent` match neither `--ancestors=none` nor `--ancestors=some`.
+    - `--descendants=none` selects non-deleted tickets with zero non-deleted descendants (`NP-HIERARCHY-001`–`002`, matching `ticket progress` `total == 0` under `NP-CMD-TICKET-009`); `--descendants=some` selects non-deleted tickets with one or more non-deleted descendants (`total > 0`).
+    - Tickets belonging to a `parent_cycle` match both `--ancestors=some` and `--descendants=some`, and are excluded whenever either flag is `none`.
+2.  **Scoped Aggregation:** When `--ancestors` and/or `--descendants` are supplied, all aggregated counts (`total`, `open`, `deferred`, `closed`) and emitted label keys and values MUST reflect strictly the filtered subset of non-deleted tickets (omitting keys and values present only on excluded tickets). When both flags are omitted, `label list` MUST aggregate over all non-deleted tickets.
+3.  **Output (`nit`):** Write a JSON array of objects (`NP-NIT-012`) to `stdout` (`[]` when no labels are in use on the matching tickets), each containing at minimum `{"key": "<lowercase_ascii_key>", "values": [{"value": "<value>", "total": <int>, "open": <int>, "deferred": <int>, "closed": <int>}, ...]}`.
+4.  **Output (`nitpicking`):** Display every in-use label key and value on the matching tickets with its total, open, deferred, and closed ticket counts, or indicate that no labels matched when empty (`NP-NITPICKING-008`).
+
+| Condition | Category | Exit Code |
+| --- | --- | --- |
+| Invalid `--ancestors` or `--descendants` value (outside `none` or `some`), or duplicate occurrence of `--ancestors` or `--descendants` | `validation_error` | `2` |

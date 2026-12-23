@@ -202,6 +202,132 @@ func TestService_QueryList_FiltersAndOrdering(t *testing.T) {
 	})
 }
 
+func TestService_QueryList_HierarchyPresenceFilters(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		name        string
+		ancestors   []string
+		descendants []string
+		root        bool
+		parent      string
+		states      []string
+		wantIDs     []string
+	}{
+		{
+			name:      "ancestors none selects only absent parent (excludes dangling and cycle)",
+			ancestors: []string{"none"},
+			wantIDs:   []string{"APP-aaaaaa", "APP-bbbbbb", "APP-gggggg"},
+		},
+		{
+			name:    "root alias matches ancestors none identically",
+			root:    true,
+			wantIDs: []string{"APP-aaaaaa", "APP-bbbbbb", "APP-gggggg"},
+		},
+		{
+			name:      "ancestors some selects existing non-deleted parent and cycle (excludes dangling)",
+			ancestors: []string{"some"},
+			wantIDs:   []string{"APP-cccccc", "APP-dddddd", "APP-jjjjjj", "APP-kkkkkk"},
+		},
+		{
+			name:        "descendants none selects tickets with zero non-deleted descendants",
+			descendants: []string{"none"},
+			wantIDs:     []string{"APP-aaaaaa", "APP-dddddd", "APP-ffffff", "APP-gggggg", "APP-hhhhhh"},
+		},
+		{
+			name:        "descendants some selects tickets with non-deleted descendants including cycle",
+			descendants: []string{"some"},
+			wantIDs:     []string{"APP-bbbbbb", "APP-cccccc", "APP-jjjjjj", "APP-kkkkkk"},
+		},
+		{
+			name:        "standalone (ancestors none and descendants none)",
+			ancestors:   []string{"none"},
+			descendants: []string{"none"},
+			wantIDs:     []string{"APP-aaaaaa", "APP-gggggg"},
+		},
+		{
+			name:        "top-level container (ancestors none and descendants some)",
+			ancestors:   []string{"none"},
+			descendants: []string{"some"},
+			wantIDs:     []string{"APP-bbbbbb"},
+		},
+		{
+			name:        "nested childless (ancestors some and descendants none)",
+			ancestors:   []string{"some"},
+			descendants: []string{"none"},
+			wantIDs:     []string{"APP-dddddd"},
+		},
+		{
+			name:        "interior container and cycle (ancestors some and descendants some)",
+			ancestors:   []string{"some"},
+			descendants: []string{"some"},
+			wantIDs:     []string{"APP-cccccc", "APP-jjjjjj", "APP-kkkkkk"},
+		},
+		{
+			name:        "parent combined with redundant ancestors some and descendants none",
+			parent:      "APP-cccccc",
+			ancestors:   []string{"some"},
+			descendants: []string{"none"},
+			wantIDs:     []string{"APP-dddddd"},
+		},
+		{
+			name:        "composes under AND with state filter",
+			ancestors:   []string{"none"},
+			descendants: []string{"none"},
+			states:      []string{"deferred"},
+			wantIDs:     []string{"APP-gggggg"},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			// Given:
+			// APP-aaaaaa: standalone (open, no parent, no children)
+			// APP-bbbbbb: top-level container (no parent, child APP-cccccc)
+			// APP-cccccc: interior container (parent APP-bbbbbb, child APP-dddddd)
+			// APP-dddddd: nested childless (parent APP-cccccc, no children)
+			// APP-eeeeee: deleted ticket (parent of dangling APP-ffffff)
+			// APP-ffffff: dangling parent (deleted parent APP-eeeeee, no children)
+			// APP-gggggg: standalone deferred whose only former child APP-mmmmmm is deleted
+			// APP-hhhhhh: dangling parent (missing parent APP-zzzzzz, no children)
+			// APP-mmmmmm: deleted child of APP-gggggg
+			// APP-jjjjjj <-> APP-kkkkkk: 2-node parent_cycle
+			svc, _ := newSeededWorkspace(
+				t,
+				seedTicket{ID: "APP-aaaaaa", State: crdt.StateOpen},
+				seedTicket{ID: "APP-bbbbbb", State: crdt.StateOpen},
+				seedTicket{ID: "APP-cccccc", Parent: "APP-bbbbbb", State: crdt.StateOpen},
+				seedTicket{ID: "APP-dddddd", Parent: "APP-cccccc", State: crdt.StateOpen},
+				seedTicket{ID: "APP-eeeeee", Deleted: true},
+				seedTicket{ID: "APP-ffffff", Parent: "APP-eeeeee", State: crdt.StateOpen},
+				seedTicket{ID: "APP-gggggg", State: crdt.StateDeferred},
+				seedTicket{ID: "APP-hhhhhh", Parent: "APP-zzzzzz", State: crdt.StateOpen},
+				seedTicket{ID: "APP-mmmmmm", Parent: "APP-gggggg", Deleted: true},
+				seedTicket{ID: "APP-jjjjjj", Parent: "APP-kkkkkk", State: crdt.StateOpen},
+				seedTicket{ID: "APP-kkkkkk", Parent: "APP-jjjjjj", State: crdt.StateOpen},
+			)
+
+			// When
+			got, err := svc.QueryList(t.Context(), core.QueryListRequest{
+				Shared:      human(),
+				Ancestors:   tc.ancestors,
+				Descendants: tc.descendants,
+				Root:        tc.root,
+				Parent:      tc.parent,
+				States:      tc.states,
+				OrderBy:     []string{"ticket_id:asc"},
+			})
+			// Then
+			if err != nil {
+				t.Fatalf("QueryList failed: %v", err)
+			}
+			requireSame(t, "matched IDs", tc.wantIDs, ticketIDsOf(got))
+		})
+	}
+}
+
 func TestService_QueryList_ValidationErrors(t *testing.T) {
 	t.Parallel()
 
@@ -210,6 +336,19 @@ func TestService_QueryList_ValidationErrors(t *testing.T) {
 		req  core.QueryListRequest
 	}{
 		{"parent and root", core.QueryListRequest{Parent: "APP-aaaaaa", Root: true}},
+		{"parent and ancestors none", core.QueryListRequest{Parent: "APP-aaaaaa", Ancestors: []string{"none"}}},
+		{"root and ancestors none", core.QueryListRequest{Root: true, Ancestors: []string{"none"}}},
+		{"root and ancestors some", core.QueryListRequest{Root: true, Ancestors: []string{"some"}}},
+		{"invalid ancestors value", core.QueryListRequest{Ancestors: []string{"any"}}},
+		{"uppercase ancestors value", core.QueryListRequest{Ancestors: []string{"NONE"}}},
+		{"empty ancestors value", core.QueryListRequest{Ancestors: []string{""}}},
+		{"duplicate ancestors", core.QueryListRequest{Ancestors: []string{"none", "some"}}},
+		{"duplicate identical ancestors", core.QueryListRequest{Ancestors: []string{"none", "none"}}},
+		{"invalid descendants value", core.QueryListRequest{Descendants: []string{"all"}}},
+		{"uppercase descendants value", core.QueryListRequest{Descendants: []string{"Some"}}},
+		{"empty descendants value", core.QueryListRequest{Descendants: []string{""}}},
+		{"duplicate descendants", core.QueryListRequest{Descendants: []string{"none", "some"}}},
+		{"duplicate identical descendants", core.QueryListRequest{Descendants: []string{"some", "some"}}},
 		{"claimed and unclaimed", core.QueryListRequest{Claimed: true, Unclaimed: true}},
 		{"ready and not-ready", core.QueryListRequest{Ready: true, NotReady: true}},
 		{"invalid state", core.QueryListRequest{States: []string{"bogus"}}},
@@ -306,7 +445,11 @@ func TestService_QueryBlocked_DirectInheritedAndExclusions(t *testing.T) {
 		}
 
 		// When
-		got, err := svc.QueryBlocked(t.Context(), human(), []string{"scope:hit"}, []string{"ticket_id:asc"})
+		got, err := svc.QueryBlocked(t.Context(), core.QueryBlockedRequest{
+			Shared:  human(),
+			Labels:  []string{"scope:hit"},
+			OrderBy: []string{"ticket_id:asc"},
+		})
 		// Then
 		if err != nil {
 			t.Fatalf("QueryBlocked failed: %v", err)
@@ -343,7 +486,7 @@ func TestService_QueryBlocked_DirectInheritedAndExclusions(t *testing.T) {
 		}
 
 		// When
-		got, err := svc.QueryBlocked(t.Context(), human(), nil, nil)
+		got, err := svc.QueryBlocked(t.Context(), core.QueryBlockedRequest{Shared: human()})
 		// Then
 		if err != nil {
 			t.Fatalf("QueryBlocked failed: %v", err)
@@ -361,7 +504,7 @@ func TestService_QueryBlocked_DirectInheritedAndExclusions(t *testing.T) {
 		before := takeSnapshot(t, store)
 
 		// When
-		_, err := svc.QueryBlocked(t.Context(), human(), []string{"bad"}, nil)
+		_, err := svc.QueryBlocked(t.Context(), core.QueryBlockedRequest{Shared: human(), Labels: []string{"bad"}})
 
 		// Then
 		requireRefused(t, err, core.CategoryValidationError, before, takeSnapshot(t, store))
@@ -408,7 +551,11 @@ func TestService_QueryClosable_EligibilityAndExclusions(t *testing.T) {
 		)
 
 		// When
-		got, err := svc.QueryClosable(t.Context(), human(), []string{"area:ui"}, []string{"priority:asc", "ticket_id:asc"})
+		got, err := svc.QueryClosable(t.Context(), core.QueryClosableRequest{
+			Shared:  human(),
+			Labels:  []string{"area:ui"},
+			OrderBy: []string{"priority:asc", "ticket_id:asc"},
+		})
 		// Then
 		if err != nil {
 			t.Fatalf("QueryClosable failed: %v", err)
@@ -427,7 +574,7 @@ func TestService_QueryClosable_EligibilityAndExclusions(t *testing.T) {
 		)
 
 		// When
-		got, err := svc.QueryClosable(t.Context(), human(), nil, nil)
+		got, err := svc.QueryClosable(t.Context(), core.QueryClosableRequest{Shared: human()})
 		// Then
 		if err != nil {
 			t.Fatalf("QueryClosable failed: %v", err)
@@ -445,7 +592,7 @@ func TestService_QueryClosable_EligibilityAndExclusions(t *testing.T) {
 		before := takeSnapshot(t, store)
 
 		// When
-		_, err := svc.QueryClosable(t.Context(), human(), nil, []string{"badfield"})
+		_, err := svc.QueryClosable(t.Context(), core.QueryClosableRequest{Shared: human(), OrderBy: []string{"badfield"}})
 
 		// Then
 		requireRefused(t, err, core.CategoryValidationError, before, takeSnapshot(t, store))

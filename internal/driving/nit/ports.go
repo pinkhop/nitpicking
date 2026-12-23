@@ -9,7 +9,7 @@ import (
 
 // TicketService is the narrow driving-port interface for the 35 nit commands.
 type TicketService interface {
-	Ready(ctx context.Context, shared core.SharedOptions, labels, orderBy []string) ([]*core.TicketView, error)
+	Ready(ctx context.Context, req core.ReadyRequest) ([]*core.TicketView, error)
 
 	TicketCreate(ctx context.Context, req core.TicketCreateRequest) (core.TicketCreateResult, error)
 	TicketShow(ctx context.Context, shared core.SharedOptions, rawTicketID string) (*core.TicketView, error)
@@ -27,8 +27,8 @@ type TicketService interface {
 	ClaimRelease(ctx context.Context, shared core.SharedOptions, rawTicketID string, token core.OptionalToken) (string, error)
 
 	QueryList(ctx context.Context, req core.QueryListRequest) ([]*core.TicketView, error)
-	QueryBlocked(ctx context.Context, shared core.SharedOptions, labels, orderBy []string) ([]*core.TicketView, error)
-	QueryClosable(ctx context.Context, shared core.SharedOptions, labels, orderBy []string) ([]*core.TicketView, error)
+	QueryBlocked(ctx context.Context, req core.QueryBlockedRequest) ([]*core.TicketView, error)
+	QueryClosable(ctx context.Context, req core.QueryClosableRequest) ([]*core.TicketView, error)
 	QuerySearch(ctx context.Context, req core.QuerySearchRequest) ([]core.QuerySearchHit, error)
 	QueryTally(ctx context.Context, shared core.SharedOptions) (core.TallyResult, error)
 
@@ -41,7 +41,7 @@ type TicketService interface {
 	LabelSet(ctx context.Context, shared core.SharedOptions, rawLabel, rawTicketID string) (string, string, string, error)
 	LabelRemove(ctx context.Context, shared core.SharedOptions, rawKey, rawTicketID string) (string, string, error)
 	LabelPropagate(ctx context.Context, shared core.SharedOptions, rawKey, rawTicketID string) (core.LabelPropagateResult, error)
-	LabelList(ctx context.Context, shared core.SharedOptions) ([]core.LabelListGroup, error)
+	LabelList(ctx context.Context, req core.LabelListRequest) ([]core.LabelListGroup, error)
 
 	CommentAdd(ctx context.Context, shared core.SharedOptions, rawTicketID, body string) (core.CommentAddResult, error)
 	CommentShow(ctx context.Context, shared core.SharedOptions, rawCommentID string) (core.CommentMatch, error)

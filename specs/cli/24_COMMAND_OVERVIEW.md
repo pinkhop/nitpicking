@@ -5,7 +5,7 @@ The table below summarizes both bare root invocations and all 45 commands define
 | Command Group | Command | Availability | Summary |
 | --- | --- | --- | --- |
 | Root | `nitpicking` / `nit` | `nitpicking`, `nit` | Print operator (`nitpicking`) or plain-Markdown agent (`nit`) orientation and exit `0`. |
-| Ready Queue | `ready` | `nitpicking`, `nit` | List ready leaf tickets in default or caller-specified order (optional repeatable `--label`, `--order-by`). |
+| Ready Queue | `ready` | `nitpicking`, `nit` | List ready leaf tickets in default or caller-specified order (optional `--label`, `--parent`, `--ancestors`, `--priority`, `--created-by`, `--order-by`). |
 | Ticket | `ticket create` | `nitpicking`, `nit` | Create an `open` or `deferred` ticket with optional atomic `--claim`. |
 | Ticket | `ticket show` | `nitpicking`, `nit` | Show complete current ticket detail, readiness, non-secret claim metadata, relationships, and comment summaries (`<ticket_id>`). |
 | Ticket | `ticket update` | `nitpicking`, `nit` | Partially update ticket fields or `parent` (`<ticket_id>`) without requiring a claim. |
@@ -13,18 +13,18 @@ The table below summarizes both bare root invocations and all 45 commands define
 | Ticket | `ticket history` | `nitpicking`, `nit` | Show immutable operation-stamp audit history of durable mutations affecting a ticket (`<ticket_id>`). |
 | Ticket | `ticket progress` | `nitpicking`, `nit` | Show non-deleted descendant counts by state and `descendants_closed` status (`<ticket_id>`). |
 | State | `state close` | `nitpicking`, `nit` | Close an `open` or `deferred` ticket with a closing reason (`<ticket_id>`, optional `--claim-token`, `--retain-claim`, `--cascade`). |
-| State | `state close-completed` | `nitpicking` | Preview (`--dry-run`) or single-pass batch-close open parent tickets whose descendants are all closed (`--reason`). |
+| State | `state close-completed` | `nitpicking` | Preview (`--dry-run`) or single-pass batch-close open parent tickets whose descendants are all closed (optional `--reason`, `--label`, `--parent`, `--ancestors`, `--priority`, `--unclaimed`, `--created-by`, `--on-claimed`). |
 | State | `state defer` | `nitpicking`, `nit` | Transition an `open` ticket to `deferred` (`<ticket_id>`, optional `--claim-token`, `--retain-claim`, `--cascade`, `--on-claimed`). |
-| State | `state undefer` | `nitpicking`, `nit` | Transition a `deferred` ticket (`<ticket_id>`) or `--label` matches to `open` (optional `--claim-token`, `--retain-claim`, `--cascade`, `--on-claimed`). |
-| Claim | `claim list` | `nitpicking`, `nit` | List tickets holding active local claims with non-secret claim metadata (`claim_author`, `claimed_at`), omitting tokens (optional repeatable `--order-by`). |
-| Claim | `claim acquire` | `nitpicking`, `nit` | Acquire an exclusive local claim on a specific ticket (`<ticket_id>`) and return its one-time secret `claim_token`. |
-| Claim | `claim next` | `nitpicking`, `nit` | Atomically claim the first ready leaf ticket in default ticket order matching optional label filters. |
+| State | `state undefer` | `nitpicking`, `nit` | Transition a `deferred` ticket (`<ticket_id>`) or batch filter matches (`--label`, `--parent`, `--ancestors`, `--descendants`, `--priority`, `--unclaimed`, `--created-by`) to `open` (optional `--claim-token`, `--retain-claim`, `--cascade`, `--on-claimed`). |
+| Claim | `claim list` | `nitpicking`, `nit` | List tickets holding active local claims with non-secret claim metadata (`claim_author`, `claimed_at`), omitting tokens (optional `--state`, `--label`, `--priority`, `--parent`, `--ancestors`, `--descendants`, `--ready` / `--not-ready`, `--created-by`, `--order-by`). |
+| Claim | `claim acquire` | `nitpicking`, `nit` | Acquire an exclusive local claim on a specific ticket (`<ticket_id>`, optional guardrails `--label`, `--parent`, `--ancestors`, `--descendants`, `--state`, `--priority`, `--ready` / `--not-ready`, `--created-by`) and return its one-time secret `claim_token`. |
+| Claim | `claim next` | `nitpicking`, `nit` | Atomically claim the first ready leaf ticket in default ticket order matching optional filters (`--label`, `--parent`, `--ancestors`, `--priority`, `--created-by`). |
 | Claim | `claim release` | `nitpicking`, `nit` | Explicitly release an active local claim using `<ticket_id>` and `--claim-token`. |
 | Claim | `claim break` | `nitpicking` | Force-release a stuck local claim on a ticket without its `claim_token` (`<ticket_id>`). |
-| Query | `query list` | `nitpicking`, `nit` | List non-deleted tickets matching composable AND-semantics filters in default or caller-specified order (`--order-by`). |
-| Query | `query blocked` | `nitpicking`, `nit` | List open blocked tickets with direct and inherited unresolved blocker IDs in default or caller-specified order (`--order-by`). |
-| Query | `query closable` | `nitpicking`, `nit` | List open non-leaf tickets whose `reasons_not_ready` contains `descendants_closed` in default or caller-specified order (`--order-by`). |
-| Query | `query search` | `nitpicking`, `nit` | Search tickets across text fields and creating author (`<query>`, optionally `--include-comments`, `--state`, `--label`). |
+| Query | `query list` | `nitpicking`, `nit` | List non-deleted tickets matching composable AND-semantics filters (including `--ancestors` and `--descendants`) in default or caller-specified order (`--order-by`). |
+| Query | `query blocked` | `nitpicking`, `nit` | List open blocked tickets with direct and inherited unresolved blocker IDs in default or caller-specified order (optional `--label`, `--parent`, `--ancestors`, `--descendants`, `--priority`, `--claimed` / `--unclaimed`, `--created-by`, `--order-by`). |
+| Query | `query closable` | `nitpicking`, `nit` | List open non-leaf tickets whose `reasons_not_ready` contains `descendants_closed` in default or caller-specified order (optional `--label`, `--parent`, `--ancestors`, `--priority`, `--claimed` / `--unclaimed`, `--created-by`, `--order-by`). |
+| Query | `query search` | `nitpicking`, `nit` | Search tickets across text fields and creating author (`<query>`, optional `--include-comments`, `--state`, `--label`, `--priority`, `--parent`, `--ancestors`, `--descendants`, `--claimed` / `--unclaimed`, `--ready` / `--not-ready`, `--created-by`). |
 | Query | `query tally` | `nitpicking`, `nit` | Show workspace-wide ticket counts by state, readiness, claims, and `reasons_not_ready`. |
 | Relationships | `rel add` | `nitpicking`, `nit` | Add a `blocked_by`, `blocks`, or `related_to` relationship (`--source`, `--type`, `--target`). |
 | Relationships | `rel remove` | `nitpicking`, `nit` | Remove a `blocked_by`, `blocks`, or `related_to` relationship (`--source`, `--type`, `--target`). |
@@ -34,10 +34,10 @@ The table below summarizes both bare root invocations and all 45 commands define
 | Labels | `label set` | `nitpicking`, `nit` | Attach or replace a workspace-owned `key:value` label on a ticket (`<label>`, `--ticket`). |
 | Labels | `label remove` | `nitpicking`, `nit` | Remove a label key from a ticket ASCII case-insensitively (`<key>`, `--ticket`). |
 | Labels | `label propagate` | `nitpicking`, `nit` | Propagate a parent ticket's label down to descendants, overwriting differing values for that key (`<key>`, `--ticket`). |
-| Labels | `label list` | `nitpicking`, `nit` | Discover all in-use lowercase label keys and value usage counts (total and by state). |
+| Labels | `label list` | `nitpicking`, `nit` | Discover all in-use lowercase label keys and value usage counts (total and by state), optionally scoped by `--ancestors` and `--descendants`. |
 | Comments | `comment add` | `nitpicking`, `nit` | Append an immutable comment to any non-deleted ticket (`--ticket`). |
 | Comments | `comment show` | `nitpicking`, `nit` | Show a single comment and its owning ticket ID by comment ID (`<comment_id>`). |
-| Comments | `comment search` | `nitpicking`, `nit` | Search comment bodies and authors (`<query>`) scoped by ticket, comment author, label, parent, tree, or `related_to`. |
+| Comments | `comment search` | `nitpicking`, `nit` | Search comment bodies and authors (`<query>`) scoped by comment-specific flags (`--ticket`, `--comment-author`, `--tree`, `--related-to`) and ticket-level filters (`--label`, `--parent`, `--ancestors`, `--descendants`, `--state`, `--priority`, `--claimed` / `--unclaimed`, `--ready` / `--not-ready`, `--created-by`). |
 | Workspace | `workspace init` | `nitpicking` | Initialize a new `.np/` workspace with a permanent project prefix (`[<prefix>]`, `--prefix` / `NP_PREFIX`). |
 | Workspace | `workspace info` | `nitpicking`, `nit` | Show resolved `.np` path, permanent prefix, and replica ID. |
 | Workspace | `workspace doctor` | `nitpicking`, `nit` | Run read-only workspace health diagnostics and return findings. |

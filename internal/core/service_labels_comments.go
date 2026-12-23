@@ -27,6 +27,13 @@ type LabelValueStat struct {
 	Closed   int
 }
 
+// LabelListRequest holds inputs for label list (NP-CMD-LABEL-004).
+type LabelListRequest struct {
+	Shared      SharedOptions
+	Ancestors   []string
+	Descendants []string
+}
+
 // LabelListGroup holds all value stats for one lowercased label key.
 type LabelListGroup struct {
 	Key    string
@@ -46,16 +53,31 @@ type CommentMatch struct {
 	MatchedAuthor bool
 }
 
-// CommentSearchRequest holds inputs for comment search.
+// CommentSearchRequest holds inputs for comment search (NP-CMD-COMMENT-003).
 type CommentSearchRequest struct {
-	Shared        SharedOptions
-	Query         string
-	TicketID      string
-	CommentAuthor string
-	Labels        []string
-	Parent        string
-	Tree          string
-	RelatedTo     string
+	Shared           SharedOptions
+	Query            string
+	TicketID         string
+	TicketIDSet      bool
+	CommentAuthor    string
+	CommentAuthorSet bool
+	Labels           []string
+	Parent           string
+	ParentSet        bool
+	Ancestors        []string
+	Descendants      []string
+	States           []string
+	Priorities       []string
+	Claimed          bool
+	Unclaimed        bool
+	Ready            bool
+	NotReady         bool
+	CreatedBy        string
+	CreatedBySet     bool
+	Tree             string
+	TreeSet          bool
+	RelatedTo        string
+	RelatedToSet     bool
 }
 
 // LabelSet attaches or replaces a workspace-owned key:value label on a ticket (NP-CMD-LABEL-001).
@@ -204,12 +226,24 @@ func (s *Service) LabelPropagate(ctx context.Context, shared SharedOptions, rawK
 }
 
 // LabelList discovers all in-use lowercase label keys and value usage counts (NP-CMD-LABEL-004).
-func (s *Service) LabelList(ctx context.Context, shared SharedOptions) ([]LabelListGroup, error) {
+func (s *Service) LabelList(ctx context.Context, req LabelListRequest) ([]LabelListGroup, error) {
+	ancestors, err := ParseHierarchyPresence("ancestors", req.Ancestors)
+	if err != nil {
+		return nil, err
+	}
+	descendants, err := ParseHierarchyPresence("descendants", req.Descendants)
+	if err != nil {
+		return nil, err
+	}
+
 	var out []LabelListGroup
-	err := s.openRead(ctx, shared, nil, func(_ WorkspaceInfo, rm ReadModel, _ WorkspaceReader) error {
+	err = s.openRead(ctx, req.Shared, nil, func(_ WorkspaceInfo, rm ReadModel, _ WorkspaceReader) error {
 		byKey := make(map[string]map[string]*LabelValueStat)
 		for _, tid := range rm.OrderedIDs {
 			tv := rm.Tickets[tid]
+			if !MatchesHierarchyPresence(tv, rm, ancestors, descendants) {
+				continue
+			}
 			for k, v := range tv.Labels {
 				kl := crdt.ASCIILower(k)
 				vals := byKey[kl]
@@ -337,20 +371,35 @@ func (s *Service) CommentSearch(ctx context.Context, req CommentSearchRequest) (
 		return nil, err
 	}
 	var authorLower string
-	if req.CommentAuthor != "" {
+	if req.CommentAuthorSet || req.CommentAuthor != "" {
 		if err := crdt.ValidateAuthor(req.CommentAuthor); err != nil {
 			return nil, NewError(CategoryValidationError, "invalid_value", "Invalid --comment-author", err.Error())
 		}
 		authorLower = crdt.ASCIILower(req.CommentAuthor)
 	}
-	filters, err := parseLabelFilters(req.Labels)
+
+	compiled, err := CompileTicketFilter(TicketFilter{
+		States:       req.States,
+		Labels:       req.Labels,
+		Priorities:   req.Priorities,
+		Parent:       req.Parent,
+		ParentSet:    req.ParentSet,
+		Ancestors:    req.Ancestors,
+		Descendants:  req.Descendants,
+		Claimed:      req.Claimed,
+		Unclaimed:    req.Unclaimed,
+		Ready:        req.Ready,
+		NotReady:     req.NotReady,
+		CreatedBy:    req.CreatedBy,
+		CreatedBySet: req.CreatedBySet,
+	})
 	if err != nil {
 		return nil, err
 	}
 
-	var idPrefixes []string
-	var ticketFilter, parentFilter, treeFilter, relFilter string
-	if req.TicketID != "" {
+	idPrefixes := compiled.IDPrefixes()
+	var ticketFilter, treeFilter, relFilter string
+	if req.TicketIDSet || req.TicketID != "" {
 		p, norm, err := ParseTicketID(req.TicketID)
 		if err != nil {
 			return nil, err
@@ -358,15 +407,7 @@ func (s *Service) CommentSearch(ctx context.Context, req CommentSearchRequest) (
 		idPrefixes = append(idPrefixes, p)
 		ticketFilter = norm
 	}
-	if req.Parent != "" {
-		p, norm, err := ParseTicketID(req.Parent)
-		if err != nil {
-			return nil, err
-		}
-		idPrefixes = append(idPrefixes, p)
-		parentFilter = norm
-	}
-	if req.Tree != "" {
+	if req.TreeSet || req.Tree != "" {
 		p, norm, err := ParseTicketID(req.Tree)
 		if err != nil {
 			return nil, err
@@ -374,7 +415,7 @@ func (s *Service) CommentSearch(ctx context.Context, req CommentSearchRequest) (
 		idPrefixes = append(idPrefixes, p)
 		treeFilter = norm
 	}
-	if req.RelatedTo != "" {
+	if req.RelatedToSet || req.RelatedTo != "" {
 		p, norm, err := ParseTicketID(req.RelatedTo)
 		if err != nil {
 			return nil, err
@@ -385,11 +426,11 @@ func (s *Service) CommentSearch(ctx context.Context, req CommentSearchRequest) (
 
 	var matches []CommentMatch
 	err = s.openRead(ctx, req.Shared, idPrefixes, func(_ WorkspaceInfo, rm ReadModel, r WorkspaceReader) error {
+		if err := compiled.ValidateAgainstReadModel(rm); err != nil {
+			return err
+		}
 		if ticketFilter != "" && rm.Tickets[ticketFilter] == nil {
 			return ticketNotFoundErr(ticketFilter)
-		}
-		if parentFilter != "" && rm.Tickets[parentFilter] == nil {
-			return ticketNotFoundErr(parentFilter)
 		}
 		var treeSet map[string]bool
 		if treeFilter != "" {
@@ -431,16 +472,13 @@ func (s *Service) CommentSearch(ctx context.Context, req CommentSearchRequest) (
 			if ticketFilter != "" && tid != ticketFilter {
 				continue
 			}
-			if parentFilter != "" && (tv.Parent == nil || *tv.Parent != parentFilter) {
-				continue
-			}
 			if treeSet != nil && !treeSet[tid] {
 				continue
 			}
 			if relSet != nil && !relSet[tid] {
 				continue
 			}
-			if !matchesLabelFilters(tv, filters) {
+			if !compiled.Matches(tv, rm) {
 				continue
 			}
 			for _, c := range tv.Comments {

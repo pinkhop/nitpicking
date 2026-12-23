@@ -8,20 +8,38 @@ import (
 	"github.com/pinkhop/nitpicking/internal/crdt"
 )
 
-// ClaimListRequest holds inputs for claim list.
+// ClaimListRequest holds inputs for claim list (NP-CMD-CLAIM-001).
 type ClaimListRequest struct {
-	Shared     SharedOptions
-	States     []string
-	Labels     []string
-	Priorities []string
-	OrderBy    []string
+	Shared       SharedOptions
+	States       []string
+	Labels       []string
+	Priorities   []string
+	Parent       string
+	ParentSet    bool
+	Ancestors    []string
+	Descendants  []string
+	Ready        bool
+	NotReady     bool
+	CreatedBy    string
+	CreatedBySet bool
+	OrderBy      []string
 }
 
-// ClaimAcquireRequest holds inputs for claim acquire.
+// ClaimAcquireRequest holds inputs for claim acquire (NP-CMD-CLAIM-002).
 type ClaimAcquireRequest struct {
-	Shared   SharedOptions
-	TicketID string
-	Labels   []string
+	Shared       SharedOptions
+	TicketID     string
+	States       []string
+	Labels       []string
+	Priorities   []string
+	Parent       string
+	ParentSet    bool
+	Ancestors    []string
+	Descendants  []string
+	Ready        bool
+	NotReady     bool
+	CreatedBy    string
+	CreatedBySet bool
 }
 
 // ClaimReceipt is returned by claim acquire and claim next (contains one-time secret ClaimToken).
@@ -32,10 +50,16 @@ type ClaimReceipt struct {
 	ClaimedAtMS int64
 }
 
-// ClaimNextRequest holds inputs for claim next.
+// ClaimNextRequest holds inputs for claim next (NP-CMD-CLAIM-003).
 type ClaimNextRequest struct {
-	Shared SharedOptions
-	Labels []string
+	Shared       SharedOptions
+	Labels       []string
+	Parent       string
+	ParentSet    bool
+	Ancestors    []string
+	Priorities   []string
+	CreatedBy    string
+	CreatedBySet bool
 }
 
 // ClaimBreakResult is returned by nitpicking claim break.
@@ -48,15 +72,19 @@ type ClaimBreakResult struct {
 
 // ClaimList lists active local claims without exposing tokens (NP-CMD-CLAIM-001).
 func (s *Service) ClaimList(ctx context.Context, req ClaimListRequest) ([]*TicketView, error) {
-	states, err := parseStateSet(req.States)
-	if err != nil {
-		return nil, err
-	}
-	filters, err := parseLabelFilters(req.Labels)
-	if err != nil {
-		return nil, err
-	}
-	priorities, err := parsePrioritySet(req.Priorities)
+	filter, err := CompileTicketFilter(TicketFilter{
+		States:       req.States,
+		Labels:       req.Labels,
+		Priorities:   req.Priorities,
+		Parent:       req.Parent,
+		ParentSet:    req.ParentSet,
+		Ancestors:    req.Ancestors,
+		Descendants:  req.Descendants,
+		Ready:        req.Ready,
+		NotReady:     req.NotReady,
+		CreatedBy:    req.CreatedBy,
+		CreatedBySet: req.CreatedBySet,
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -66,19 +94,13 @@ func (s *Service) ClaimList(ctx context.Context, req ClaimListRequest) ([]*Ticke
 	}
 
 	var out []*TicketView
-	err = s.openRead(ctx, req.Shared, nil, func(_ WorkspaceInfo, rm ReadModel, _ WorkspaceReader) error {
+	err = s.openRead(ctx, req.Shared, filter.IDPrefixes(), func(_ WorkspaceInfo, rm ReadModel, _ WorkspaceReader) error {
+		if err := filter.ValidateAgainstReadModel(rm); err != nil {
+			return err
+		}
 		for _, tid := range rm.OrderedIDs {
 			tv := rm.Tickets[tid]
-			if !tv.Claimed {
-				continue
-			}
-			if len(states) > 0 && !states[tv.State] {
-				continue
-			}
-			if len(priorities) > 0 && !priorities[tv.Priority] {
-				continue
-			}
-			if !matchesLabelFilters(tv, filters) {
+			if !tv.Claimed || !filter.Matches(tv, rm) {
 				continue
 			}
 			out = append(out, tv)
@@ -99,20 +121,37 @@ func (s *Service) ClaimAcquire(ctx context.Context, req ClaimAcquireRequest) (Cl
 	if err != nil {
 		return ClaimReceipt{}, err
 	}
-	filters, err := parseLabelFilters(req.Labels)
+	filter, err := CompileTicketFilter(TicketFilter{
+		States:       req.States,
+		Labels:       req.Labels,
+		Priorities:   req.Priorities,
+		Parent:       req.Parent,
+		ParentSet:    req.ParentSet,
+		Ancestors:    req.Ancestors,
+		Descendants:  req.Descendants,
+		Ready:        req.Ready,
+		NotReady:     req.NotReady,
+		CreatedBy:    req.CreatedBy,
+		CreatedBySet: req.CreatedBySet,
+	})
 	if err != nil {
 		return ClaimReceipt{}, err
 	}
 
+	prefixes := append([]string{pref}, filter.IDPrefixes()...)
+
 	var res ClaimReceipt
-	err = s.openWrite(ctx, req.Shared, []string{pref}, func(_ WorkspaceInfo, rm ReadModel, claims map[string]ClaimRecord, w WorkspaceWriter) error {
+	err = s.openWrite(ctx, req.Shared, prefixes, func(_ WorkspaceInfo, rm ReadModel, claims map[string]ClaimRecord, w WorkspaceWriter) error {
 		tv, ok := rm.Tickets[tid]
 		if !ok {
 			return ticketNotFoundErr(tid)
 		}
-		if !matchesLabelFilters(tv, filters) {
-			return NewError(CategoryValidationError, "label_mismatch", "Ticket does not match label filter",
-				fmt.Sprintf("ticket %s does not match all supplied --label filters", tid))
+		if err := filter.ValidateAgainstReadModel(rm); err != nil {
+			return err
+		}
+		if !filter.Matches(tv, rm) {
+			return NewError(CategoryValidationError, "guardrail_mismatch", "Ticket does not match guardrail filters",
+				fmt.Sprintf("ticket %s does not match all supplied guardrail filters", tid))
 		}
 		if existing, claimed := claims[tid]; claimed {
 			cErr := NewError(CategoryClaimConflict, "already_claimed", "Ticket already claimed",
@@ -156,17 +195,28 @@ func (s *Service) ClaimNext(ctx context.Context, req ClaimNextRequest) (ClaimRec
 	if err != nil {
 		return ClaimReceipt{}, err
 	}
-	filters, err := parseLabelFilters(req.Labels)
+	filter, err := CompileTicketFilter(TicketFilter{
+		Labels:       req.Labels,
+		Parent:       req.Parent,
+		ParentSet:    req.ParentSet,
+		Ancestors:    req.Ancestors,
+		Priorities:   req.Priorities,
+		CreatedBy:    req.CreatedBy,
+		CreatedBySet: req.CreatedBySet,
+	})
 	if err != nil {
 		return ClaimReceipt{}, err
 	}
 
 	var res ClaimReceipt
-	err = s.openWrite(ctx, req.Shared, nil, func(_ WorkspaceInfo, rm ReadModel, _ map[string]ClaimRecord, w WorkspaceWriter) error {
+	err = s.openWrite(ctx, req.Shared, filter.IDPrefixes(), func(_ WorkspaceInfo, rm ReadModel, _ map[string]ClaimRecord, w WorkspaceWriter) error {
+		if err := filter.ValidateAgainstReadModel(rm); err != nil {
+			return err
+		}
 		var candidates []*TicketView
 		for _, tid := range rm.OrderedIDs {
 			tv := rm.Tickets[tid]
-			if tv.Ready && matchesLabelFilters(tv, filters) {
+			if tv.Ready && filter.Matches(tv, rm) {
 				candidates = append(candidates, tv)
 			}
 		}

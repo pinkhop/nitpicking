@@ -322,7 +322,67 @@ func (s *stubService) BundleCompare(_ context.Context, sh core.SharedOptions, in
 	return s.bundleCompareRes, s.err
 }
 
+func noTTYOpener(t *testing.T) nitpicking.TerminalOpener {
+	t.Helper()
+	return func() (io.Reader, io.Writer, func() error, error) {
+		return nil, nil, nil, errors.New("no controlling terminal")
+	}
+}
+
+type autoConfirmTTY struct {
+	replyTransform func(displayCode string) string
+	promptBuf      bytes.Buffer
+	reader         *bytes.Reader
+	opened         bool
+}
+
+func (a *autoConfirmTTY) Write(p []byte) (int, error) {
+	n, err := a.promptBuf.Write(p)
+	if a.reader == nil {
+		if idx := strings.Index(a.promptBuf.String(), "Type "); idx >= 0 {
+			rest := a.promptBuf.String()[idx+len("Type "):]
+			if code, _, ok := strings.Cut(rest, " "); ok {
+				reply := code + "\n"
+				if a.replyTransform != nil {
+					reply = a.replyTransform(code)
+				}
+				a.reader = bytes.NewReader([]byte(reply))
+			}
+		}
+	}
+	return n, err
+}
+
+func (a *autoConfirmTTY) Read(p []byte) (int, error) {
+	if a.reader == nil {
+		return 0, io.EOF
+	}
+	return a.reader.Read(p)
+}
+
+func (a *autoConfirmTTY) opener() nitpicking.TerminalOpener {
+	return func() (io.Reader, io.Writer, func() error, error) {
+		a.opened = true
+		return a, a, func() error { return nil }, nil
+	}
+}
+
 func runNP(t *testing.T, svc nitpicking.Service, env shared.EnvLookup, args ...string) (int, string, string) {
+	t.Helper()
+	return runNPWithOpener(t, svc, env, noTTYOpener(t), args...)
+}
+
+func runNPConfirmed(t *testing.T, svc nitpicking.Service, env shared.EnvLookup, args ...string) (int, string, string) {
+	t.Helper()
+	tty := &autoConfirmTTY{}
+	code, out, errOut := runNPWithOpener(t, svc, env, tty.opener(), args...)
+	if !tty.opened {
+		t.Fatalf("expected %v to prompt controlling terminal", args)
+	}
+	return code, out, errOut
+}
+
+func runNPWithOpener(t *testing.T, svc nitpicking.Service, env shared.EnvLookup, opener nitpicking.TerminalOpener, args ...string) (int, string, string) {
 	t.Helper()
 	if env == nil {
 		env = func(k string) string {
@@ -339,7 +399,7 @@ func runNP(t *testing.T, svc nitpicking.Service, env shared.EnvLookup, args ...s
 		Stderr: &errBuf,
 	}
 	now := fixedClock{time.Date(2026, 12, 15, 12, 0, 0, 0, time.UTC)}
-	code := nitpicking.Run(t.Context(), svc, now, cryptoRNG{}, streams, env, "/work", append([]string{"nitpicking"}, args...))
+	code := nitpicking.RunWithTerminalOpener(t.Context(), svc, now, cryptoRNG{}, streams, env, "/work", append([]string{"nitpicking"}, args...), opener)
 	return code, outBuf.String(), errBuf.String()
 }
 
@@ -504,7 +564,7 @@ func TestNitpicking_All45LeafCommands_Wiring(t *testing.T) {
 		}}
 
 		// When
-		code, out, errOut := runNP(t, stub, nil, "ticket", "delete", "APP-aaaaaa", "--children", "detach", "--claim-token", "tok", "--author", "alice")
+		code, out, errOut := runNPConfirmed(t, stub, nil, "ticket", "delete", "APP-aaaaaa", "--children", "detach", "--claim-token", "tok", "--author", "alice")
 
 		// Then
 		if code != 0 || errOut != "" || stub.calledMethod != "TicketDelete" || !strings.Contains(out, "APP-aaaaaa") {
@@ -740,8 +800,8 @@ func TestNitpicking_All45LeafCommands_Wiring(t *testing.T) {
 		stubUnclaimed := &stubService{claimBreakRes: core.ClaimBreakResult{TicketID: "APP-aaaaaa", WasClaimed: false}}
 
 		// When
-		code1, out1, err1 := runNP(t, stubClaimed, nil, "claim", "break", "APP-aaaaaa")
-		code2, out2, err2 := runNP(t, stubUnclaimed, nil, "claim", "break", "APP-aaaaaa")
+		code1, out1, err1 := runNPConfirmed(t, stubClaimed, nil, "claim", "break", "APP-aaaaaa")
+		code2, out2, err2 := runNPConfirmed(t, stubUnclaimed, nil, "claim", "break", "APP-aaaaaa")
 
 		// Then
 		if code1 != 0 || err1 != "" || !strings.Contains(out1, "Claim broken") {
@@ -1057,8 +1117,8 @@ func TestNitpicking_All45LeafCommands_Wiring(t *testing.T) {
 		stubFlag := &stubService{workspaceInfo: core.WorkspaceInfo{Path: "/work/.np", Prefix: "FLAG", ReplicaID: "rep-1"}}
 
 		// When
-		code1, _, err1 := runNP(t, stubPos, nil, "workspace", "init", "APP")
-		code2, _, err2 := runNP(t, stubFlag, nil, "workspace", "init", "--prefix", "FLAG")
+		code1, _, err1 := runNPConfirmed(t, stubPos, nil, "workspace", "init", "APP")
+		code2, _, err2 := runNPConfirmed(t, stubFlag, nil, "workspace", "init", "--prefix", "FLAG")
 
 		// Then
 		if code1 != 0 || err1 != "" || stubPos.posPrefix != "APP" {
@@ -1121,7 +1181,7 @@ func TestNitpicking_All45LeafCommands_Wiring(t *testing.T) {
 		stub := &stubService{workspaceInfo: core.WorkspaceInfo{Path: "/work/.np", Prefix: "APP", ReplicaID: "rep-2"}}
 
 		// When
-		code, _, errOut := runNP(t, stub, nil, "workspace", "reset")
+		code, _, errOut := runNPConfirmed(t, stub, nil, "workspace", "reset")
 
 		// Then
 		if code != 0 || errOut != "" || stub.calledMethod != "WorkspaceReset" {
@@ -1156,7 +1216,7 @@ func TestNitpicking_All45LeafCommands_Wiring(t *testing.T) {
 		stub := &stubService{bundleRestoreRes: core.BundleRestoreResult{WorkspacePath: "/work/.np", Prefix: "APP"}}
 
 		// When
-		code, _, errOut := runNP(t, stub, nil, "bundle", "restore", "in.npb", "--tolerance-seconds", "120")
+		code, _, errOut := runNPConfirmed(t, stub, nil, "bundle", "restore", "in.npb", "--tolerance-seconds", "120")
 
 		// Then
 		if code != 0 || errOut != "" || stub.calledMethod != "BundleRestore" || stub.inputPath != "in.npb" || stub.toleranceSec != 120 {
@@ -1353,7 +1413,7 @@ func TestNitpicking_OrientationHelpFlagConflictsAndExitCodes(t *testing.T) {
 				}}
 
 				// When
-				code, out, errOut := runNP(t, stub, nil, "workspace", "init", "APP")
+				code, out, errOut := runNPConfirmed(t, stub, nil, "workspace", "init", "APP")
 
 				// Then
 				if code != tc.wantCode || out != "" || !strings.Contains(errOut, "error["+tc.cat.String()+"]:") {

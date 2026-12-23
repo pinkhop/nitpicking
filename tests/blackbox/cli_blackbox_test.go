@@ -1,4 +1,4 @@
-//go:build blackbox
+//go:build blackbox && !windows
 
 package blackbox_test
 
@@ -14,40 +14,6 @@ import (
 	"testing"
 )
 
-func binPath(t *testing.T, name string) string {
-	t.Helper()
-	abs, err := filepath.Abs(filepath.Join("..", "..", "dist", name))
-	if err != nil {
-		t.Fatalf("resolve %s: %v", name, err)
-	}
-	if _, err := os.Stat(abs); err != nil {
-		t.Fatalf("binary %s missing (run build first): %v", abs, err)
-	}
-	return abs
-}
-
-func runCLI(t *testing.T, bin, cwd, stdin string, args ...string) (code int, stdout, stderr string) {
-	t.Helper()
-	cmd := exec.CommandContext(t.Context(), bin, args...) // #nosec G204 -- test invokes built dist binaries
-	cmd.Dir = cwd
-	if stdin != "" {
-		cmd.Stdin = strings.NewReader(stdin)
-	}
-	var outBuf, errBuf bytes.Buffer
-	cmd.Stdout = &outBuf
-	cmd.Stderr = &errBuf
-	err := cmd.Run()
-	if err != nil {
-		var ee *exec.ExitError
-		if errors.As(err, &ee) {
-			code = ee.ExitCode()
-		} else {
-			t.Fatalf("exec %s %v: %v", bin, args, err)
-		}
-	}
-	return code, outBuf.String(), errBuf.String()
-}
-
 func TestBlackbox_EndToEndWorkflow_AndBundles(t *testing.T) {
 	nitpickingBin := binPath(t, "nitpicking")
 	nitBin := binPath(t, "nit")
@@ -56,11 +22,11 @@ func TestBlackbox_EndToEndWorkflow_AndBundles(t *testing.T) {
 	dirB := t.TempDir()
 
 	// 1. workspace init + already_exists (exit 7)
-	code, out, errOut := runCLI(t, nitpickingBin, dirA, "", "workspace", "init", "APP")
+	code, out, errOut := runCLIConfirmed(t, nitpickingBin, dirA, "", "workspace", "init", "APP")
 	if code != 0 || !strings.Contains(out, "APP") {
 		t.Fatalf("init failed: code=%d out=%q err=%q", code, out, errOut)
 	}
-	code, _, _ = runCLI(t, nitpickingBin, dirA, "", "workspace", "init", "APP")
+	code, _, _ = runCLIConfirmed(t, nitpickingBin, dirA, "", "workspace", "init", "APP")
 	if code != 7 {
 		t.Fatalf("expected exit 7 on duplicate init, got %d", code)
 	}
@@ -138,11 +104,11 @@ func TestBlackbox_EndToEndWorkflow_AndBundles(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("bundle create: code=%d err=%q", code, errOut)
 	}
-	code, _, errOut = runCLI(t, nitpickingBin, dirB, "", "workspace", "init", "APP")
+	code, _, errOut = runCLIConfirmed(t, nitpickingBin, dirB, "", "workspace", "init", "APP")
 	if code != 0 {
 		t.Fatalf("init dirB: code=%d err=%q", code, errOut)
 	}
-	code, _, errOut = runCLI(t, nitpickingBin, dirB, "", "bundle", "restore", bundlePath)
+	code, _, errOut = runCLIConfirmed(t, nitpickingBin, dirB, "", "bundle", "restore", bundlePath)
 	if code != 0 {
 		t.Fatalf("bundle restore: code=%d err=%q", code, errOut)
 	}
@@ -170,7 +136,7 @@ func TestBlackbox_ConcurrentClaimAcquire_OnlyOneWinner(t *testing.T) {
 	nitBin := binPath(t, "nit")
 	dir := t.TempDir()
 
-	if code, _, errOut := runCLI(t, nitpickingBin, dir, "", "workspace", "init", "APP"); code != 0 {
+	if code, _, errOut := runCLIConfirmed(t, nitpickingBin, dir, "", "workspace", "init", "APP"); code != 0 {
 		t.Fatalf("init: %d %s", code, errOut)
 	}
 	code, out, errOut := runCLI(t, nitBin, dir, `{"title":"Contended"}`, "ticket", "create", "--author", "seed")
@@ -263,7 +229,7 @@ func TestBlackbox_BundleMergeConflictAndSearchIndexFix(t *testing.T) {
 	dirA := t.TempDir()
 	dirB := t.TempDir()
 
-	if code, _, errOut := runCLI(t, nitpickingBin, dirA, "", "workspace", "init", "APP"); code != 0 {
+	if code, _, errOut := runCLIConfirmed(t, nitpickingBin, dirA, "", "workspace", "init", "APP"); code != 0 {
 		t.Fatalf("init A: %d %s", code, errOut)
 	}
 	code, out, errOut := runCLI(t, nitBin, dirA, `{"title":"Base"}`, "ticket", "create", "--author", "alice")
@@ -283,10 +249,10 @@ func TestBlackbox_BundleMergeConflictAndSearchIndexFix(t *testing.T) {
 	if code, _, errOut := runCLI(t, nitpickingBin, dirA, "", "bundle", "create", baseBundle); code != 0 {
 		t.Fatalf("bundle create base: %d %s", code, errOut)
 	}
-	if code, _, errOut := runCLI(t, nitpickingBin, dirB, "", "workspace", "init", "APP"); code != 0 {
+	if code, _, errOut := runCLIConfirmed(t, nitpickingBin, dirB, "", "workspace", "init", "APP"); code != 0 {
 		t.Fatalf("init B: %d %s", code, errOut)
 	}
-	if code, _, errOut := runCLI(t, nitpickingBin, dirB, "", "bundle", "restore", baseBundle); code != 0 {
+	if code, _, errOut := runCLIConfirmed(t, nitpickingBin, dirB, "", "bundle", "restore", baseBundle); code != 0 {
 		t.Fatalf("restore B: %d %s", code, errOut)
 	}
 
@@ -304,17 +270,17 @@ func TestBlackbox_BundleMergeConflictAndSearchIndexFix(t *testing.T) {
 	}
 
 	// Merge dry-run and commit on A
-	code, out, errOut = runCLI(t, nitpickingBin, dirA, "", "bundle", "merge", bundleB, "--dry-run")
+	code, out, errOut = runCLIWithoutTTY(t, nitpickingBin, dirA, "", "bundle", "merge", bundleB, "--dry-run")
 	if code != 0 || !strings.Contains(out, "concurrent_field_write") || !strings.Contains(out, "[DRY RUN]") {
 		t.Fatalf("merge dry-run: code=%d out=%q err=%q", code, out, errOut)
 	}
-	code, out, errOut = runCLI(t, nitpickingBin, dirA, "", "bundle", "merge", bundleB)
+	code, out, errOut = runCLIConfirmed(t, nitpickingBin, dirA, "", "bundle", "merge", bundleB)
 	if code != 0 || !strings.Contains(out, "[MERGED]") {
 		t.Fatalf("merge commit: code=%d out=%q err=%q", code, out, errOut)
 	}
 
 	// nitpicking workspace fix search_index
-	code, out, errOut = runCLI(t, nitpickingBin, dirA, "", "workspace", "fix", "search_index", "--author", "alice")
+	code, out, errOut = runCLIConfirmed(t, nitpickingBin, dirA, "", "workspace", "fix", "search_index", "--author", "alice")
 	if code != 0 || !strings.Contains(out, "Rebuilt FTS5") {
 		t.Fatalf("fix search_index: code=%d out=%q err=%q", code, out, errOut)
 	}
@@ -325,7 +291,7 @@ func TestBlackbox_BrokenStdoutPipePostCommit(t *testing.T) {
 	nitBin := binPath(t, "nit")
 	dir := t.TempDir()
 
-	if code, _, errOut := runCLI(t, nitpickingBin, dir, "", "workspace", "init", "APP"); code != 0 {
+	if code, _, errOut := runCLIConfirmed(t, nitpickingBin, dir, "", "workspace", "init", "APP"); code != 0 {
 		t.Fatalf("init: %d %s", code, errOut)
 	}
 
@@ -393,10 +359,10 @@ func TestBlackbox_ExitCodes_AllSpecifiedCodes(t *testing.T) {
 	dir := t.TempDir()
 
 	// Exit 0 & Exit 7 (already_exists) on nitpicking workspace init
-	if code, _, errOut := runCLI(t, nitpickingBin, dir, "", "workspace", "init", "APP"); code != 0 {
+	if code, _, errOut := runCLIConfirmed(t, nitpickingBin, dir, "", "workspace", "init", "APP"); code != 0 {
 		t.Fatalf("init: code=%d err=%q", code, errOut)
 	}
-	if code, out, errOut := runCLI(t, nitpickingBin, dir, "", "workspace", "init", "APP"); code != 7 || out != "" || errOut == "" {
+	if code, out, errOut := runCLIConfirmed(t, nitpickingBin, dir, "", "workspace", "init", "APP"); code != 7 || out != "" || errOut == "" {
 		t.Fatalf("expected exit 7, got code=%d out=%q err=%q", code, out, errOut)
 	}
 
@@ -427,7 +393,7 @@ func TestBlackbox_ExitCodes_AllSpecifiedCodes(t *testing.T) {
 	// Exit 2 (validation_error)
 	code, out, errOut = runCLI(t, nitBin, dir, "   ", "ticket", "create", "--author", "agent-1")
 	assertBlackboxNitError(t, code, out, errOut, 2, "validation_error")
-	code, out, errOut = runCLI(t, nitpickingBin, dir, "", "ticket", "delete", "APP-000000", "--children", "bogus", "--author", "alice")
+	code, out, errOut = runCLIWithoutTTY(t, nitpickingBin, dir, "", "ticket", "delete", "APP-000000", "--children", "bogus", "--author", "alice")
 	if code != 2 || out != "" || errOut == "" {
 		t.Fatalf("nitpicking exit 2: code=%d out=%q err=%q", code, out, errOut)
 	}
@@ -454,7 +420,7 @@ func TestBlackbox_ExitCodes_AllSpecifiedCodes(t *testing.T) {
 
 	// Exit 1 (storage_error) via corrupted replica.npdb
 	corruptDir := t.TempDir()
-	if code, _, errOut := runCLI(t, nitpickingBin, corruptDir, "", "workspace", "init", "APP"); code != 0 {
+	if code, _, errOut := runCLIConfirmed(t, nitpickingBin, corruptDir, "", "workspace", "init", "APP"); code != 0 {
 		t.Fatalf("init corruptDir: %d %s", code, errOut)
 	}
 	if err := os.WriteFile(filepath.Join(corruptDir, ".np", "replica.npdb"), []byte("not-sqlite"), 0o600); err != nil {
@@ -473,7 +439,7 @@ func TestBlackbox_Nit_StdinAndCommandWiring(t *testing.T) {
 	nitBin := binPath(t, "nit")
 	dir := t.TempDir()
 
-	if code, _, errOut := runCLI(t, nitpickingBin, dir, "", "workspace", "init", "APP"); code != 0 {
+	if code, _, errOut := runCLIConfirmed(t, nitpickingBin, dir, "", "workspace", "init", "APP"); code != 0 {
 		t.Fatalf("init: %d %s", code, errOut)
 	}
 
@@ -606,7 +572,7 @@ func TestBlackbox_Nitpicking_AdminCommandWiring(t *testing.T) {
 	nitpickingBin := binPath(t, "nitpicking")
 	dir := t.TempDir()
 
-	if code, _, errOut := runCLI(t, nitpickingBin, dir, "", "workspace", "init", "APP"); code != 0 {
+	if code, _, errOut := runCLIConfirmed(t, nitpickingBin, dir, "", "workspace", "init", "APP"); code != 0 {
 		t.Fatalf("init: %d %s", code, errOut)
 	}
 
@@ -631,21 +597,21 @@ func TestBlackbox_Nitpicking_AdminCommandWiring(t *testing.T) {
 	childID := strings.SplitN(strings.TrimSpace(childListOut), "\t", 2)[0]
 
 	// claim break on child, then close child, then close-completed
-	if code, out, errOut := runCLI(t, nitpickingBin, dir, "", "claim", "break", childID); code != 0 || !strings.Contains(out, childID) {
+	if code, out, errOut := runCLIConfirmed(t, nitpickingBin, dir, "", "claim", "break", childID); code != 0 || !strings.Contains(out, childID) {
 		t.Fatalf("claim break: %d out=%q err=%q", code, out, errOut)
 	}
 	if code, _, errOut := runCLI(t, nitpickingBin, dir, "", "state", "close", childID, "--reason", "done", "--author", "alice"); code != 0 {
 		t.Fatalf("close child: %d %s", code, errOut)
 	}
-	if code, _, errOut := runCLI(t, nitpickingBin, dir, "", "state", "close-completed", "--reason", "children done", "--dry-run", "--author", "alice"); code != 0 {
+	if code, _, errOut := runCLIWithoutTTY(t, nitpickingBin, dir, "", "state", "close-completed", "--reason", "children done", "--dry-run", "--author", "alice"); code != 0 {
 		t.Fatalf("close-completed dry-run: %d %s", code, errOut)
 	}
-	if code, _, errOut := runCLI(t, nitpickingBin, dir, "", "state", "close-completed", "--reason", "children done", "--author", "alice"); code != 0 {
+	if code, _, errOut := runCLIConfirmed(t, nitpickingBin, dir, "", "state", "close-completed", "--reason", "children done", "--author", "alice"); code != 0 {
 		t.Fatalf("close-completed: %d %s", code, errOut)
 	}
 
 	// ticket delete --children detach
-	if code, _, errOut := runCLI(t, nitpickingBin, dir, "", "ticket", "delete", parentID, "--children", "detach", "--author", "alice"); code != 0 {
+	if code, _, errOut := runCLIConfirmed(t, nitpickingBin, dir, "", "ticket", "delete", parentID, "--children", "detach", "--author", "alice"); code != 0 {
 		t.Fatalf("ticket delete detach: %d %s", code, errOut)
 	}
 
@@ -661,7 +627,7 @@ func TestBlackbox_Nitpicking_AdminCommandWiring(t *testing.T) {
 	if code, _, errOut := runCLI(t, nitpickingBin, dir, "", "ticket", "create", "--title", "Child2", "--parent", parent2ID, "--author", "alice"); code != 0 {
 		t.Fatalf("create child2: %d %s", code, errOut)
 	}
-	if code, _, errOut := runCLI(t, nitpickingBin, dir, "", "ticket", "delete", parent2ID, "--children", "delete", "--author", "alice"); code != 0 {
+	if code, _, errOut := runCLIConfirmed(t, nitpickingBin, dir, "", "ticket", "delete", parent2ID, "--children", "delete", "--author", "alice"); code != 0 {
 		t.Fatalf("ticket delete --children delete: %d %s", code, errOut)
 	}
 
@@ -677,7 +643,7 @@ func TestBlackbox_Nitpicking_AdminCommandWiring(t *testing.T) {
 	if code, out, errOut := runCLI(t, nitpickingBin, dir, "", "bundle", "compare", b1, "--to-bundle", b2); code != 0 || !strings.Contains(out, "equal") {
 		t.Fatalf("bundle compare --to-bundle: %d out=%q err=%q", code, out, errOut)
 	}
-	if code, out, errOut := runCLI(t, nitpickingBin, dir, "", "workspace", "reset"); code != 0 || !strings.Contains(out, "Reset") {
+	if code, out, errOut := runCLIConfirmed(t, nitpickingBin, dir, "", "workspace", "reset"); code != 0 || !strings.Contains(out, "Reset") {
 		t.Fatalf("workspace reset: %d out=%q err=%q", code, out, errOut)
 	}
 }
@@ -689,7 +655,7 @@ func TestBlackbox_Nit_NP_NIT_011_EmptyParentAndCorruptDoctor(t *testing.T) {
 	t.Run("ticket update empty parent", func(t *testing.T) {
 		// Given
 		dir := t.TempDir()
-		if code, _, errOut := runCLI(t, nitpickingBin, dir, "", "workspace", "init", "APP"); code != 0 {
+		if code, _, errOut := runCLIConfirmed(t, nitpickingBin, dir, "", "workspace", "init", "APP"); code != 0 {
 			t.Fatalf("precondition failed: init: code=%d err=%q", code, errOut)
 		}
 		code, out, errOut := runCLI(t, nitBin, dir, `{"title":"Target"}`, "ticket", "create", "--author", "agent-1")
@@ -713,7 +679,7 @@ func TestBlackbox_Nit_NP_NIT_011_EmptyParentAndCorruptDoctor(t *testing.T) {
 	t.Run("workspace doctor when opening fails", func(t *testing.T) {
 		// Given
 		dir := t.TempDir()
-		if code, _, errOut := runCLI(t, nitpickingBin, dir, "", "workspace", "init", "APP"); code != 0 {
+		if code, _, errOut := runCLIConfirmed(t, nitpickingBin, dir, "", "workspace", "init", "APP"); code != 0 {
 			t.Fatalf("precondition failed: init: code=%d err=%q", code, errOut)
 		}
 		dbPath := filepath.Join(dir, ".np", "replica.npdb")
@@ -790,7 +756,7 @@ func TestBlackbox_NitpickingMarkdownRendering_PipedColorAndNoColor(t *testing.T)
 
 	// Given: a workspace with a ticket containing rich GFM Markdown (headings, inline code, lists, table)
 	dir := t.TempDir()
-	if code, _, errOut := runCLI(t, nitpickingBin, dir, "", "workspace", "init", "APP"); code != 0 {
+	if code, _, errOut := runCLIConfirmed(t, nitpickingBin, dir, "", "workspace", "init", "APP"); code != 0 {
 		t.Fatalf("precondition failed: init: code=%d err=%q", code, errOut)
 	}
 	desc := strings.Join([]string{

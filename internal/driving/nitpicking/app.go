@@ -3,6 +3,7 @@ package nitpicking
 import (
 	"context"
 	"errors"
+	"strconv"
 	"strings"
 
 	"github.com/urfave/cli/v3"
@@ -24,6 +25,23 @@ func Run(
 	cwd string,
 	args []string,
 ) int {
+	return RunWithTerminalOpener(ctx, svc, clock, rng, streams, env, cwd, args, openControllingTerminal)
+}
+
+// RunWithTerminalOpener executes the nitpicking CLI using opener to acquire
+// the controlling terminal for challenge confirmation on privileged mutating
+// commands.
+func RunWithTerminalOpener(
+	ctx context.Context,
+	svc Service,
+	clock core.ForTellingTime,
+	rng core.ForGeneratingRandomness,
+	streams shared.IOStreams,
+	env shared.EnvLookup,
+	cwd string,
+	args []string,
+	opener TerminalOpener,
+) int {
 	cfg := ui.ResolveDisplayConfig(streams, env)
 	theme := ui.NewThemeForConfig(cfg)
 	formatErr := func(ce *core.Error) []byte {
@@ -37,7 +55,7 @@ func Run(
 	var outText string
 	var committedTicketID string
 
-	root := buildRootCommand(svc, clock, rng, streams, env, cwd, cfg, theme, &outText, &committedTicketID)
+	root := buildRootCommand(svc, clock, rng, streams, env, cwd, cfg, theme, opener, &outText, &committedTicketID)
 	err := shared.ConfigureAndRun(ctx, root, args, streams)
 	if err != nil {
 		ce, ok := errors.AsType[*core.Error](err)
@@ -66,11 +84,13 @@ func buildRootCommand(
 	cwd string,
 	cfg ui.DisplayConfig,
 	theme ui.Theme,
+	opener TerminalOpener,
 	outText *string,
 	committedTicketID *string,
 ) *cli.Command {
 	sharedFlags := shared.SharedFlags()
 	truncDefault := cfg.IsTTY
+	ttyTheme := ui.NewTheme(cfg.TTYColor)
 	now := clock.NowUTC()
 
 	return &cli.Command{
@@ -315,10 +335,30 @@ func buildRootCommand(
 							if err != nil {
 								return err
 							}
+							if err := validateAuthorPresent(sh); err != nil {
+								return err
+							}
+							if err := validateWorkspacePathAndPrefix(sh); err != nil {
+								return err
+							}
+							_, canonicalID, err := core.ParseTicketID(cmd.Args().Get(0))
+							if err != nil {
+								return err
+							}
+							childrenMode := core.ChildrenDeleteMode(cmd.String("children"))
+							switch childrenMode {
+							case core.ChildrenUnset, core.ChildrenDelete, core.ChildrenDetach:
+							default:
+								return core.NewError(core.CategoryValidationError, "invalid_value", "Invalid --children mode",
+									"--children must be delete or detach")
+							}
+							if err := confirmAction(ctx, rng, opener, ttyTheme, "ticket delete "+canonicalID); err != nil {
+								return err
+							}
 							res, err := svc.TicketDelete(ctx, core.TicketDeleteRequest{
 								Shared:   sh,
 								TicketID: cmd.Args().Get(0),
-								Children: core.ChildrenDeleteMode(cmd.String("children")),
+								Children: childrenMode,
 								Token:    tok,
 							})
 							if err != nil {
@@ -440,12 +480,42 @@ func buildRootCommand(
 							if err != nil {
 								return err
 							}
+							dryRun := cmd.Bool("dry-run")
+							labels := cmd.StringSlice("label")
+							onClaimed := core.OnClaimedMode(cmd.String("on-claimed"))
+							reason := cmd.String("reason")
+							if !dryRun {
+								if err := validateAuthorPresent(sh); err != nil {
+									return err
+								}
+								if err := validateWorkspacePathAndPrefix(sh); err != nil {
+									return err
+								}
+								if err := crdt.ValidateCommentBody(reason); err != nil {
+									return core.NewError(core.CategoryValidationError, "invalid_value", "Invalid closing reason", err.Error())
+								}
+								for _, rawLabel := range labels {
+									if _, err := core.ParseLabelFilter(rawLabel); err != nil {
+										return err
+									}
+								}
+								if onClaimed == "" {
+									onClaimed = core.OnClaimedFail
+								}
+								if onClaimed != core.OnClaimedFail && onClaimed != core.OnClaimedSkip {
+									return core.NewError(core.CategoryValidationError, "invalid_value", "Invalid --on-claimed",
+										"--on-claimed must be fail or skip")
+								}
+								if err := confirmAction(ctx, rng, opener, ttyTheme, "state close-completed"); err != nil {
+									return err
+								}
+							}
 							res, err := svc.StateCloseCompleted(ctx, core.StateCloseCompletedRequest{
 								Shared:        sh,
-								ClosingReason: cmd.String("reason"),
-								Labels:        cmd.StringSlice("label"),
-								OnClaimed:     core.OnClaimedMode(cmd.String("on-claimed")),
-								DryRun:        cmd.Bool("dry-run"),
+								ClosingReason: reason,
+								Labels:        labels,
+								OnClaimed:     onClaimed,
+								DryRun:        dryRun,
 							})
 							if err != nil {
 								return err
@@ -664,6 +734,16 @@ func buildRootCommand(
 							}
 							sh, err := shared.ResolveSharedOptions(cmd, core.ModeNitpicking, env, cwd)
 							if err != nil {
+								return err
+							}
+							if err := validateWorkspacePathAndPrefix(sh); err != nil {
+								return err
+							}
+							_, canonicalID, err := core.ParseTicketID(cmd.Args().Get(0))
+							if err != nil {
+								return err
+							}
+							if err := confirmAction(ctx, rng, opener, ttyTheme, "claim break "+canonicalID); err != nil {
 								return err
 							}
 							res, err := svc.ClaimBreak(ctx, sh, cmd.Args().Get(0))
@@ -1177,7 +1257,25 @@ func buildRootCommand(
 							if err != nil {
 								return err
 							}
-							info, err := svc.WorkspaceInit(ctx, sh, cmd.Args().Get(0))
+							posPrefix := cmd.Args().Get(0)
+							if sh.WorkspaceSet && sh.ExplicitWorkspace == "" {
+								return core.NewError(core.CategoryValidationError, "invalid_value", "Invalid workspace path", "--workspace must not be empty")
+							}
+							prefix := posPrefix
+							if prefix == "" {
+								prefix = sh.ExplicitPrefix
+							}
+							if prefix == "" {
+								return core.NewError(core.CategoryValidationError, "missing_prefix", "Missing prefix",
+									"specify a permanent project prefix (1-10 uppercase ASCII letters)")
+							}
+							if err := crdt.ValidatePrefix(prefix); err != nil {
+								return core.NewError(core.CategoryValidationError, "invalid_value", "Invalid prefix", err.Error())
+							}
+							if err := confirmAction(ctx, rng, opener, ttyTheme, "workspace init "+prefix); err != nil {
+								return err
+							}
+							info, err := svc.WorkspaceInit(ctx, sh, posPrefix)
 							if err != nil {
 								return err
 							}
@@ -1238,7 +1336,20 @@ func buildRootCommand(
 							if err != nil {
 								return err
 							}
-							res, err := svc.WorkspaceFix(ctx, sh, cmd.Args().Get(0), cmd.Bool("dry-run"))
+							checkID := cmd.Args().Get(0)
+							dryRun := cmd.Bool("dry-run")
+							if checkID == "search_index" && !dryRun {
+								if err := validateAuthorPresent(sh); err != nil {
+									return err
+								}
+								if err := validateWorkspacePathAndPrefix(sh); err != nil {
+									return err
+								}
+								if err := confirmAction(ctx, rng, opener, ttyTheme, "workspace fix search_index"); err != nil {
+									return err
+								}
+							}
+							res, err := svc.WorkspaceFix(ctx, sh, checkID, dryRun)
 							if err != nil {
 								return err
 							}
@@ -1255,6 +1366,12 @@ func buildRootCommand(
 							}
 							sh, err := shared.ResolveSharedOptions(cmd, core.ModeNitpicking, env, cwd)
 							if err != nil {
+								return err
+							}
+							if err := validateWorkspacePathAndPrefix(sh); err != nil {
+								return err
+							}
+							if err := confirmAction(ctx, rng, opener, ttyTheme, "workspace reset"); err != nil {
 								return err
 							}
 							info, err := svc.WorkspaceReset(ctx, sh)
@@ -1310,7 +1427,21 @@ func buildRootCommand(
 							if err != nil {
 								return err
 							}
-							res, err := svc.BundleRestore(ctx, sh, cmd.Args().Get(0), cmd.Int64("tolerance-seconds"))
+							inputPath := cmd.Args().Get(0)
+							toleranceSeconds := cmd.Int64("tolerance-seconds")
+							if inputPath == "" {
+								return core.NewError(core.CategoryValidationError, "invalid_value", "Invalid input path", "input path cannot be empty")
+							}
+							if toleranceSeconds < 0 {
+								return core.NewError(core.CategoryValidationError, "invalid_value", "Invalid --tolerance-seconds", "--tolerance-seconds must be non-negative")
+							}
+							if err := validateWorkspacePathAndPrefix(sh); err != nil {
+								return err
+							}
+							if err := confirmAction(ctx, rng, opener, ttyTheme, "bundle restore "+strconv.Quote(inputPath)); err != nil {
+								return err
+							}
+							res, err := svc.BundleRestore(ctx, sh, inputPath, toleranceSeconds)
 							if err != nil {
 								return err
 							}
@@ -1334,7 +1465,24 @@ func buildRootCommand(
 							if err != nil {
 								return err
 							}
-							res, err := svc.BundleMerge(ctx, sh, cmd.Args().Get(0), cmd.Bool("dry-run"), cmd.Int64("tolerance-seconds"))
+							inputPath := cmd.Args().Get(0)
+							dryRun := cmd.Bool("dry-run")
+							toleranceSeconds := cmd.Int64("tolerance-seconds")
+							if !dryRun {
+								if inputPath == "" {
+									return core.NewError(core.CategoryValidationError, "invalid_value", "Invalid input path", "input path cannot be empty")
+								}
+								if toleranceSeconds < 0 {
+									return core.NewError(core.CategoryValidationError, "invalid_value", "Invalid --tolerance-seconds", "--tolerance-seconds must be non-negative")
+								}
+								if err := validateWorkspacePathAndPrefix(sh); err != nil {
+									return err
+								}
+								if err := confirmAction(ctx, rng, opener, ttyTheme, "bundle merge "+strconv.Quote(inputPath)); err != nil {
+									return err
+								}
+							}
+							res, err := svc.BundleMerge(ctx, sh, inputPath, dryRun, toleranceSeconds)
 							if err != nil {
 								return err
 							}

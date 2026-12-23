@@ -14,6 +14,7 @@ type DisplayConfig struct {
 	Color      bool
 	Color256   bool
 	ErrColor   bool
+	TTYColor   bool
 	Accessible bool
 	Width      int
 	ErrWidth   int
@@ -39,6 +40,7 @@ func ResolveDisplayConfig(streams shared.IOStreams, env shared.EnvLookup) Displa
 	color := isTTY && !noColor && !termDumb
 	color256 := color && supports256Color(getEnv("TERM"), getEnv("COLORTERM"))
 	errColor := (streams.StderrIsTTY || colorForce) && !noColor && !termDumb
+	ttyColor := !noColor && !termDumb
 
 	width := 80
 	if streams.StdoutIsTTY && streams.StdoutFD != 0 {
@@ -58,6 +60,7 @@ func ResolveDisplayConfig(streams shared.IOStreams, env shared.EnvLookup) Displa
 		Color:      color,
 		Color256:   color256,
 		ErrColor:   errColor,
+		TTYColor:   ttyColor,
 		Accessible: accessible,
 		Width:      width,
 		ErrWidth:   errWidth,

@@ -215,6 +215,31 @@ func CheckMaxArgs(cmd *cli.Command, max int) error {
 	return nil
 }
 
+// ResolvePositionalOrDeprecatedTicketID resolves a single target ticket ID supplied
+// either as positional <ticket_id> or via the deprecated --ticket flag
+// (NP-CMD-REL-005, NP-CMD-COMMENT-001). It returns (ticketID, usedDeprecatedFlag, err).
+func ResolvePositionalOrDeprecatedTicketID(cmd *cli.Command) (string, bool, error) {
+	got := cmd.Args().Len()
+	if got > 1 {
+		return "", false, core.NewError(core.CategoryValidationError, "extra_argument", "Unexpected argument",
+			fmt.Sprintf("expected at most 1 positional argument (<ticket_id>), got %d (%q)", got, cmd.Args().Get(1)))
+	}
+	hasPositional := got == 1
+	hasFlag := cmd.IsSet("ticket")
+	if hasPositional && hasFlag {
+		return "", false, core.NewError(core.CategoryValidationError, "conflicting_arguments", "Conflicting ticket ID arguments",
+			"cannot specify both positional <ticket_id> and deprecated --ticket; pass <ticket_id> as a positional argument only")
+	}
+	if !hasPositional && !hasFlag {
+		return "", false, core.NewError(core.CategoryValidationError, "missing_argument", "Missing ticket ID",
+			"expected positional <ticket_id>")
+	}
+	if hasPositional {
+		return cmd.Args().Get(0), false, nil
+	}
+	return cmd.String("ticket"), true, nil
+}
+
 // ValidateArgsUTF8 checks that non-path CLI arguments are valid UTF-8 (NP-TYPES-009).
 func ValidateArgsUTF8(args []string) error {
 	skipNext := false

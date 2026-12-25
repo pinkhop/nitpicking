@@ -285,7 +285,7 @@ func parseTicketUpdateStdin(streams shared.IOStreams) (core.TicketUpdateRequest,
 }
 
 func parseCommentAddStdin(streams shared.IOStreams) (string, error) {
-	raw, err := readStdinJSONBytes(streams, `Pipe a JSON object to stdin, e.g. echo '{"body":"Progress note"}' | nit comment add --ticket PRJ-aaaaaa --author agent-1`)
+	raw, err := readStdinJSONBytes(streams, `Pipe a JSON object to stdin, e.g. echo '{"body":"Progress note"}' | nit comment add PRJ-aaaaaa --author agent-1`)
 	if err != nil {
 		return "", err
 	}

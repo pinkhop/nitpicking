@@ -20,7 +20,7 @@ const bareOrientationMarkdown = `# nit — Agent-Safe Local Issue Tracker CLI
 - Four commands read a single UTF-8 JSON object from ` + "`stdin`" + ` (all other commands ignore ` + "`stdin`" + `):
   - ` + "`nit ticket create`" + `: ` + "`{\"title\":\"...\", \"priority\":\"P2\", \"description\":\"...\", \"acceptance_criteria\":\"...\", \"parent\":\"...\", \"labels\":{\"k\":\"v\"}}`" + `
   - ` + "`nit ticket update <ticket_id>`" + `: ` + "`{\"title\":\"...\", \"description\":\"...\", \"acceptance_criteria\":\"...\", \"priority\":\"P1\", \"parent\":\"...\"|null}`" + `
-  - ` + "`nit comment add --ticket <ticket_id>`" + `: ` + "`{\"body\":\"...\"}`" + `
+  - ` + "`nit comment add <ticket_id>`" + `: ` + "`{\"body\":\"...\"}`" + `
   - ` + "`nit state close <ticket_id>`" + `: ` + "`{\"closing_reason\":\"...\"}`" + `
 
 ## Shared Flags & Environment Variables
@@ -35,7 +35,7 @@ const bareOrientationMarkdown = `# nit — Agent-Safe Local Issue Tracker CLI
 2. List ready work or claim next ready ticket: ` + "`nit ready`" + ` / ` + "`nit claim next --author \"$AUTHOR\"`" + `
 3. Inspect a ticket: ` + "`nit ticket show <ticket_id> --include-comments`" + `
 4. Create or update tickets: ` + "`nit ticket create --author \"$AUTHOR\" < ticket.json`" + `
-5. Record progress: ` + "`nit comment add --ticket <ticket_id> --author \"$AUTHOR\" < comment.json`" + `
+5. Record progress: ` + "`nit comment add <ticket_id> --author \"$AUTHOR\" < comment.json`" + `
 6. Transition state: ` + "`nit state close <ticket_id> --author \"$AUTHOR\" --claim-token \"$TOKEN\" < close.json`" + ` (also ` + "`state defer`" + ` / ` + "`state undefer`" + `)
 7. Query backlog: ` + "`nit query list`" + `
 

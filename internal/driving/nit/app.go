@@ -949,21 +949,23 @@ func buildRootCommand(
 						},
 					},
 					{
-						Name:  "tree",
-						Usage: "Show cycle-safe focused hierarchy tree",
+						Name:      "tree",
+						Usage:     "Show cycle-safe focused hierarchy tree",
+						ArgsUsage: "<ticket_id>",
 						Flags: []cli.Flag{
-							&cli.StringFlag{Name: "ticket", Required: true, Usage: "Focused ticket ID"},
+							&cli.StringFlag{Name: "ticket", Hidden: true, Usage: "Deprecated alias for positional <ticket_id>"},
 							&cli.StringFlag{Name: "expand", Value: "target", Usage: "Sibling expansion mode (target|siblings|all)"},
 						},
 						Action: func(ctx context.Context, cmd *cli.Command) error {
-							if err := shared.CheckExactArgs(cmd, 0); err != nil {
+							tid, _, err := shared.ResolvePositionalOrDeprecatedTicketID(cmd)
+							if err != nil {
 								return err
 							}
 							sh, err := shared.ResolveSharedOptions(cmd, core.ModeNit, env, cwd)
 							if err != nil {
 								return err
 							}
-							res, err := svc.RelTree(ctx, sh, cmd.String("ticket"), core.ExpandMode(cmd.String("expand")))
+							res, err := svc.RelTree(ctx, sh, tid, core.ExpandMode(cmd.String("expand")))
 							if err != nil {
 								return err
 							}
@@ -1090,13 +1092,15 @@ func buildRootCommand(
 				Action: shared.GroupHelpAction(nil),
 				Commands: []*cli.Command{
 					{
-						Name:  "add",
-						Usage: "Append an immutable comment from stdin JSON",
+						Name:      "add",
+						Usage:     "Append an immutable comment from stdin JSON",
+						ArgsUsage: "<ticket_id>",
 						Flags: []cli.Flag{
-							&cli.StringFlag{Name: "ticket", Required: true, Usage: "Target ticket ID"},
+							&cli.StringFlag{Name: "ticket", Hidden: true, Usage: "Deprecated alias for positional <ticket_id>"},
 						},
 						Action: func(ctx context.Context, cmd *cli.Command) error {
-							if err := shared.CheckExactArgs(cmd, 0); err != nil {
+							tid, _, err := shared.ResolvePositionalOrDeprecatedTicketID(cmd)
+							if err != nil {
 								return err
 							}
 							sh, err := shared.ResolveSharedOptions(cmd, core.ModeNit, env, cwd)
@@ -1107,7 +1111,7 @@ func buildRootCommand(
 							if err != nil {
 								return err
 							}
-							res, err := svc.CommentAdd(ctx, sh, cmd.String("ticket"), body)
+							res, err := svc.CommentAdd(ctx, sh, tid, body)
 							if err != nil {
 								return err
 							}

@@ -12,7 +12,7 @@ const (
 	defaultCLIVersion = "0.0.0-dev"
 
 	// SpecVersion is the governing specification edition version (specs/cli/SPEC.md).
-	SpecVersion = "1.1.0"
+	SpecVersion = "1.2.0"
 )
 
 // CLIVersion is the Semantic Versioning 2.0.0 version of nit and nitpicking

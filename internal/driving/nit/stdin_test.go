@@ -3,6 +3,7 @@ package nit_test
 import (
 	"bytes"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -318,6 +319,9 @@ func TestNit_Stdin_CommentAdd_AbsentNullEmptyAndErrors(t *testing.T) {
 					h, ok := env["hint"].(string)
 					if !ok || h == "" {
 						t.Fatalf("expected non-empty hint, got %v", env)
+					}
+					if !strings.Contains(h, "nit comment add PRJ-aaaaaa") || strings.Contains(h, "--ticket") {
+						t.Fatalf("expected positional hint without --ticket, got %q", h)
 					}
 				}
 			})

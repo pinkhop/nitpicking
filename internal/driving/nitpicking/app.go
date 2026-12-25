@@ -1199,24 +1199,30 @@ func buildRootCommand(
 						},
 					},
 					{
-						Name:  "tree",
-						Usage: "Show cycle-safe focused hierarchy tree",
+						Name:      "tree",
+						Usage:     "Show cycle-safe focused hierarchy tree",
+						ArgsUsage: "<ticket_id>",
 						Flags: []cli.Flag{
-							&cli.StringFlag{Name: "ticket", Required: true, Usage: "Focused ticket ID"},
+							&cli.StringFlag{Name: "ticket", Hidden: true, Usage: "Deprecated alias for positional <ticket_id>"},
 							&cli.StringFlag{Name: "expand", Value: "target", Usage: "Sibling expansion mode (target|siblings|all)"},
 							shared.BoolWithInverse("trunc", "Truncate long titles to terminal width", truncDefault),
 						},
 						Action: func(ctx context.Context, cmd *cli.Command) error {
-							if err := shared.CheckExactArgs(cmd, 0); err != nil {
+							tid, usedDeprecatedTicket, err := shared.ResolvePositionalOrDeprecatedTicketID(cmd)
+							if err != nil {
 								return err
 							}
 							sh, err := shared.ResolveSharedOptions(cmd, core.ModeNitpicking, env, cwd)
 							if err != nil {
 								return err
 							}
-							res, err := svc.RelTree(ctx, sh, cmd.String("ticket"), core.ExpandMode(cmd.String("expand")))
+							res, err := svc.RelTree(ctx, sh, tid, core.ExpandMode(cmd.String("expand")))
 							if err != nil {
 								return err
+							}
+							if usedDeprecatedTicket && streams.Stderr != nil {
+								// Best-effort deprecation warning on stderr while keeping stdout clean (NP-NITPICKING-005).
+								_, _ = fmt.Fprintln(streams.Stderr, "Warning: --ticket is deprecated on rel tree; pass <ticket_id> as a positional argument instead.")
 							}
 							*outText = ui.RenderRelTree(res, cmd.Bool("trunc"), cfg, theme)
 							return nil
@@ -1332,22 +1338,23 @@ func buildRootCommand(
 				Action: shared.GroupHelpAction(nil),
 				Commands: []*cli.Command{
 					{
-						Name:  "add",
-						Usage: "Append an immutable comment to a ticket",
+						Name:      "add",
+						Usage:     "Append an immutable comment to a ticket",
+						ArgsUsage: "<ticket_id>",
 						Flags: []cli.Flag{
-							&cli.StringFlag{Name: "ticket", Required: true, Usage: "Target ticket ID"},
+							&cli.StringFlag{Name: "ticket", Hidden: true, Usage: "Deprecated alias for positional <ticket_id>"},
 							&cli.StringFlag{Name: "body", Usage: "Comment body (GFM Markdown)"},
 							&cli.BoolFlag{Name: "interactive", Usage: "Open inline interactive comment form on stderr"},
 						},
 						Action: func(ctx context.Context, cmd *cli.Command) error {
-							if err := shared.CheckExactArgs(cmd, 0); err != nil {
+							tid, usedDeprecatedTicket, err := shared.ResolvePositionalOrDeprecatedTicketID(cmd)
+							if err != nil {
 								return err
 							}
 							sh, err := shared.ResolveSharedOptions(cmd, core.ModeNitpicking, env, cwd)
 							if err != nil {
 								return err
 							}
-							tid := cmd.String("ticket")
 							body := cmd.String("body")
 							if cmd.Bool("interactive") {
 								if err := ui.RunCommentAddForm(streams, cfg, tid, &body); err != nil {
@@ -1357,6 +1364,10 @@ func buildRootCommand(
 							res, err := svc.CommentAdd(ctx, sh, tid, body)
 							if err != nil {
 								return err
+							}
+							if usedDeprecatedTicket && streams.Stderr != nil {
+								// Best-effort deprecation warning on stderr while keeping stdout clean (NP-NITPICKING-005).
+								_, _ = fmt.Fprintln(streams.Stderr, "Warning: --ticket is deprecated on comment add; pass <ticket_id> as a positional argument instead.")
 							}
 							*outText = ui.RenderCommentAdd(res, theme)
 							return nil

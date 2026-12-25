@@ -70,9 +70,9 @@
 ## `rel tree`
 
 - **Availability:** `nitpicking`, `nit`
-- **Synopsis:** `<cli> rel tree --ticket <ticket_id> [--expand <target|siblings|all>] [shared-flags]`
+- **Synopsis:** `<cli> rel tree <ticket_id> [--expand <target|siblings|all>] [shared-flags]`
 
-**NP-CMD-REL-005:** `rel tree` MUST require `--ticket <ticket_id>` (`NP-TYPES-001`) and accept optional `--expand <target|siblings|all>` (default `target`). Any other `--expand` value MUST fail with `validation_error`. `rel tree` MUST fail with `not_found` if `<ticket_id>` does not exist or is deleted.
+**NP-CMD-REL-005:** `rel tree` MUST require a single target `<ticket_id>` (`NP-TYPES-001`) supplied either as positional `<ticket_id>` (the primary syntax) or via the deprecated `--ticket <ticket_id>` flag, and MUST accept optional `--expand <target|siblings|all>` (default `target`). Both `<ticket_id>` forms MUST participate in prefix validation and prefix-aware upward workspace discovery (`NP-FLAGS-004`–`005`) and behave identically. Supplying both positional `<ticket_id>` and `--ticket <ticket_id>` MUST fail with `validation_error` (exit code `2`), even when both reference the same ticket (with identical or differing case). Supplying neither positional `<ticket_id>` nor `--ticket <ticket_id>`, or supplying extra positional arguments, MUST fail with `validation_error` (exit code `2`). Any other `--expand` value MUST fail with `validation_error`. `rel tree` MUST fail with `not_found` if `<ticket_id>` does not exist or is deleted. Implementations MAY omit deprecated `--ticket` from `--help` output and bare `nit` orientation (`NP-HELP-003`). When `--ticket` is used on a successful invocation, `nitpicking` SHOULD write a deprecation warning to `stderr` while keeping `stdout` clean (`NP-NITPICKING-005`), whereas `nit` MUST write nothing to `stderr` (`NP-NIT-004`).
 
 **NP-CMD-REL-006:** `rel tree` MUST resolve the root and parent-chain anomalies by following `parent` links upward from `<ticket_id>` across non-deleted tickets until reaching a ticket `R` whose `parent` is `null`, missing or deleted, or already encountered earlier on the upward path, and selecting `R` as the tree's `root`:
 

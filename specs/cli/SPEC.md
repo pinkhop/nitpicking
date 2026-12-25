@@ -1,7 +1,7 @@
 # Nitpicking CLI (`nitpicking` and `nit`) — Specification
 
-- **Version:** 1.1.0
-- **Version Date:** 2026-12-23
+- **Version:** 1.2.0
+- **Version Date:** 2026-12-25
 - **Status:** Approved
 
 This specification is organized as one chapter per file in this directory. Chapters 1–5 set out the purpose, scope, assumptions, constraints, and conformance conventions; chapters 6–23 define the requirements shared by every command; chapter 24 summarizes the commands; chapters 25–36 each define the commands under one top-level command word; and chapters 37–39 hold implementation notes, deliberate omissions, and the single list of referenced resources for all chapters. A requirement identifier names its defining chapter: its family is that chapter's filename stem with underscores written as hyphens ([Conventions and Conformance](./05_CONVENTIONS_AND_CONFORMANCE.md)).

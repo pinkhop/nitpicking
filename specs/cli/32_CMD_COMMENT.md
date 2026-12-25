@@ -4,12 +4,12 @@
 ## `comment add`
 
 - **Availability:** `nitpicking`, `nit`
-- **Synopsis (nit):** `nit comment add --ticket <ticket_id> [shared-flags]`
-- **Synopsis (nitpicking):** `nitpicking comment add --ticket <ticket_id> [--body <text>] [content-input] [shared-flags]`
+- **Synopsis (nit):** `nit comment add <ticket_id> [shared-flags]`
+- **Synopsis (nitpicking):** `nitpicking comment add <ticket_id> [--body <text>] [content-input] [shared-flags]`
 
 **NP-CMD-COMMENT-001:** `comment add` MUST append a new comment to an existing ticket:
 
-1.  **Validation:** Require `--ticket <ticket_id>` (`NP-TYPES-001`), a valid acting caller identity (`NP-FLAGS-002`), and a valid `CommentBody` (`NPB1-TYPE-009` — supplied in `nit` via `stdin` JSON `{"body": "<text>"}` per `NP-NIT-002`–`003`, or in `nitpicking` via `--body <text>` or an alternative authoring mechanism per `NP-NITPICKING-002`–`004`). Succeed on `open`, `deferred`, and `closed` tickets without requiring a claim (`NP-CLAIMS-004`).
+1.  **Validation:** Require a single target `<ticket_id>` (`NP-TYPES-001`) supplied either as positional `<ticket_id>` (the primary syntax) or via the deprecated `--ticket <ticket_id>` flag, a valid acting caller identity (`NP-FLAGS-002`), and a valid `CommentBody` (`NPB1-TYPE-009` — supplied in `nit` via `stdin` JSON `{"body": "<text>"}` per `NP-NIT-002`–`003`, or in `nitpicking` via `--body <text>` or an alternative authoring mechanism per `NP-NITPICKING-002`–`004`). Both `<ticket_id>` forms MUST participate in prefix validation and prefix-aware upward workspace discovery (`NP-FLAGS-004`–`005`) and behave identically. Supplying both positional `<ticket_id>` and `--ticket <ticket_id>` MUST fail with `validation_error` (exit code `2`), even when both reference the same ticket (with identical or differing case). Supplying neither positional `<ticket_id>` nor `--ticket <ticket_id>`, or supplying extra positional arguments, MUST fail with `validation_error` (exit code `2`). Implementations MAY omit deprecated `--ticket` from `--help` output and bare `nit` orientation (`NP-HELP-003`). When `--ticket` is used on a successful invocation, `nitpicking` SHOULD write a deprecation warning to `stderr` while keeping `stdout` clean (`NP-NITPICKING-005`), whereas `nit` MUST write nothing to `stderr` (`NP-NIT-004`). Succeed on `open`, `deferred`, and `closed` tickets without requiring a claim (`NP-CLAIMS-004`).
 2.  **Effect:** Generate an unpredictable unique canonical `CommentID` (`NPB1-TYPE-004`, `NP-RANDOMNESS-004`) not colliding with any existing comment on `<ticket_id>`, and atomically append `comment_add` (`causal_parent` equal to the ticket's `ticket_create` `op_id`, `observed_slot_ops` populated per `NP-WRITES-010`) (`NP-WRITES-001`–`011`).
 3.  **Output (`nit`):** Write a JSON object (`NP-NIT-012`) to `stdout` containing at minimum `{"comment_id": "<canonical_comment_id>", "created_at": "<timestamp>"}` (`NP-TYPES-005`–`008`).
 4.  **Output (`nitpicking`):** Display the created comment's canonical ID and creation time (`NP-TYPES-005`–`008`, `NP-NITPICKING-008`).

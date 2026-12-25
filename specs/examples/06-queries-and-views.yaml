@@ -1,13 +1,13 @@
 metadata:
-  version: "1.1.0"
-  version_date: "2026-12-23"
+  version: "1.2.0"
+  version_date: "2026-12-25"
   status: "Approved"
   specification:
     title: "Nitpicking CLI (`nitpicking` and `nit`) — Specification"
     locations:
       - "specs/cli/SPEC.md"
-    version: "1.1.0"
-    version_date: "2026-12-23"
+    version: "1.2.0"
+    version_date: "2026-12-25"
 
 examples:
   - id: ready-default-order-and-label-and

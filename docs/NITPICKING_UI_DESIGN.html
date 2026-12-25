@@ -1231,9 +1231,9 @@
             Anchors a 2-character focus gutter (<code>▶ </code>), <code>PRI</code>, and <code>STATE</code> in fixed left-hand columns — completely decoupled from tree depth — and renders the box-drawing hierarchy (<code>├─</code>, <code>└─</code>, <code>│</code>), <code>ID</code>, <code>TITLE</code>, and compact <code>(+N children)</code> unexpanded-sibling counts on the right!
           </p>
           <div class="term-wrap"><div class="term-frame">
-            <div class="term-bar"><span><span class="term-dots"><i></i><i></i><i></i></span>TTY · 80 columns</span><span><code>nitpicking rel tree --ticket AUTH-4c5d6e</code></span></div>
+            <div class="term-bar"><span><span class="term-dots"><i></i><i></i><i></i></span>TTY · 80 columns</span><span><code>nitpicking rel tree AUTH-4c5d6e</code></span></div>
             <pre class="term-ruler">12345678901234567890123456789012345678901234567890123456789012345678901234567890</pre>
-            <pre class="term-body"><span class="c-prompt">$</span> nitpicking rel tree --ticket AUTH-4c5d6e
+            <pre class="term-body"><span class="c-prompt">$</span> nitpicking rel tree AUTH-4c5d6e
 <span class="c-dim">  PRI  STATE     HIERARCHY</span>
   <span class="c-yellow b">P1</span>   <span class="c-green">open</span>      <span class="c-cyan">AUTH-0r0t1v</span>  Zero-downtime auth token rotation
   <span class="c-yellow b">P1</span>   <span class="c-green">open</span>      <span class="c-dim">├─</span> <span class="c-cyan">AUTH-2d4f8h</span>  Publish dual JWKS keys <span class="c-dim">(+2 children)</span>
@@ -1248,13 +1248,13 @@
           <div class="term-wrap"><div class="term-frame">
             <div class="term-bar"><span><span class="term-dots"><i></i><i></i><i></i></span>TTY · 80 columns</span><span>Top-of-tree anomaly banners (<code>[dangling_parent]</code> &amp; <code>[parent_cycle]</code>)</span></div>
             <pre class="term-ruler">12345678901234567890123456789012345678901234567890123456789012345678901234567890</pre>
-            <pre class="term-body"><span class="c-prompt">$</span> nitpicking rel tree --ticket AUTH-8z2v4w
+            <pre class="term-body"><span class="c-prompt">$</span> nitpicking rel tree AUTH-8z2v4w
 <span class="c-yellow b">[dangling_parent]</span> <span class="c-cyan">AUTH-dead00</span>
 <span class="c-dim">  PRI  STATE     HIERARCHY</span>
 <span class="focus-line"><span class="c-blue b">▶</span> P2   <span class="c-yellow">deferred</span>  <span class="c-cyan b">AUTH-8z2v4w</span>  <span class="c-white b">Investigate flaky Redis session store timeout</span>     </span>
   P2   <span class="c-yellow">deferred</span>  <span class="c-dim">└─</span> <span class="c-cyan">AUTH-8z2v5w</span>  Capture Redis connection pool timeout traces
 
-<span class="c-prompt">$</span> nitpicking rel tree --ticket AUTH-6c1y2z
+<span class="c-prompt">$</span> nitpicking rel tree AUTH-6c1y2z
 <span class="c-red b">[parent_cycle]</span> <span class="c-cyan">AUTH-6c1y2z</span>, <span class="c-cyan">AUTH-6c1y3z</span>
 <span class="c-dim">  PRI  STATE     HIERARCHY</span>
 <span class="focus-line"><span class="c-blue b">▶</span> P2   <span class="c-green">open</span>      <span class="c-cyan b">AUTH-6c1y2z</span>  <span class="c-white b">Sync OAuth session state across workers</span>          </span>
@@ -1857,7 +1857,7 @@ only in second       5  <span class="c-dim">2026-12-06 16:05:00Z (2h ago)</span>
                 </td>
               </tr>
               <tr>
-                <td><code>comment add --ticket &lt;ticket_id&gt; --interactive</code></td>
+                <td><code>comment add &lt;ticket_id&gt; --interactive</code></td>
                 <td>
                   <strong>Single Group:</strong>
                   (1) Text <code>Comment for &lt;ticket_id&gt; (ctrl+e for $EDITOR)</code> (<code>ExternalEditor(true)</code>, validated as non-whitespace text);
@@ -1941,7 +1941,7 @@ only in second       5  <span class="c-dim">2026-12-06 16:05:00Z (2h ago)</span>
     --priority P0 --clear-parent
 <span class="c-green b">Updated</span> <span class="c-cyan b">AUTH-4c5d6e</span>  <span class="c-dim">(priority:</span> <span class="c-red b">P0</span><span class="c-dim">, parent: cleared)</span>
 
-<span class="c-prompt">$</span> nitpicking comment add --author alice --ticket AUTH-4c5d6e \
+<span class="c-prompt">$</span> nitpicking comment add AUTH-4c5d6e --author alice \
     --body "Verified dual-key rotation in staging."
 <span class="c-green b">Added</span> <span class="c-dim">comment AUTH-4c5d6e-c9a4k7m  ·  2026-12-06 18:14:20Z</span>
 
@@ -2103,7 +2103,7 @@ agent-auth-4f9a
 
 <span class="c-prompt">$</span> nitpicking version
 <span class="c-white b">nitpicking</span>   0.8.0
-<span class="c-dim">spec:</span>        1.1.0  <span class="c-dim">·</span>  <span class="c-dim">bundle formats:</span> 1  <span class="c-dim">·</span>  <span class="c-dim">platform:</span> darwin/arm64</pre>
+<span class="c-dim">spec:</span>        1.2.0  <span class="c-dim">·</span>  <span class="c-dim">bundle formats:</span> 1  <span class="c-dim">·</span>  <span class="c-dim">platform:</span> darwin/arm64</pre>
           </div></div>
         </div>
 
@@ -2582,7 +2582,7 @@ AUTH-9p1q2r<span class="c-dim">⇥</span>P1<span class="c-dim">⇥</span>open<sp
 <span class="c-dim">2 tickets  ·  R: ✓ ready, C: ● claimed</span>
 <span class="c-dim">Hint: Some titles were truncated; pass --no-trunc to show full titles.</span>
 
-<span class="c-prompt">$</span> nitpicking rel tree --ticket NITPICKING-5d6e7f
+<span class="c-prompt">$</span> nitpicking rel tree NITPICKING-5d6e7f
 <span class="c-dim">  PRI  STATE     HIERARCHY</span>
   <span class="c-yellow b">P1</span>   <span class="c-green">open</span>      <span class="c-cyan">NITPICKING-0r0t1v</span>  Zero-downtime auth token rotation
   <span class="c-yellow b">P1</span>   <span class="c-green">open</span>      <span class="c-dim">└─</span> <span class="c-cyan">NITPICKING-2d4f8h</span>  Publish dual JWKS keys
@@ -2939,7 +2939,7 @@ AUTH-9p1q2r<span class="c-dim">⇥</span>P1<span class="c-dim">⇥</span>open<sp
             <tr>
               <td><code>version</code> specification &amp; bundle formats (<a href="#sec-confirmations">Section 16</a>)</td>
               <td><code>NP-CMD-VERSION-001</code>, <code>NP-FLAGS-007</code></td>
-              <td>Shows the supported specification version (<code>spec: 1.1.0</code>) and every supported bundle format version (<code>bundle formats: 1</code>), matching the version written by <code>bundle create</code> and <code>bundle combine</code>.</td>
+              <td>Shows the supported specification version (<code>spec: 1.2.0</code>) and every supported bundle format version (<code>bundle formats: 1</code>), matching the version written by <code>bundle create</code> and <code>bundle combine</code>.</td>
             </tr>
             <tr>
               <td>Crockford Base32 IDs &amp; sorted blockers (<a href="#sec-blocked">Section 4</a>)</td>

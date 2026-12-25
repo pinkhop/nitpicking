@@ -65,6 +65,12 @@ func TestNit_BareInvocation_PrintsMarkdownOrientation(t *testing.T) {
 	if strings.Contains(strings.ToLower(out), "nitpicking") {
 		t.Fatalf("bare nit orientation must not mention nitpicking: %q", out)
 	}
+	if !strings.Contains(out, "nit comment add <ticket_id>") {
+		t.Fatalf("orientation must show positional nit comment add <ticket_id>: %q", out)
+	}
+	if strings.Contains(out, "comment add --ticket") {
+		t.Fatalf("orientation must not show deprecated comment add --ticket: %q", out)
+	}
 }
 
 func TestNit_TicketCreateAndShow_JSONFloorContract(t *testing.T) {

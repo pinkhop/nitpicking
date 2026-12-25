@@ -1,7 +1,7 @@
 Hierarchies (1) ────────────────────────────────────────────────────────────────
   #1  AUTH-0r0t1v (3 tickets)
-      AUTH-2d4f8h -> AUTH-0r0t1v
-      AUTH-4c5d6e -> AUTH-0r0t1v
+      |- AUTH-2d4f8h
+      \- AUTH-4c5d6e
 
 Blocking Chains (3) [blocker v blocked] ────────────────────────────────────────
   #1  o  AUTH-8z2v4w

@@ -319,7 +319,7 @@ func TestRenderRelSummary_Hierarchies_BlankLineBetweenComponents(t *testing.T) {
 			want: strings.Join([]string{
 				"Hierarchies (1) ────────────────────────────────────────────────────────────────",
 				"  #1  AUTH-0r0t1v (2 tickets)",
-				"      AUTH-2d4f8h -> AUTH-0r0t1v",
+				"      \\- AUTH-2d4f8h",
 				"",
 				"",
 			}, "\n"),
@@ -347,21 +347,22 @@ func TestRenderRelSummary_Hierarchies_BlankLineBetweenComponents(t *testing.T) {
 					MemberIDs:         []string{"AUTH-8z2v4w", "AUTH-8z2v5w"},
 					HasDanglingParent: true,
 					Edges: []core.HierarchyEdge{
-						{ChildID: "AUTH-8z2v5w", ParentID: "AUTH-8z2v4w", Dangling: true},
+						{ChildID: "AUTH-8z2v4w", ParentID: "AUTH-dead00", Dangling: true},
+						{ChildID: "AUTH-8z2v5w", ParentID: "AUTH-8z2v4w"},
 					},
 				},
 			},
 			want: strings.Join([]string{
 				"Hierarchies (3) ────────────────────────────────────────────────────────────────",
 				"  #1  AUTH-0r0t1v (3 tickets)",
-				"      AUTH-2d4f8h -> AUTH-0r0t1v",
-				"      AUTH-4c5d6e -> AUTH-0r0t1v",
+				"      |- AUTH-2d4f8h",
+				"      \\- AUTH-4c5d6e",
 				"",
 				"  #2  AUTH-592dz5 (2 tickets)",
-				"      AUTH-51z324 -> AUTH-592dz5",
+				"      \\- AUTH-51z324",
 				"",
-				"  #3  AUTH-8z2v4w (2 tickets)  [dangling_parent]",
-				"      AUTH-8z2v5w -> AUTH-8z2v4w [dangling_parent]",
+				"  #3  AUTH-8z2v4w -> AUTH-dead00 [dangling_parent] (2 tickets)",
+				"      \\- AUTH-8z2v5w",
 				"",
 				"",
 			}, "\n"),
@@ -423,7 +424,7 @@ func TestRenderRelSummary_Hierarchies_ColorPreservesBlankLineBetweenComponents(t
 	if !strings.Contains(got, "\x1b[") {
 		t.Fatalf("expected ANSI escape sequences when color is enabled, got:\n%q", got)
 	}
-	wantSep := "      " + theme.S(theme.Cyan, "AUTH-2d4f8h") + " -> " + theme.S(theme.Cyan, "AUTH-0r0t1v") + "\n\n  #2  "
+	wantSep := "      " + theme.S(theme.Dim, "└─ ") + theme.S(theme.Cyan, "AUTH-2d4f8h") + "\n\n  " + theme.S(theme.Dim, "#2") + "  "
 	if !strings.Contains(got, wantSep) {
 		t.Fatalf("expected single blank line between #1 and #2 in colored output:\ngot:  %q\nwant substring: %q", got, wantSep)
 	}

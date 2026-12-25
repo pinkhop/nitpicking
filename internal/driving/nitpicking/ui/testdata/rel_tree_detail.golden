@@ -1,7 +1,7 @@
   PRI  STATE     HIERARCHY
   P1  open      APP-000000  Root Epic
-▶ P2  open      ├─ APP-222222  Focused Child
-  P3  closed    └─ APP-333333  Collapsed Sibling (+2 children)
+> P2  open      |- APP-222222  Focused Child
+  P3  closed    \- APP-333333  Collapsed Sibling (+2 children)
 
-▶ focused ticket  ·  (+N children) collapsed branch
+> focused ticket  |  (+N children) collapsed branch
 Hint: Pass --expand siblings or --expand all to expand collapsed branches.

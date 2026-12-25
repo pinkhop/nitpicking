@@ -111,6 +111,7 @@ type RelTreeResult struct {
 	FocusedID        string
 	DanglingParentID *string
 	CycleDetected    bool
+	CycleParentID    string
 	Expand           ExpandMode
 }
 
@@ -710,6 +711,7 @@ func (s *Service) RelTree(ctx context.Context, shared SharedOptions, rawTicketID
 		curID := tid
 		var danglingParent *string
 		var cycleDetected bool
+		var cycleParentID string
 
 		for {
 			seen[curID] = true
@@ -721,6 +723,7 @@ func (s *Service) RelTree(ctx context.Context, shared SharedOptions, rawTicketID
 			pid := *curTV.Parent
 			if seen[pid] {
 				cycleDetected = true
+				cycleParentID = pid
 				break
 			}
 			if _, ok := rm.Tickets[pid]; !ok {
@@ -806,6 +809,7 @@ func (s *Service) RelTree(ctx context.Context, shared SharedOptions, rawTicketID
 			FocusedID:        tid,
 			DanglingParentID: danglingParent,
 			CycleDetected:    cycleDetected,
+			CycleParentID:    cycleParentID,
 			Expand:           expand,
 		}
 		return nil

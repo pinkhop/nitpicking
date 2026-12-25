@@ -187,7 +187,7 @@ While the variable is set, the agent can run every `nitpicking` command, includi
 ## Limitations
 
 - **Some invocations are missed.** The script recognizes `nitpicking` at the start of a command, after common prefixes such as `sudo` or `env`, and inside command substitutions. It does not see through nested shells (`bash -c "nitpicking ready"`), prefixes that take arguments (`timeout 10 nitpicking ready`), quoted command names, aliases, scripts that call `nitpicking` themselves, or running it from source (`go run ./cmd/nitpicking ready`).
-- **Some harmless commands are denied.** The script does not parse shell quoting, so quoted text can look like an invocation when `nitpicking` starts a line or follows a backtick, an opening parenthesis, or a `|`. This can affect commit messages, search patterns, and ticket text passed to `nit`. The agent can avoid it by writing the text to a file first, as in `nit comment add --ticket <ticket_id> < comment.json`.
+- **Some harmless commands are denied.** The script does not parse shell quoting, so quoted text can look like an invocation when `nitpicking` starts a line or follows a backtick, an opening parenthesis, or a `|`. This can affect commit messages, search patterns, and ticket text passed to `nit`. The agent can avoid it by writing the text to a file first, as in `nit comment add <ticket_id> < comment.json`.
 - **Only shell commands are checked.** The agent can still reach `nitpicking` through another tool, such as an MCP server that runs commands.
 
 

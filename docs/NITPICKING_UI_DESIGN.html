@@ -976,6 +976,7 @@
 <span class="c-cyan b">AUTH-3x8y1z</span>  P2   <span class="c-yellow">deferred</span>  <span class="c-dim">-</span> <span class="c-dim">-</span>  Support WebAuthn passkey enrollment flow
 <span class="c-cyan b">AUTH-6m3n8p</span>  P2   <span class="c-green">open</span>      <span class="c-green b">✓</span> <span class="c-dim">-</span>  Add unit tests for clock skew tolerance window
 <span class="c-cyan">AUTH-1a2b3c</span>  <span class="c-dim">P3</span>   <span class="c-dim">closed</span>    <span class="c-dim">-</span> <span class="c-dim">-</span>  <span class="c-dim">Document session cookie SameSite defaults</span>
+
 <span class="c-dim">6 tickets  ·  R: ✓ ready, C: ● claimed</span>
 <span class="c-dim">Hint: Some titles were truncated; pass --no-trunc to show full titles.</span>
 
@@ -983,12 +984,14 @@
 <span class="c-dim">ID           PRI  TITLE</span>
 <span class="c-cyan b">AUTH-7k2m9p</span>  <span class="c-red b">P0</span>   Fix JWT expiry off-by-one at midnight UTC
 <span class="c-cyan b">AUTH-6m3n8p</span>  P2   Add unit tests for clock skew tolerance window
+
 <span class="c-dim">2 ready tickets</span>
 
 <span class="c-prompt">$</span> nitpicking ready --label area:auth --order-by priority:desc
 <span class="c-dim">ID           PRI  TITLE</span>
 <span class="c-cyan b">AUTH-6m3n8p</span>  P2   Add unit tests for clock skew tolerance window
 <span class="c-cyan b">AUTH-7k2m9p</span>  <span class="c-red b">P0</span>   Fix JWT expiry off-by-one at midnight UTC
+
 <span class="c-dim">2 ready tickets  ·  ordered by priority:desc, ticket_id</span></pre>
           </div></div>
           <div class="rationale">
@@ -1241,6 +1244,7 @@
   <span class="c-yellow b">P1</span>   <span class="c-green">open</span>      <span class="c-dim">│  ├─</span> <span class="c-cyan">AUTH-4c5d7e</span>  Add dual-key keyring reload metric
   <span class="c-dim">P3</span>   <span class="c-dim">closed</span>    <span class="c-dim">│  └─</span> <span class="c-cyan">AUTH-1a2b3c</span>  <span class="c-dim">Document session cookie SameSite defaults</span>
   P2   <span class="c-yellow">deferred</span>  <span class="c-dim">└─</span> <span class="c-cyan">AUTH-3x8y1z</span>  Support WebAuthn passkey enrollment flow
+
 <span class="c-dim">▶ focused ticket  ·  (+N children) collapsed branch</span>
 <span class="c-dim">Hint: Collapsed branches show (+N children). Pass --expand siblings to expand</span>
 <span class="c-dim">      direct siblings, or --expand all to expand every branch in the tree.</span></pre>
@@ -1979,6 +1983,7 @@ only in second       5  <span class="c-dim">2026-12-06 16:05:00Z (2h ago)</span>
 <span class="c-cyan b">AUTH-5k8m0n</span>  <span class="c-green">→</span> <span class="c-dim">closed</span>
 <span class="c-cyan b">AUTH-5k9m1n</span>  <span class="c-yellow">skipped (claimed)</span>
 <span class="c-cyan b">AUTH-9x0z2a</span>  <span class="c-green">→</span> <span class="c-dim">closed</span>
+
 <span class="c-dim">2 closed  ·  1 skipped (claimed)</span>
 
 <span class="c-prompt">$</span> nitpicking state close-completed --author alice --reason "Done" --dry-run
@@ -1986,10 +1991,10 @@ only in second       5  <span class="c-dim">2026-12-06 16:05:00Z (2h ago)</span>
 <span class="c-cyan b">AUTH-5k8m0n</span>  <span class="c-yellow">→ would close</span>
 <span class="c-cyan b">AUTH-5k9m1n</span>  <span class="c-red">would fail</span>  <span class="c-magenta b">●</span> <span class="c-dim">claimed</span>
 <span class="c-cyan b">AUTH-9x0z2a</span>  <span class="c-yellow">→ would close</span>
+
 <span class="c-dim">3 candidates  ·  1 claimed (●)</span>
 <span class="c-dim">Hint: Claimed candidates block closing by default; release the claims first,</span>
 <span class="c-dim">      or pass --on-claimed skip to skip them.</span>
-
 <span class="banner-warn">[DRY RUN]</span> <span class="c-yellow">No workspace state or local claims were modified.</span></pre>
           </div></div>
           <div class="rationale">
@@ -2018,6 +2023,7 @@ only in second       5  <span class="c-dim">2026-12-06 16:05:00Z (2h ago)</span>
 <span class="c-cyan b">AUTH-4c5d6e</span>  deleted (children: detach)
 <span class="c-cyan b">AUTH-1a2b3c</span>  <span class="c-dim">detached (parent cleared)</span>
 <span class="c-cyan b">AUTH-4c5d7e</span>  <span class="c-dim">detached (parent cleared)</span>
+
 <span class="c-dim">1 deleted  ·  2 children detached</span>
 
 <span class="c-prompt">$</span> nitpicking ticket delete --author alice AUTH-4c5d6e \
@@ -2026,6 +2032,7 @@ only in second       5  <span class="c-dim">2026-12-06 16:05:00Z (2h ago)</span>
 <span class="c-cyan b">AUTH-4c5d6e</span>  deleted (children: delete)
 <span class="c-cyan b">AUTH-1a2b3c</span>  <span class="c-dim">deleted (descendant)</span>
 <span class="c-cyan b">AUTH-4c5d7e</span>  <span class="c-dim">deleted (descendant)</span>
+
 <span class="c-dim">3 deleted</span></pre>
           </div></div>
         </div>
@@ -2532,6 +2539,7 @@ AUTH-9p1q2r<span class="c-dim">⇥</span>P1<span class="c-dim">⇥</span>open<sp
 <span class="c-dim">ID           PRI  STATE     R C  TITLE</span>
 <span class="c-cyan b">AUTH-7k2m9p</span>  <span class="c-red b">P0</span>   <span class="c-green">open</span>      <span class="c-green b">✓</span> <span class="c-dim">-</span>  Fix JWT expiry off-by-one…
 <span class="c-cyan b">AUTH-4c5d6e</span>  <span class="c-yellow b">P1</span>   <span class="c-green">open</span>      <span class="c-dim">-</span> <span class="c-magenta b">●</span>  Rotate signing keys withou…
+
 <span class="c-dim">2 tickets  ·  R: ✓ ready, C: ● claimed</span>
 <span class="c-dim">Hint: Some titles were truncated; pass --no-trunc to show</span>
 <span class="c-dim">      full titles.</span>
@@ -2563,6 +2571,7 @@ AUTH-9p1q2r<span class="c-dim">⇥</span>P1<span class="c-dim">⇥</span>open<sp
 <span class="c-cyan b">AUTH-7k2m9p</span>  <span class="c-red b">P0</span>   <span class="c-green">open</span>      <span class="c-green b">✓</span> <span class="c-dim">-</span>  Fix JWT expiry off-by-one at midnight UTC
 <span class="c-cyan b">AUTH-4c5d6e</span>  <span class="c-yellow b">P1</span>   <span class="c-green">open</span>      <span class="c-dim">-</span> <span class="c-magenta b">●</span>  Rotate signing keys without dropping sessions
 <span class="c-cyan b">AUTH-9p1q2r</span>  <span class="c-yellow b">P1</span>   <span class="c-green">open</span>      <span class="c-dim">-</span> <span class="c-dim">-</span>  Add OAuth PKCE verifier validation for mobile and desktop clients
+
 <span class="c-dim">3 tickets  ·  R: ✓ ready, C: ● claimed</span></pre>
           </div></div>
         </div>
@@ -2582,6 +2591,7 @@ AUTH-9p1q2r<span class="c-dim">⇥</span>P1<span class="c-dim">⇥</span>open<sp
 <span class="c-dim">ID                 PRI  STATE     R C  TITLE</span>
 <span class="c-cyan b">NITPICKING-7k2m9p</span>  <span class="c-red b">P0</span>   <span class="c-green">open</span>      <span class="c-green b">✓</span> <span class="c-dim">-</span>  Fix JWT expiry off-by-one at midnight UTC
 <span class="c-cyan b">NITPICKING-a1b2c3</span>  <span class="c-yellow b">P1</span>   <span class="c-green">open</span>      <span class="c-dim">-</span> <span class="c-magenta b">●</span>  Rotate signing keys without dropping ses…
+
 <span class="c-dim">2 tickets  ·  R: ✓ ready, C: ● claimed</span>
 <span class="c-dim">Hint: Some titles were truncated; pass --no-trunc to show full titles.</span>
 
@@ -2592,6 +2602,7 @@ AUTH-9p1q2r<span class="c-dim">⇥</span>P1<span class="c-dim">⇥</span>open<sp
   <span class="c-yellow b">P1</span>   <span class="c-green">open</span>         <span class="c-dim">└─</span> <span class="c-cyan">NITPICKING-4c5d6e</span>  Rotate signing keys without dropping…
   <span class="c-red b">P0</span>   <span class="c-green">open</span>            <span class="c-dim">└─</span> <span class="c-cyan">NITPICKING-7k2m9p</span>  Fix JWT expiry off-by-one at midni…
 <span class="focus-line"><span class="c-blue b">▶</span> P2   <span class="c-green">open</span>               <span class="c-dim">└─</span> <span class="c-cyan b">NITPICKING-5d6e7f</span>  <span class="c-white b">Add unit tests for clock skew t…</span></span>
+
 <span class="c-dim">▶ focused ticket  ·  (+N children) collapsed branch</span>
 <span class="c-dim">Hint: Some titles were truncated; pass --no-trunc to show full titles.</span>
 

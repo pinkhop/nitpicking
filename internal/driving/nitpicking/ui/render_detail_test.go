@@ -427,3 +427,63 @@ func TestRenderRelSummary_Hierarchies_ColorPreservesBlankLineBetweenComponents(t
 		t.Fatalf("expected single blank line between #1 and #2 in colored output:\ngot:  %q\nwant substring: %q", got, wantSep)
 	}
 }
+
+func TestRenderQueryTally_CommentsSection(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name     string
+		res      core.TallyResult
+		wantSubs []string
+	}{
+		{
+			name: "zero comments",
+			res:  core.TallyResult{ReasonsNotReady: map[string]int{}},
+			wantSubs: []string{
+				"Comments (0 total)",
+				"open: 0   deferred: 0   closed: 0",
+			},
+		},
+		{
+			name: "populated comments across all states",
+			res: core.TallyResult{
+				Total:           3,
+				Open:            1,
+				Deferred:        1,
+				Closed:          1,
+				Ready:           1,
+				Comments:        core.TallyComments{Total: 18, Open: 10, Deferred: 2, Closed: 6},
+				ReasonsNotReady: map[string]int{"deferred": 1, "closed": 1},
+			},
+			wantSubs: []string{
+				"Comments (18 total)",
+				"open: 10   deferred: 2   closed: 6",
+			},
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			// Given
+			cfg := ui.DisplayConfig{IsTTY: false, Color: false, Width: 80}
+			theme := ui.NewTheme(false)
+
+			// When
+			got := ui.RenderQueryTally(tc.res, cfg, theme)
+
+			// Then
+			for _, sub := range tc.wantSubs {
+				if !strings.Contains(got, sub) {
+					t.Errorf("expected %q in rendered tally:\n%s", sub, got)
+				}
+			}
+			commentsIdx := strings.Index(got, "Comments (")
+			reasonsIdx := strings.Index(got, "Reasons Not Ready")
+			if commentsIdx < 0 || reasonsIdx < 0 || commentsIdx >= reasonsIdx {
+				t.Errorf("expected Comments section before Reasons Not Ready section:\n%s", got)
+			}
+		})
+	}
+}

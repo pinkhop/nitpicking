@@ -1085,7 +1085,16 @@ func TestNit_All35LeafCommands_WiringAndJSONFloor(t *testing.T) {
 		t.Parallel()
 
 		// Given
-		stub := &stubTicketService{tallyRes: core.TallyResult{Total: 3, Open: 1, Deferred: 1, Closed: 1, Ready: 1, Claimed: 1, ReasonsNotReady: map[string]int{"claimed": 1}}}
+		stub := &stubTicketService{tallyRes: core.TallyResult{
+			Total:           3,
+			Open:            1,
+			Deferred:        1,
+			Closed:          1,
+			Ready:           1,
+			Claimed:         1,
+			Comments:        core.TallyComments{Total: 5, Open: 2, Deferred: 1, Closed: 2},
+			ReasonsNotReady: map[string]int{"claimed": 1},
+		}}
 
 		// When
 		code, out, errOut := runNitStub(t, stub, "", false, nil, "query", "tally")
@@ -1094,7 +1103,50 @@ func TestNit_All35LeafCommands_WiringAndJSONFloor(t *testing.T) {
 		if code != 0 || errOut != "" || stub.calledMethod != "QueryTally" {
 			t.Fatalf("unexpected: code=%d err=%q", code, errOut)
 		}
-		assertHasKeys(t, unmarshalJSONObject(t, out), "total", "by_state", "ready", "claimed", "reasons_not_ready")
+		obj := unmarshalJSONObject(t, out)
+		assertHasKeys(t, obj, "total", "by_state", "ready", "claimed", "comments", "reasons_not_ready")
+		comments, ok := obj["comments"].(map[string]any)
+		if !ok {
+			t.Fatalf("comments field missing or not object: %#v", obj["comments"])
+		}
+		assertHasKeys(t, comments, "total", "by_state")
+		if comments["total"] != float64(5) {
+			t.Fatalf("comments.total = %v, want 5", comments["total"])
+		}
+		byState, ok := comments["by_state"].(map[string]any)
+		if !ok {
+			t.Fatalf("comments.by_state missing or not object: %#v", comments["by_state"])
+		}
+		if byState["open"] != float64(2) || byState["deferred"] != float64(1) || byState["closed"] != float64(2) {
+			t.Fatalf("comments.by_state = %#v, want open:2 deferred:1 closed:2", byState)
+		}
+	})
+
+	t.Run("query tally serializes zero comment counts", func(t *testing.T) {
+		t.Parallel()
+
+		// Given
+		stub := &stubTicketService{tallyRes: core.TallyResult{ReasonsNotReady: map[string]int{}}}
+
+		// When
+		code, out, errOut := runNitStub(t, stub, "", false, nil, "query", "tally")
+
+		// Then
+		if code != 0 || errOut != "" || stub.calledMethod != "QueryTally" {
+			t.Fatalf("unexpected: code=%d err=%q", code, errOut)
+		}
+		obj := unmarshalJSONObject(t, out)
+		comments, ok := obj["comments"].(map[string]any)
+		if !ok {
+			t.Fatalf("comments field missing or not object: %#v", obj["comments"])
+		}
+		byState, ok := comments["by_state"].(map[string]any)
+		if !ok {
+			t.Fatalf("comments.by_state missing or not object: %#v", comments["by_state"])
+		}
+		if comments["total"] != float64(0) || byState["open"] != float64(0) || byState["deferred"] != float64(0) || byState["closed"] != float64(0) {
+			t.Fatalf("zero comments = %#v, want all 0", comments)
+		}
 	})
 
 	t.Run("rel add", func(t *testing.T) {

@@ -364,6 +364,12 @@ func RenderQueryTally(res core.TallyResult, cfg DisplayConfig, theme Theme) stri
 		theme.S(theme.GreenBold, fmt.Sprintf("ready: %d", res.Ready)),
 		theme.S(theme.MagentaBold, fmt.Sprintf("claimed (all states): %d", res.Claimed)))
 
+	sb.WriteString(theme.SectionHeader(fmt.Sprintf("Comments (%d total)", res.Comments.Total), ruleW) + "\n")
+	fmt.Fprintf(&sb, "  %s %d   %s %d   %s %d\n\n",
+		theme.S(theme.Green, "open:"), res.Comments.Open,
+		theme.S(theme.Yellow, "deferred:"), res.Comments.Deferred,
+		theme.S(theme.Dim, "closed:"), res.Comments.Closed)
+
 	sb.WriteString(theme.SectionHeader("Reasons Not Ready (counts overlap)", ruleW) + "\n")
 	sb.WriteString(theme.S(theme.Dim, fmt.Sprintf("  %-22s  %5s  OF OPEN (%d)", "REASON", "COUNT", res.Open)) + "\n")
 	order := []string{

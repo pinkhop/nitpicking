@@ -896,6 +896,99 @@ func TestService_QueryTally_CountsAndEmptyWorkspace(t *testing.T) {
 		}
 		requireSame(t, "populated tally", want, got)
 	})
+
+	t.Run("aggregates comments by owning ticket state and excludes deleted tickets", func(t *testing.T) {
+		t.Parallel()
+
+		// Given
+		svc, _ := newSeededWorkspace(
+			t,
+			seedTicket{ID: "APP-aaaaaa", State: crdt.StateOpen},
+			seedTicket{ID: "APP-bbbbbb", State: crdt.StateDeferred},
+			seedTicket{ID: "APP-cccccc", State: crdt.StateClosed},
+			seedTicket{ID: "APP-dddddd", State: crdt.StateOpen}, // no comments
+			seedTicket{ID: "APP-eeeeee", State: crdt.StateOpen}, // will be deleted
+		)
+		addComment := func(tid, body string) {
+			t.Helper()
+			if _, err := svc.CommentAdd(t.Context(), human(), tid, body); err != nil {
+				t.Fatalf("precondition failed: comment add on %s: %v", tid, err)
+			}
+		}
+		addComment("APP-aaaaaa", "open 1")
+		addComment("APP-aaaaaa", "open 2")
+		addComment("APP-bbbbbb", "deferred 1")
+		addComment("APP-cccccc", "closed 1")
+		addComment("APP-eeeeee", "deleted 1")
+		if _, err := svc.TicketDelete(t.Context(), core.TicketDeleteRequest{
+			Shared:   human(),
+			TicketID: "APP-eeeeee",
+		}); err != nil {
+			t.Fatalf("precondition failed: delete APP-eeeeee: %v", err)
+		}
+
+		// When
+		got, err := svc.QueryTally(t.Context(), human())
+		// Then
+		if err != nil {
+			t.Fatalf("QueryTally failed: %v", err)
+		}
+		wantComments := core.TallyComments{
+			Total:    4,
+			Open:     2,
+			Deferred: 1,
+			Closed:   1,
+		}
+		requireSame(t, "comment tally", wantComments, got.Comments)
+	})
+
+	t.Run("state transitions move comment counts to the new state", func(t *testing.T) {
+		t.Parallel()
+
+		// Given
+		svc, _ := newSeededWorkspace(
+			t,
+			seedTicket{ID: "APP-aaaaaa", State: crdt.StateOpen},
+		)
+		for _, body := range []string{"note 1", "note 2"} {
+			if _, err := svc.CommentAdd(t.Context(), human(), "APP-aaaaaa", body); err != nil {
+				t.Fatalf("precondition failed: comment add: %v", err)
+			}
+		}
+
+		// When: defer
+		if _, err := svc.StateDefer(t.Context(), core.StateDeferRequest{Shared: human(), TicketID: "APP-aaaaaa"}); err != nil {
+			t.Fatalf("precondition failed: state defer: %v", err)
+		}
+		afterDefer, err := svc.QueryTally(t.Context(), human())
+		// Then
+		if err != nil {
+			t.Fatalf("QueryTally after defer failed: %v", err)
+		}
+		requireSame(t, "comments after defer", core.TallyComments{Total: 2, Open: 0, Deferred: 2, Closed: 0}, afterDefer.Comments)
+
+		// When: undefer
+		if _, err := svc.StateUndefer(t.Context(), core.StateUndeferRequest{Shared: human(), TicketID: "APP-aaaaaa"}); err != nil {
+			t.Fatalf("precondition failed: state undefer: %v", err)
+		}
+		afterUndefer, err := svc.QueryTally(t.Context(), human())
+		// Then
+		if err != nil {
+			t.Fatalf("QueryTally after undefer failed: %v", err)
+		}
+		requireSame(t, "comments after undefer", core.TallyComments{Total: 2, Open: 2, Deferred: 0, Closed: 0}, afterUndefer.Comments)
+
+		// When: close (appends closing_reason as a comment on the closed ticket)
+		if _, err := svc.StateClose(t.Context(), core.StateCloseRequest{Shared: human(), TicketID: "APP-aaaaaa", ClosingReason: "Done"}); err != nil {
+			t.Fatalf("precondition failed: state close: %v", err)
+		}
+		afterClose, err := svc.QueryTally(t.Context(), human())
+		// Then
+		if err != nil {
+			t.Fatalf("QueryTally after close failed: %v", err)
+		}
+		requireSame(t, "comments after close", core.TallyComments{Total: 3, Open: 0, Deferred: 0, Closed: 3}, afterClose.Comments)
+	})
 }
 
 func ticketIDsOf(views []*core.TicketView) []string {

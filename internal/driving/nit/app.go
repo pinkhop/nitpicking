@@ -809,8 +809,16 @@ func buildRootCommand(
 									Deferred int `json:"deferred"`
 									Closed   int `json:"closed"`
 								} `json:"by_state"`
-								Ready           int            `json:"ready"`
-								Claimed         int            `json:"claimed"`
+								Ready    int `json:"ready"`
+								Claimed  int `json:"claimed"`
+								Comments struct {
+									Total   int `json:"total"`
+									ByState struct {
+										Open     int `json:"open"`
+										Deferred int `json:"deferred"`
+										Closed   int `json:"closed"`
+									} `json:"by_state"`
+								} `json:"comments"`
 								ReasonsNotReady map[string]int `json:"reasons_not_ready"`
 							}{
 								Total: res.Total,
@@ -819,8 +827,23 @@ func buildRootCommand(
 									Deferred int `json:"deferred"`
 									Closed   int `json:"closed"`
 								}{Open: res.Open, Deferred: res.Deferred, Closed: res.Closed},
-								Ready:           res.Ready,
-								Claimed:         res.Claimed,
+								Ready:   res.Ready,
+								Claimed: res.Claimed,
+								Comments: struct {
+									Total   int `json:"total"`
+									ByState struct {
+										Open     int `json:"open"`
+										Deferred int `json:"deferred"`
+										Closed   int `json:"closed"`
+									} `json:"by_state"`
+								}{
+									Total: res.Comments.Total,
+									ByState: struct {
+										Open     int `json:"open"`
+										Deferred int `json:"deferred"`
+										Closed   int `json:"closed"`
+									}{Open: res.Comments.Open, Deferred: res.Comments.Deferred, Closed: res.Comments.Closed},
+								},
 								ReasonsNotReady: res.ReasonsNotReady,
 							})
 						},

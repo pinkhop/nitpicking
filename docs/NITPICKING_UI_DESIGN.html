@@ -678,8 +678,8 @@
               </tr>
               <tr>
                 <td>Pills &amp; Anomaly Tokens</td>
-                <td>Bracketed pills: <code>[DRY RUN]</code>, <code>[UNHEALTHY]</code>, <code>[HEALTHY]</code>, <code>[MERGED]</code>, <code>[COMBINED]</code>, <code>[cycle]</code> (<code>rel summary</code> cycle ghost row); exact tokens: <code>[dangling_parent]</code>, <code>[parent_cycle]</code>, <code>[blocker_cycle]</code></td>
-                <td>Bracketed pills remain legible under <code>NO_COLOR</code>; anomaly tokens always use their canonical spelling (<code>NP-FLAGS-005</code>). Post-merge <code>blocker_cycle</code> diagnostics keep their exact token in <code>workspace doctor</code>; <code>rel summary</code> flags broken back-edges directly on the repeated target row with <code>↻ &lt;ticket_id&gt; [cycle]</code> (<code>@</code> in <code>ASCIILarge</code>).</td>
+                <td>Bracketed pills: <code>[DRY RUN]</code>, <code>[UNHEALTHY]</code>, <code>[HEALTHY]</code>, <code>[MERGED]</code>, <code>[COMBINED]</code>, <code>[cycle]</code> (<code>rel summary</code> hierarchies &amp; blocking chains, and <code>rel tree</code> cycle closing row); exact tokens: <code>[dangling_parent]</code>, <code>[parent_cycle]</code>, <code>[blocker_cycle]</code></td>
+                <td>Bracketed pills remain legible under <code>NO_COLOR</code>; anomaly tokens always use their canonical spelling (<code>NP-FLAGS-005</code>). Post-merge <code>parent_cycle</code> and <code>blocker_cycle</code> diagnostics keep their exact tokens in <code>workspace doctor</code>; <code>rel summary</code> and <code>rel tree</code> flag broken parent back-edges directly on the repeated ancestor row with <code>&lt;ticket_id&gt; [cycle]</code> (and blocking-chain back-edges with <code>↻ &lt;ticket_id&gt; [cycle]</code>, or <code>@</code> in <code>ASCIILarge</code>).</td>
               </tr>
               <tr>
                 <td>Row Geometry &amp; Timestamps</td>
@@ -1231,7 +1231,7 @@
             <span class="lineage">Inspired by <code>lsblk</code> and <code>systemd-analyze critical-chain</code></span>
           </div>
           <p>
-            Anchors a 2-character focus gutter (<code>▶ </code>), <code>PRI</code>, and <code>STATE</code> in fixed left-hand columns — completely decoupled from tree depth — and renders the box-drawing hierarchy (<code>├─</code>, <code>└─</code>, <code>│</code>), <code>ID</code>, <code>TITLE</code>, and compact <code>(+N children)</code> unexpanded-sibling counts on the right!
+            Anchors a 2-character focus gutter (<code>▶ </code>), <code>PRI</code>, and <code>STATE</code> in fixed left-hand columns — completely decoupled from tree depth — and renders the box-drawing hierarchy (<code>├─ </code>, <code>└─ </code>, <code>│  </code>), <code>ID</code>, <code>TITLE</code>, and compact <code>(+N children)</code> unexpanded-sibling counts on the right. When <code>NO_COLOR</code>, non-TTY, <code>TERM=dumb</code>, or <code>ACCESSIBLE=1</code> applies, connectors fall back to pure ASCII (<code>|- </code>, <code>\- </code>, <code>|  </code>), the focus marker becomes <code>&gt;</code>, and the legend separator becomes <code>|</code> with zero ANSI escapes.
           </p>
           <div class="term-wrap"><div class="term-frame">
             <div class="term-bar"><span><span class="term-dots"><i></i><i></i><i></i></span>TTY · 80 columns</span><span><code>nitpicking rel tree AUTH-4c5d6e</code></span></div>
@@ -1250,7 +1250,7 @@
 <span class="c-dim">      direct siblings, or --expand all to expand every branch in the tree.</span></pre>
           </div></div>
           <div class="term-wrap"><div class="term-frame">
-            <div class="term-bar"><span><span class="term-dots"><i></i><i></i><i></i></span>TTY · 80 columns</span><span>Top-of-tree anomaly banners (<code>[dangling_parent]</code> &amp; <code>[parent_cycle]</code>)</span></div>
+            <div class="term-bar"><span><span class="term-dots"><i></i><i></i><i></i></span>TTY · 80 columns</span><span>Anomaly display (<code>[dangling_parent]</code> banner &amp; inline <code>[cycle]</code> closing row)</span></div>
             <pre class="term-ruler">12345678901234567890123456789012345678901234567890123456789012345678901234567890</pre>
             <pre class="term-body"><span class="c-prompt">$</span> nitpicking rel tree AUTH-8z2v4w
 <span class="c-yellow b">[dangling_parent]</span> <span class="c-cyan">AUTH-dead00</span>
@@ -1259,10 +1259,10 @@
   P2   <span class="c-yellow">deferred</span>  <span class="c-dim">└─</span> <span class="c-cyan">AUTH-8z2v5w</span>  Capture Redis connection pool timeout traces
 
 <span class="c-prompt">$</span> nitpicking rel tree AUTH-6c1y2z
-<span class="c-red b">[parent_cycle]</span> <span class="c-cyan">AUTH-6c1y2z</span>, <span class="c-cyan">AUTH-6c1y3z</span>
 <span class="c-dim">  PRI  STATE     HIERARCHY</span>
 <span class="focus-line"><span class="c-blue b">▶</span> P2   <span class="c-green">open</span>      <span class="c-cyan b">AUTH-6c1y2z</span>  <span class="c-white b">Sync OAuth session state across workers</span>          </span>
-  P2   <span class="c-green">open</span>      <span class="c-dim">└─</span> <span class="c-cyan">AUTH-6c1y3z</span>  Mirror worker session cache invalidations</pre>
+  P2   <span class="c-green">open</span>      <span class="c-dim">└─</span> <span class="c-cyan">AUTH-6c1y3z</span>  Mirror worker session cache invalidations
+                    <span class="c-dim">└─</span> <span class="c-cyan">AUTH-6c1y2z</span> <span class="c-red b">[cycle]</span></pre>
           </div></div>
           <div class="rationale">
             <div class="rationale-box"><strong>Layout Rules</strong>Keeping <code>PRI</code> and <code>STATE</code> in fixed columns on the left makes scanning priorities and states across an entire tree effortless — indentation never pushes badges raggedly across the screen.</div>
@@ -1284,13 +1284,13 @@
             <span class="lineage">Powered by <code>renderdag-go</code> vertical rail DAGs</span>
           </div>
           <p>
-            For <code>rel summary</code>, renders each hierarchy as a compact mini-tree, each blocking chain as a vertical <code>renderdag-go</code> rail DAG (canonical <code>TicketID</code>s only; <code>BoxDrawingRenderer</code> curved glyphs with <code>MinRowHeight: 2</code>; <code>dim</code> rails and downward <code>▼</code> arrival cues injected above non-entry nodes; <code>cyan</code> <code>■</code> node glyphs and IDs preserving <code>●</code> strictly for <code>claimed</code>; outgoing links ordered furthest-downstream-first so spine edges stay straight on the left; inline <code>#N</code> on row 0 with subtle <code>┄┄┄</code> dividers between chains; post-merge cycles broken deterministically into one shared ghost target row per unique target rendered with <code>red bold</code> <code>↻</code> and <code>[cycle]</code> with no <code>[blocker_cycle]</code> header badge; trailing blank padding trimmed per chain), and each related cluster as a wrapped <code>↔</code> list. When <code>NO_COLOR</code>, non-TTY, <code>TERM=dumb</code>, or <code>ACCESSIBLE=1</code> applies, blocking chains switch to <code>ASCIILargeRenderer</code> (<code>MinRowHeight: 2</code>, zero ANSI escapes) using pure ASCII glyphs (<code>o</code> nodes, <code>v</code> arrival cues, <code>@</code> cycle ghost nodes, <code>---</code> chain dividers, and <code>[blocker v blocked]</code> header). For <code>rel graph</code>, prints each node in canonical ID order with its active edges indented right underneath — scaling smoothly to hundreds of tickets in 80 columns.
+            For <code>rel summary</code>, renders each hierarchy as a compact top-down indented tree matching <code>rel tree</code> (Unicode <code>├─ </code>, <code>│  </code>, <code>└─ </code> in rich TTY mode, sorted deterministically by canonical <code>TicketID</code>; dangling parents displayed inline on the root line as <code>ROOT -&gt; MISSING [dangling_parent] (N tickets)</code> including 1-ticket components; post-merge parent cycles starting at the lexicographically smallest cycle member and terminating the back-edge by repeating that ancestor labeled <code>[cycle]</code> with no <code>[parent_cycle]</code> header badge), each blocking chain as a vertical <code>renderdag-go</code> rail DAG (canonical <code>TicketID</code>s only; <code>BoxDrawingRenderer</code> curved glyphs with <code>MinRowHeight: 2</code>; <code>dim</code> rails and downward <code>▼</code> arrival cues injected above non-entry nodes; <code>cyan</code> <code>■</code> node glyphs and IDs preserving <code>●</code> strictly for <code>claimed</code>; outgoing links ordered furthest-downstream-first so spine edges stay straight on the left; inline <code>#N</code> on row 0 with subtle <code>┄┄┄</code> dividers between chains; post-merge cycles broken deterministically into one shared ghost target row per unique target rendered with <code>red bold</code> <code>↻</code> and <code>[cycle]</code> with no <code>[blocker_cycle]</code> header badge; trailing blank padding trimmed per chain), and each related cluster as a wrapped <code>↔</code> list. When <code>NO_COLOR</code>, non-TTY, <code>TERM=dumb</code>, or <code>ACCESSIBLE=1</code> applies, hierarchies fall back to pure ASCII connectors (<code>|- </code>, <code>|  </code>, <code>\- </code>) and blocking chains switch to <code>ASCIILargeRenderer</code> (<code>MinRowHeight: 2</code>, zero ANSI escapes) using pure ASCII glyphs (<code>o</code> nodes, <code>v</code> arrival cues, <code>@</code> cycle ghost nodes, <code>---</code> chain dividers, and <code>[blocker v blocked]</code> header). For <code>rel graph</code>, prints each node in canonical ID order with its active edges indented right underneath — scaling smoothly to hundreds of tickets in 80 columns.
           </p>
           <div class="term-wrap"><div class="term-frame">
             <div class="term-bar"><span><span class="term-dots"><i></i><i></i><i></i></span>TTY · 80 columns</span><span><code>nitpicking rel summary</code> &amp; <code>nitpicking rel graph</code></span></div>
             <pre class="term-ruler">12345678901234567890123456789012345678901234567890123456789012345678901234567890</pre>
             <pre class="term-body"><span class="c-prompt">$</span> nitpicking rel summary
-<span class="c-white b">Hierarchies (2)</span> <span class="c-dim">────────────────────────────────────────────────────────────────</span>
+<span class="c-white b">Hierarchies (3)</span> <span class="c-dim">────────────────────────────────────────────────────────────────</span>
   <span class="c-dim">#1</span>  <span class="c-cyan">AUTH-0r0t1v</span> <span class="c-dim">(6 tickets)</span>
       <span class="c-dim">├─</span> <span class="c-cyan">AUTH-2d4f8h</span>
       <span class="c-dim">│  └─</span> <span class="c-cyan">AUTH-5t6v7w</span>
@@ -1298,8 +1298,12 @@
       <span class="c-dim">└─</span> <span class="c-cyan">AUTH-4c5d6e</span>
          <span class="c-dim">└─</span> <span class="c-cyan">AUTH-4c5d7e</span>
 
-  <span class="c-dim">#2</span>  <span class="c-cyan">AUTH-8z2v4w</span> <span class="c-yellow b">[dangling_parent]</span> <span class="c-cyan">AUTH-dead00</span> <span class="c-dim">(2 tickets)</span>
+  <span class="c-dim">#2</span>  <span class="c-cyan">AUTH-8z2v4w</span> <span class="c-dim">-&gt;</span> <span class="c-cyan">AUTH-dead00</span> <span class="c-yellow b">[dangling_parent]</span> <span class="c-dim">(2 tickets)</span>
       <span class="c-dim">└─</span> <span class="c-cyan">AUTH-8z2v5w</span>
+
+  <span class="c-dim">#3</span>  <span class="c-cyan">AUTH-6c1y2z</span> <span class="c-dim">(2 tickets)</span>
+      <span class="c-dim">└─</span> <span class="c-cyan">AUTH-6c1y3z</span>
+         <span class="c-dim">└─</span> <span class="c-cyan">AUTH-6c1y2z</span> <span class="c-red b">[cycle]</span>
 
 <span class="c-white b">Blocking Chains (3)</span> <span class="c-dim">[blocker ▼ blocked] ────────────────────────────────────────</span>
   <span class="c-dim">#1</span>  <span class="c-cyan">■</span>  <span class="c-cyan">AUTH-8z2v4w</span>

@@ -25,7 +25,7 @@ The table below summarizes both bare root invocations and all 45 commands define
 | Query | `query blocked` | `nitpicking`, `nit` | List open blocked tickets with direct and inherited unresolved blocker IDs in default or caller-specified order (optional `--label`, `--parent`, `--ancestors`, `--descendants`, `--priority`, `--claimed` / `--unclaimed`, `--created-by`, `--order-by`). |
 | Query | `query closable` | `nitpicking`, `nit` | List open non-leaf tickets whose `reasons_not_ready` contains `descendants_closed` in default or caller-specified order (optional `--label`, `--parent`, `--ancestors`, `--priority`, `--claimed` / `--unclaimed`, `--created-by`, `--order-by`). |
 | Query | `query search` | `nitpicking`, `nit` | Search tickets across text fields and creating author (`<query>`, optional `--include-comments`, `--state`, `--label`, `--priority`, `--parent`, `--ancestors`, `--descendants`, `--claimed` / `--unclaimed`, `--ready` / `--not-ready`, `--created-by`). |
-| Query | `query tally` | `nitpicking`, `nit` | Show workspace-wide ticket counts by state, readiness, claims, and `reasons_not_ready`. |
+| Query | `query tally` | `nitpicking`, `nit` | Show workspace-wide ticket counts by state, readiness, claims, comment counts by ticket state, and `reasons_not_ready`. |
 | Relationships | `rel add` | `nitpicking`, `nit` | Add a `blocked_by`, `blocks`, or `related_to` relationship (`--source`, `--type`, `--target`). |
 | Relationships | `rel remove` | `nitpicking`, `nit` | Remove a `blocked_by`, `blocks`, or `related_to` relationship (`--source`, `--type`, `--target`). |
 | Relationships | `rel summary` | `nitpicking`, `nit` | Show grouped hierarchies, blocking chains, and `related_to` clusters across active tickets (optionally `--include-closed`). |

@@ -1,6 +1,6 @@
 # Nitpicking CLI (`nitpicking` and `nit`) — Specification
 
-- **Version:** 1.2.0
+- **Version:** 1.3.0
 - **Version Date:** 2026-12-25
 - **Status:** Approved
 

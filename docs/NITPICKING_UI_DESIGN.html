@@ -1369,7 +1369,7 @@
       <section id="sec-tally">
         <h2>8. Multi-Dimensional Aggregates: <code>query tally</code> and <code>ticket progress</code></h2>
         <p>
-          <strong>Scope &amp; Requirements:</strong> <code>query tally</code> must convey total tickets, the 3 mutually exclusive states, <code>ready</code>, total <code>claimed</code> across <em>all</em> states, and every non-zero <code>reasons_not_ready</code> token (which overlap on open tickets and include open-only <code>claimed</code>). The layout must prevent operators from misreading overlapping counts as additive percentages.
+          <strong>Scope &amp; Requirements:</strong> <code>query tally</code> must convey total tickets, the 3 mutually exclusive states, <code>ready</code>, total <code>claimed</code> across <em>all</em> states, total and by-state (<code>open</code>, <code>deferred</code>, <code>closed</code>) comment counts over non-deleted tickets (reporting <code>0</code> when empty), and every non-zero <code>reasons_not_ready</code> token (which overlap on open tickets and include open-only <code>claimed</code>). The layout must prevent operators from misreading overlapping counts as additive percentages and keep comment counts distinct from ticket counts.
         </p>
 
         <div class="pattern">
@@ -1378,7 +1378,7 @@
             <span class="lineage">Inspired by <code>duf</code> and <code>tokei</code></span>
           </div>
           <p>
-            Splits output into three crystal-clear blocks: (1) additive state breakdown with percentages and compact 10-cell Unicode bars, (2) workflow highlights clearly labeling <code>claimed (all states)</code>, and (3) <code>Reasons Not Ready</code> explicitly annotated as overlapping counts across non-ready tickets — separating <code>claimed (open only)</code> unambiguously.
+            Splits output into four crystal-clear blocks: (1) additive state breakdown with percentages and compact 10-cell Unicode bars, (2) workflow highlights clearly labeling <code>claimed (all states)</code>, (3) <code>Comments</code> displaying total and per-state comment counts distinct from ticket counts, and (4) <code>Reasons Not Ready</code> explicitly annotated as overlapping counts across non-ready tickets — separating <code>claimed (open only)</code> unambiguously.
           </p>
           <div class="term-wrap"><div class="term-frame">
             <div class="term-bar"><span><span class="term-dots"><i></i><i></i><i></i></span>TTY · 80 columns</span><span><code>nitpicking query tally</code> &amp; <code>nitpicking ticket progress</code></span></div>
@@ -1392,6 +1392,9 @@
 <span class="c-dim">closed</span>               7   29.2%  <span class="c-dim">[███───────]</span>
 <span class="c-dim">────────────────────────────────────────────────────────────────────────────────</span>
 <span class="c-white b">Total</span>               24  100.0%  <span class="c-green b">ready: 5</span>   <span class="c-magenta b">claimed (all states): 4</span>
+
+<span class="c-white b">Comments (18 total)</span> <span class="c-dim">────────────────────────────────────────────────────────────</span>
+  <span class="c-green">open:</span> 10   <span class="c-yellow">deferred:</span> 2   <span class="c-dim">closed:</span> 6
 
 <span class="c-white b">Reasons Not Ready</span> <span class="c-dim">(counts overlap) ─────────────────────────────────────────────</span>
   <span class="c-dim">REASON                COUNT   OF OPEN (14)</span>
@@ -2103,7 +2106,7 @@ agent-auth-4f9a
 
 <span class="c-prompt">$</span> nitpicking version
 <span class="c-white b">nitpicking</span>   0.8.0
-<span class="c-dim">spec:</span>        1.2.0  <span class="c-dim">·</span>  <span class="c-dim">bundle formats:</span> 1  <span class="c-dim">·</span>  <span class="c-dim">platform:</span> darwin/arm64</pre>
+<span class="c-dim">spec:</span>        1.3.0  <span class="c-dim">·</span>  <span class="c-dim">bundle formats:</span> 1  <span class="c-dim">·</span>  <span class="c-dim">platform:</span> darwin/arm64</pre>
           </div></div>
         </div>
 
@@ -2939,7 +2942,7 @@ AUTH-9p1q2r<span class="c-dim">⇥</span>P1<span class="c-dim">⇥</span>open<sp
             <tr>
               <td><code>version</code> specification &amp; bundle formats (<a href="#sec-confirmations">Section 16</a>)</td>
               <td><code>NP-CMD-VERSION-001</code>, <code>NP-FLAGS-007</code></td>
-              <td>Shows the supported specification version (<code>spec: 1.2.0</code>) and every supported bundle format version (<code>bundle formats: 1</code>), matching the version written by <code>bundle create</code> and <code>bundle combine</code>.</td>
+              <td>Shows the supported specification version (<code>spec: 1.3.0</code>) and every supported bundle format version (<code>bundle formats: 1</code>), matching the version written by <code>bundle create</code> and <code>bundle combine</code>.</td>
             </tr>
             <tr>
               <td>Crockford Base32 IDs &amp; sorted blockers (<a href="#sec-blocked">Section 4</a>)</td>

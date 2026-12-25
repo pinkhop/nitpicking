@@ -39,7 +39,7 @@ func RenderReady(tickets []*core.TicketView, orderBy []string, trunc bool, cfg D
 			theme.Priority(tv.Priority),
 			title)
 	}
-	fmt.Fprintf(&sb, "%s\n", theme.S(theme.Dim, fmt.Sprintf("%d ready ticket(s)%s", len(tickets), orderByFooterSuffix(orderBy))))
+	fmt.Fprintf(&sb, "\n%s\n", theme.S(theme.Dim, fmt.Sprintf("%d ready ticket(s)%s", len(tickets), orderByFooterSuffix(orderBy))))
 	if anyTrunc {
 		sb.WriteString(theme.S(theme.Dim, "Hint: Pass --no-trunc to display full titles.") + "\n")
 	}
@@ -92,7 +92,7 @@ func RenderQueryList(tickets []*core.TicketView, orderBy []string, trunc bool, e
 			cGlyph,
 			titleStyled)
 	}
-	fmt.Fprintf(&sb, "%s\n", theme.S(theme.Dim, fmt.Sprintf("%d ticket(s)  ·  R: ✓ ready, C: ● claimed%s", len(tickets), orderByFooterSuffix(orderBy))))
+	fmt.Fprintf(&sb, "\n%s\n", theme.S(theme.Dim, fmt.Sprintf("%d ticket(s)  ·  R: ✓ ready, C: ● claimed%s", len(tickets), orderByFooterSuffix(orderBy))))
 	if anyTrunc {
 		sb.WriteString(theme.S(theme.Dim, "Hint: Pass --no-trunc to display full titles.") + "\n")
 	}

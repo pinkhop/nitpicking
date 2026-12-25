@@ -263,6 +263,7 @@ func TestRenderTicketShow_SummaryMode_Unchanged(t *testing.T) {
 		"  AUTH-4c5d6e-c9a4k7m  brisk-heron-6cee3ef7 · 2026-12-06 16:45:12Z",
 		"  possibly diverged: description, acceptance_criteria",
 		"  AUTH-4c5d6e-c2p9v4q  bob · 2026-12-07 10:12:33Z",
+		"",
 		"Hint: Pass --include-comments to display full comment bodies.",
 		"",
 	}, "\n")

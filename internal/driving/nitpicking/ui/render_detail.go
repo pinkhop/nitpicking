@@ -133,7 +133,7 @@ func RenderTicketShow(tv *core.TicketView, includeComments bool, now time.Time, 
 					fmt.Fprintf(&sb, "  %s %s\n", theme.S(theme.Yellow, "possibly diverged:"), strings.Join(c.PossiblyDivergedSlots, ", "))
 				}
 			}
-			sb.WriteString(theme.S(theme.Dim, "Hint: Pass --include-comments to display full comment bodies.") + "\n")
+			sb.WriteString("\n" + theme.S(theme.Dim, "Hint: Pass --include-comments to display full comment bodies.") + "\n")
 		}
 	}
 	return sb.String()
@@ -234,6 +234,9 @@ func RenderTicketHistory(entries []crdt.HistoryEntry, oneline bool, cfg DisplayC
 		if !last {
 			sb.WriteString(rail + "\n")
 		}
+	}
+	if len(entries) > 0 {
+		sb.WriteByte('\n')
 	}
 	fmt.Fprintf(&sb, "%s\n", theme.S(theme.Dim, fmt.Sprintf("%d durable event(s)  ·  + create, → state, ~ field, # label, ⇄ rel, ≡ comment, × dismiss", len(entries))))
 	return sb.String()
@@ -573,7 +576,7 @@ func RenderRelTree(res core.RelTreeResult, trunc bool, cfg DisplayConfig, theme 
 	}
 	walk(res.Root, "", "", true)
 
-	sb.WriteString(theme.S(theme.Dim, "▶ focused ticket  ·  (+N children) collapsed branch") + "\n")
+	sb.WriteString("\n" + theme.S(theme.Dim, "▶ focused ticket  ·  (+N children) collapsed branch") + "\n")
 	if anyCollapsed && res.Expand != core.ExpandAll {
 		sb.WriteString(theme.S(theme.Dim, "Hint: Pass --expand siblings or --expand all to expand collapsed branches.") + "\n")
 	}

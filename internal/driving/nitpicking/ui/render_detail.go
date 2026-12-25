@@ -402,31 +402,36 @@ func RenderQueryTally(res core.TallyResult, cfg DisplayConfig, theme Theme) stri
 
 // RenderRelSummary renders grouped hierarchies, blocking chains, and related clusters.
 func RenderRelSummary(res core.RelSummaryResult, cfg DisplayConfig, theme Theme) string {
+	renderTheme := theme
+	if cfg.Accessible {
+		renderTheme = NewTheme(false)
+	}
+
 	var sb strings.Builder
 	ruleW := min(cfg.Width, 80)
 
-	sb.WriteString(renderHierarchies(res.Hierarchies, ruleW, cfg, theme))
+	sb.WriteString(renderHierarchies(res.Hierarchies, ruleW, cfg, renderTheme))
 
 	sb.WriteByte('\n')
-	sb.WriteString(renderBlockingChains(res.BlockingChains, ruleW, cfg, theme))
+	sb.WriteString(renderBlockingChains(res.BlockingChains, ruleW, cfg, renderTheme))
 
 	sb.WriteByte('\n')
-	sb.WriteString(theme.SectionHeader(fmt.Sprintf("Related Clusters (%d)", len(res.RelatedClusters)), ruleW) + "\n")
+	sb.WriteString(renderTheme.SectionHeader(fmt.Sprintf("Related Clusters (%d)", len(res.RelatedClusters)), ruleW) + "\n")
 	for i, c := range res.RelatedClusters {
 		parts := make([]string, len(c.MemberIDs))
 		for j, id := range c.MemberIDs {
-			parts[j] = theme.S(theme.Cyan, id)
+			parts[j] = renderTheme.S(renderTheme.Cyan, id)
 		}
-		fmt.Fprintf(&sb, "  #%d  %s\n", i+1, strings.Join(parts, " "+theme.S(theme.Blue, "↔")+" "))
+		fmt.Fprintf(&sb, "  #%d  %s\n", i+1, strings.Join(parts, " "+renderTheme.S(renderTheme.Blue, "↔")+" "))
 	}
 
 	scope := "Active tickets only (open, deferred)"
 	if res.IncludeClosed {
 		scope = "All non-deleted tickets (including closed)"
 	}
-	sb.WriteString("\n" + theme.S(theme.Dim, scope) + "\n")
+	sb.WriteString("\n" + renderTheme.S(renderTheme.Dim, scope) + "\n")
 	if !res.IncludeClosed {
-		sb.WriteString(theme.S(theme.Dim, "Hint: Pass --include-closed to include closed tickets.") + "\n")
+		sb.WriteString(renderTheme.S(renderTheme.Dim, "Hint: Pass --include-closed to include closed tickets.") + "\n")
 	}
 	return sb.String()
 }

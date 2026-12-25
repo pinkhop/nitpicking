@@ -36,11 +36,11 @@ func ResolveDisplayConfig(streams shared.IOStreams, env shared.EnvLookup) Displa
 	clicolorForce := getEnv("CLICOLOR_FORCE")
 	colorForce := clicolorForce != "" && clicolorForce != "0"
 
-	isTTY := streams.StdoutIsTTY || (colorForce && !noColor && !termDumb)
-	color := isTTY && !noColor && !termDumb
+	isTTY := streams.StdoutIsTTY || (colorForce && !noColor && !accessible)
+	color := isTTY && !noColor && !accessible
 	color256 := color && supports256Color(getEnv("TERM"), getEnv("COLORTERM"))
-	errColor := (streams.StderrIsTTY || colorForce) && !noColor && !termDumb
-	ttyColor := !noColor && !termDumb
+	errColor := (streams.StderrIsTTY || colorForce) && !noColor && !accessible
+	ttyColor := !noColor && !accessible
 
 	width := 80
 	if streams.StdoutIsTTY && streams.StdoutFD != 0 {

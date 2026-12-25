@@ -10,6 +10,7 @@ import (
 	"github.com/pinkhop/nitpicking/internal/core"
 	"github.com/pinkhop/nitpicking/internal/crdt"
 	"github.com/pinkhop/nitpicking/internal/driving/nitpicking/ui"
+	"github.com/pinkhop/nitpicking/internal/driving/shared"
 )
 
 func sampleTicketWithComments() (*core.TicketView, time.Time) {
@@ -485,6 +486,107 @@ func TestRenderQueryTally_CommentsSection(t *testing.T) {
 			reasonsIdx := strings.Index(got, "Reasons Not Ready")
 			if commentsIdx < 0 || reasonsIdx < 0 || commentsIdx >= reasonsIdx {
 				t.Errorf("expected Comments section before Reasons Not Ready section:\n%s", got)
+			}
+		})
+	}
+}
+
+func TestRenderRelSummary_AccessibleDisablesANSIAllSections(t *testing.T) {
+	t.Parallel()
+
+	baseRes := core.RelSummaryResult{
+		Hierarchies: []core.HierarchyComponent{
+			{
+				RootIDs:   []string{"AUTH-0r0t1v"},
+				MemberIDs: []string{"AUTH-0r0t1v", "AUTH-2d4f8h"},
+				Edges: []core.HierarchyEdge{
+					{ChildID: "AUTH-2d4f8h", ParentID: "AUTH-0r0t1v"},
+				},
+			},
+		},
+		BlockingChains: []core.BlockingChainComponent{
+			{
+				MemberIDs: []string{"AUTH-111111", "AUTH-222222"},
+				Edges: []core.BlockingEdge{
+					{BlockerID: "AUTH-111111", BlockedID: "AUTH-222222"},
+				},
+			},
+		},
+		RelatedClusters: []core.RelatedCluster{
+			{
+				MemberIDs: []string{"AUTH-333333", "AUTH-444444"},
+			},
+		},
+	}
+
+	envAccessible := func(k string) string {
+		switch k {
+		case "TERM":
+			return "xterm-256color"
+		case "ACCESSIBLE":
+			return "1"
+		default:
+			return ""
+		}
+	}
+
+	cases := []struct {
+		name          string
+		includeClosed bool
+		cfg           ui.DisplayConfig
+		theme         ui.Theme
+		wantScope     string
+		wantHint      bool
+	}{
+		{
+			name:          "TTY with ACCESSIBLE=1 via ResolveDisplayConfig (active only)",
+			includeClosed: false,
+			cfg:           ui.ResolveDisplayConfig(shared.IOStreams{StdoutIsTTY: true}, envAccessible),
+			theme:         ui.NewThemeForConfig(ui.ResolveDisplayConfig(shared.IOStreams{StdoutIsTTY: true}, envAccessible)),
+			wantScope:     "Active tickets only (open, deferred)",
+			wantHint:      true,
+		},
+		{
+			name:          "TTY with ACCESSIBLE=1 via ResolveDisplayConfig (include closed)",
+			includeClosed: true,
+			cfg:           ui.ResolveDisplayConfig(shared.IOStreams{StdoutIsTTY: true}, envAccessible),
+			theme:         ui.NewThemeForConfig(ui.ResolveDisplayConfig(shared.IOStreams{StdoutIsTTY: true}, envAccessible)),
+			wantScope:     "All non-deleted tickets (including closed)",
+			wantHint:      false,
+		},
+		{
+			name:          "direct caller with Color=true Accessible=true and enabled theme",
+			includeClosed: false,
+			cfg:           ui.DisplayConfig{IsTTY: true, Color: true, Accessible: true, Width: 80},
+			theme:         ui.NewTheme(true),
+			wantScope:     "Active tickets only (open, deferred)",
+			wantHint:      true,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			// Given
+			res := baseRes
+			res.IncludeClosed = tc.includeClosed
+
+			// When
+			got := ui.RenderRelSummary(res, tc.cfg, tc.theme)
+
+			// Then
+			if strings.Contains(got, "\x1b[") {
+				t.Fatalf("expected zero ANSI escape sequences across all sections under ACCESSIBLE=1, got:\n%q", got)
+			}
+			for _, want := range []string{"Hierarchies (1)", "Blocking Chains (1)", "Related Clusters (1)", "AUTH-333333", "AUTH-444444", tc.wantScope} {
+				if !strings.Contains(got, want) {
+					t.Errorf("expected %q in output:\n%s", want, got)
+				}
+			}
+			hasHint := strings.Contains(got, "Hint: Pass --include-closed to include closed tickets.")
+			if hasHint != tc.wantHint {
+				t.Errorf("hasHint = %v, want %v:\n%s", hasHint, tc.wantHint, got)
 			}
 		})
 	}

@@ -100,6 +100,14 @@ type QuerySearchHit struct {
 	MatchedAuthor bool
 }
 
+// TallyComments holds aggregate comment counts grouped by owning ticket state (NP-CMD-QUERY-005).
+type TallyComments struct {
+	Total    int
+	Open     int
+	Deferred int
+	Closed   int
+}
+
 // TallyResult holds aggregate workspace counts (NP-CMD-QUERY-005).
 type TallyResult struct {
 	Total           int
@@ -108,6 +116,7 @@ type TallyResult struct {
 	Closed          int
 	Ready           int
 	Claimed         int
+	Comments        TallyComments
 	ReasonsNotReady map[string]int
 }
 
@@ -344,13 +353,18 @@ func (s *Service) QueryTally(ctx context.Context, shared SharedOptions) (TallyRe
 		res.Total = len(rm.OrderedIDs)
 		for _, tid := range rm.OrderedIDs {
 			tv := rm.Tickets[tid]
+			commentCount := len(tv.Comments)
+			res.Comments.Total += commentCount
 			switch tv.State {
 			case crdt.StateOpen:
 				res.Open++
+				res.Comments.Open += commentCount
 			case crdt.StateDeferred:
 				res.Deferred++
+				res.Comments.Deferred += commentCount
 			case crdt.StateClosed:
 				res.Closed++
+				res.Comments.Closed += commentCount
 			}
 			if tv.Ready {
 				res.Ready++

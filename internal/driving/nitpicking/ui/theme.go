@@ -63,9 +63,9 @@ func NewTheme(enabled bool) Theme {
 	return NewThemeForConfig(DisplayConfig{Color: enabled, Color256: enabled})
 }
 
-// NewThemeForConfig builds a Theme honoring both Color and Color256 capabilities.
+// NewThemeForConfig builds a Theme honoring Color, Color256, and Accessible capabilities.
 func NewThemeForConfig(cfg DisplayConfig) Theme {
-	if !cfg.Color {
+	if !cfg.Color || cfg.Accessible {
 		return Theme{Enabled: false, Color256: false}
 	}
 	t := Theme{

@@ -37,6 +37,8 @@ Comment on the ticket with your understanding of the problem, your approach, how
 
 Post comments by piping JSON to `nit comment add --ticket <id> --author "$AUTHOR" --workspace "$MAIN"`, in the form `{"body":"..."}`. Comments cannot be edited, so check them before posting — and keep them public-safe (use repository-relative paths such as `.worktrees/<id>`, and never paste absolute local paths, OS usernames, signing-tool details, or internal conversation UUIDs).
 
+Citing commit IDs in ticket comments and closing reasons is discouraged on in-flight branches whose history may be rewritten (rebased, squashed, split, or reordered) before merging to `main` — reference affected behaviors, files, symbols, or ticket IDs instead. Mentioning a commit ID is not prohibited when it adds durable value, such as citing an already-merged commit on `main`, a tagged release, or a specific regression or bisect point.
+
 
 ## 4. Do the Work
 
@@ -87,7 +89,7 @@ Comment with how each finding was handled.
     - If the rebase hits conflicts that you cannot resolve cleanly and confidently without risking changes from `BASE`, run `git -C "$MAIN/.worktrees/<id>" rebase --abort`, keep the claim and worktree, comment on the ticket that the work is awaiting integration, and stop and ask the user.
 4.  If a worktree was created, reconfirm that `MAIN` is still on `BASE` with no uncommitted changes, then move the worktree's commits to `BASE` using a fast-forward merge: `git -C "$MAIN" merge --ff-only "ticket/<id>"`. If that fails because `BASE` moved again in the meantime, repeat from step 3.
 5.  Complete the ticket in the tracker:
-    - For normal tickets, close it by piping `{"closing_reason":"..."}` to `nit state close <id> --author "$AUTHOR" --claim-token "$TOKEN" --workspace "$MAIN"`. State that the ticket was resolved, the changes were reviewed, and the findings were addressed. Include the commit hashes as they appear on `BASE`.
+    - For normal tickets, close it by piping `{"closing_reason":"..."}` to `nit state close <id> --author "$AUTHOR" --claim-token "$TOKEN" --workspace "$MAIN"`. Summarize the resolution in durable terms — what changed, that the changes were reviewed, and that the findings were addressed — rather than pasting ephemeral branch commit hashes.
     - For `delivery:decomposition` tickets, do **not** close the parent (never pass `--cascade`). Release the claim with `nit claim release <id> --claim-token "$TOKEN" --workspace "$MAIN"` so the parent stays `open` and automatically non-ready until all children close.
 6.  If a worktree was created, clean up with `git -C "$MAIN" worktree remove "$MAIN/.worktrees/<id>"` and `git -C "$MAIN" branch -d "ticket/<id>"`. Do not force either one; if either refuses, tell the user why.
 7.  Report back briefly: the ticket, what changed (or the child tickets created), what the review found, the commits (when applicable), and any out-of-scope issues you commented on or filed as new tickets (including their IDs).

@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"charm.land/lipgloss/v2"
 
@@ -133,7 +134,7 @@ func RenderTicketShow(tv *core.TicketView, includeComments bool, now time.Time, 
 					fmt.Fprintf(&sb, "  %s %s\n", theme.S(theme.Yellow, "possibly diverged:"), strings.Join(c.PossiblyDivergedSlots, ", "))
 				}
 			}
-			sb.WriteString(theme.S(theme.Dim, "Hint: Pass --include-comments to display full comment bodies.") + "\n")
+			sb.WriteString("\n" + theme.S(theme.Dim, "Hint: Pass --include-comments to display full comment bodies.") + "\n")
 		}
 	}
 	return sb.String()
@@ -234,6 +235,9 @@ func RenderTicketHistory(entries []crdt.HistoryEntry, oneline bool, cfg DisplayC
 		if !last {
 			sb.WriteString(rail + "\n")
 		}
+	}
+	if len(entries) > 0 {
+		sb.WriteByte('\n')
 	}
 	fmt.Fprintf(&sb, "%s\n", theme.S(theme.Dim, fmt.Sprintf("%d durable event(s)  ·  + create, → state, ~ field, # label, ⇄ rel, ≡ comment, × dismiss", len(entries))))
 	return sb.String()
@@ -364,6 +368,12 @@ func RenderQueryTally(res core.TallyResult, cfg DisplayConfig, theme Theme) stri
 		theme.S(theme.GreenBold, fmt.Sprintf("ready: %d", res.Ready)),
 		theme.S(theme.MagentaBold, fmt.Sprintf("claimed (all states): %d", res.Claimed)))
 
+	sb.WriteString(theme.SectionHeader(fmt.Sprintf("Comments (%d total)", res.Comments.Total), ruleW) + "\n")
+	fmt.Fprintf(&sb, "  %s %d   %s %d   %s %d\n\n",
+		theme.S(theme.Green, "open:"), res.Comments.Open,
+		theme.S(theme.Yellow, "deferred:"), res.Comments.Deferred,
+		theme.S(theme.Dim, "closed:"), res.Comments.Closed)
+
 	sb.WriteString(theme.SectionHeader("Reasons Not Ready (counts overlap)", ruleW) + "\n")
 	sb.WriteString(theme.S(theme.Dim, fmt.Sprintf("  %-22s  %5s  OF OPEN (%d)", "REASON", "COUNT", res.Open)) + "\n")
 	order := []string{
@@ -392,52 +402,36 @@ func RenderQueryTally(res core.TallyResult, cfg DisplayConfig, theme Theme) stri
 
 // RenderRelSummary renders grouped hierarchies, blocking chains, and related clusters.
 func RenderRelSummary(res core.RelSummaryResult, cfg DisplayConfig, theme Theme) string {
+	renderTheme := theme
+	if cfg.Accessible {
+		renderTheme = NewTheme(false)
+	}
+
 	var sb strings.Builder
 	ruleW := min(cfg.Width, 80)
 
-	sb.WriteString(theme.SectionHeader(fmt.Sprintf("Hierarchies (%d)", len(res.Hierarchies)), ruleW) + "\n")
-	for i, h := range res.Hierarchies {
-		if i > 0 {
-			// strings.Builder.WriteByte never returns a non-nil error.
-			_ = sb.WriteByte('\n')
-		}
-		flags := ""
-		if h.HasDanglingParent {
-			flags += "  " + theme.S(theme.YellowBold, "[dangling_parent]")
-		}
-		if h.HasCycle {
-			flags += "  " + theme.S(theme.RedBold, "[parent_cycle]")
-		}
-		fmt.Fprintf(&sb, "  #%d  %s (%d tickets)%s\n", i+1, formatCyanIDList(h.RootIDs, theme), len(h.MemberIDs), flags)
-		for _, e := range h.Edges {
-			if e.Dangling {
-				fmt.Fprintf(&sb, "      %s -> %s %s\n", theme.S(theme.Cyan, e.ChildID), theme.S(theme.Cyan, e.ParentID), theme.S(theme.YellowBold, "[dangling_parent]"))
-			} else {
-				fmt.Fprintf(&sb, "      %s -> %s\n", theme.S(theme.Cyan, e.ChildID), theme.S(theme.Cyan, e.ParentID))
-			}
-		}
-	}
+	sb.WriteString(renderHierarchies(res.Hierarchies, ruleW, cfg, renderTheme))
 
 	sb.WriteByte('\n')
-	sb.WriteString(renderBlockingChains(res.BlockingChains, ruleW, cfg, theme))
+	sb.WriteString(renderBlockingChains(res.BlockingChains, ruleW, cfg, renderTheme))
 
 	sb.WriteByte('\n')
-	sb.WriteString(theme.SectionHeader(fmt.Sprintf("Related Clusters (%d)", len(res.RelatedClusters)), ruleW) + "\n")
+	sb.WriteString(renderTheme.SectionHeader(fmt.Sprintf("Related Clusters (%d)", len(res.RelatedClusters)), ruleW) + "\n")
 	for i, c := range res.RelatedClusters {
 		parts := make([]string, len(c.MemberIDs))
 		for j, id := range c.MemberIDs {
-			parts[j] = theme.S(theme.Cyan, id)
+			parts[j] = renderTheme.S(renderTheme.Cyan, id)
 		}
-		fmt.Fprintf(&sb, "  #%d  %s\n", i+1, strings.Join(parts, " "+theme.S(theme.Blue, "↔")+" "))
+		fmt.Fprintf(&sb, "  #%d  %s\n", i+1, strings.Join(parts, " "+renderTheme.S(renderTheme.Blue, "↔")+" "))
 	}
 
 	scope := "Active tickets only (open, deferred)"
 	if res.IncludeClosed {
 		scope = "All non-deleted tickets (including closed)"
 	}
-	sb.WriteString("\n" + theme.S(theme.Dim, scope) + "\n")
+	sb.WriteString("\n" + renderTheme.S(renderTheme.Dim, scope) + "\n")
 	if !res.IncludeClosed {
-		sb.WriteString(theme.S(theme.Dim, "Hint: Pass --include-closed to include closed tickets.") + "\n")
+		sb.WriteString(renderTheme.S(renderTheme.Dim, "Hint: Pass --include-closed to include closed tickets.") + "\n")
 	}
 	return sb.String()
 }
@@ -502,21 +496,29 @@ func RenderRelGraph(res core.RelGraphResult, trunc bool, cfg DisplayConfig, them
 
 // RenderRelTree renders lsblk-style fixed left columns + hierarchy tree.
 func RenderRelTree(res core.RelTreeResult, trunc bool, cfg DisplayConfig, theme Theme) string {
+	ascii := useASCIITree(cfg, theme)
+	glyphs := selectTreeGlyphs(ascii)
+	if ascii {
+		theme = NewTheme(false)
+	}
+
 	var sb strings.Builder
 	if res.DanglingParentID != nil {
 		fmt.Fprintf(&sb, "%s %s\n", theme.S(theme.YellowBold, "[dangling_parent]"), theme.S(theme.Cyan, *res.DanglingParentID))
 	}
-	if res.CycleDetected {
-		fmt.Fprintf(&sb, "%s\n", theme.S(theme.RedBold, "[parent_cycle]"))
-	}
 	sb.WriteString(theme.S(theme.Dim, "  PRI  STATE     HIERARCHY") + "\n")
+
+	cycleParentID := ""
+	if res.CycleDetected {
+		cycleParentID = res.CycleParentID
+	}
 
 	var anyCollapsed, anyTrunc bool
 	var walk func(n *core.TreeNode, prefix string, childPrefix string, isRoot bool)
 	walk = func(n *core.TreeNode, prefix, childPrefix string, isRoot bool) {
 		marker := " "
 		if n.Focused {
-			marker = theme.S(theme.BlueBold, "▶")
+			marker = theme.S(theme.BlueBold, glyphs.focus)
 		}
 		pri := theme.Priority(n.Priority)
 		st := theme.StatePadded(n.State, 8)
@@ -530,7 +532,7 @@ func RenderRelTree(res core.RelTreeResult, trunc bool, cfg DisplayConfig, theme 
 			titleStr = theme.S(theme.Dim, n.Title)
 		}
 		if trunc && cfg.IsTTY {
-			budget := max(12, cfg.Width-18-len(prefix)-len(n.TicketID)-2)
+			budget := max(12, cfg.Width-18-utf8.RuneCountInString(prefix)-len(n.TicketID)-2)
 			var t bool
 			titleStr, t = truncateDisplay(n.Title, budget, true)
 			if t {
@@ -554,20 +556,32 @@ func RenderRelTree(res core.RelTreeResult, trunc bool, cfg DisplayConfig, theme 
 		line := fmt.Sprintf("%s %s  %s  %s%s  %s%s", marker, pri, st, treePart, idStr, titleStr, collapsedSuffix)
 		sb.WriteString(line + "\n")
 
+		hasCycleGhost := res.CycleDetected && n.TicketID == cycleParentID
+		totalChildren := len(n.Children)
+		if hasCycleGhost {
+			totalChildren++
+		}
 		for i, c := range n.Children {
-			last := i == len(n.Children)-1
-			branch := "├─ "
-			nextChildPrefix := childPrefix + "│  "
+			last := i == totalChildren-1
+			branch := glyphs.branch
+			nextChildPrefix := childPrefix + glyphs.pipe
 			if last {
-				branch = "└─ "
-				nextChildPrefix = childPrefix + "   "
+				branch = glyphs.last
+				nextChildPrefix = childPrefix + glyphs.space
 			}
 			walk(c, childPrefix+branch, nextChildPrefix, false)
+		}
+		if hasCycleGhost {
+			fmt.Fprintf(&sb, "%s%s%s %s\n",
+				strings.Repeat(" ", 16),
+				theme.S(theme.Dim, childPrefix+glyphs.last),
+				theme.S(theme.Cyan, res.Root.TicketID),
+				theme.S(theme.RedBold, "[cycle]"))
 		}
 	}
 	walk(res.Root, "", "", true)
 
-	sb.WriteString(theme.S(theme.Dim, "▶ focused ticket  ·  (+N children) collapsed branch") + "\n")
+	sb.WriteString("\n" + theme.S(theme.Dim, fmt.Sprintf("%s focused ticket  %s  (+N children) collapsed branch", glyphs.focus, glyphs.legendSep)) + "\n")
 	if anyCollapsed && res.Expand != core.ExpandAll {
 		sb.WriteString(theme.S(theme.Dim, "Hint: Pass --expand siblings or --expand all to expand collapsed branches.") + "\n")
 	}

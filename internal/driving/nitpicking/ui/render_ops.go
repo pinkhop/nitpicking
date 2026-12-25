@@ -113,9 +113,9 @@ func RenderTicketDelete(res core.TicketDeleteResult, cfg DisplayConfig, theme Th
 		fmt.Fprintf(&sb, "%s  %s\n", theme.S(theme.CyanBold, padRight(o.TicketID, idW)), outStr)
 	}
 	if res.ChildrenMode == core.ChildrenDetach {
-		fmt.Fprintf(&sb, "%s\n", theme.S(theme.Dim, fmt.Sprintf("%d deleted  ·  %d children detached", res.DeletedCount, res.DetachedCount)))
+		fmt.Fprintf(&sb, "\n%s\n", theme.S(theme.Dim, fmt.Sprintf("%d deleted  ·  %d children detached", res.DeletedCount, res.DetachedCount)))
 	} else {
-		fmt.Fprintf(&sb, "%s\n", theme.S(theme.Dim, fmt.Sprintf("%d deleted", res.DeletedCount)))
+		fmt.Fprintf(&sb, "\n%s\n", theme.S(theme.Dim, fmt.Sprintf("%d deleted", res.DeletedCount)))
 	}
 	return sb.String()
 }
@@ -169,7 +169,7 @@ func RenderStateTransition(res core.StateTransitionResult, targetState crdt.Stat
 	for _, id := range res.SkippedClaimedIDs {
 		fmt.Fprintf(&sb, "%s  %s\n", theme.S(theme.CyanBold, padRight(id, idW)), theme.S(theme.Yellow, "skipped (claimed)"))
 	}
-	fmt.Fprintf(&sb, "%s\n", theme.S(theme.Dim, fmt.Sprintf("%d transitioned to %s  ·  %d skipped (claimed)", len(res.TransitionedIDs), targetState, len(res.SkippedClaimedIDs))))
+	fmt.Fprintf(&sb, "\n%s\n", theme.S(theme.Dim, fmt.Sprintf("%d transitioned to %s  ·  %d skipped (claimed)", len(res.TransitionedIDs), targetState, len(res.SkippedClaimedIDs))))
 	return sb.String()
 }
 
@@ -214,6 +214,7 @@ func RenderStateCloseCompleted(res core.StateCloseCompletedResult, cfg DisplayCo
 		}
 		fmt.Fprintf(&sb, "%s  %s\n", theme.S(theme.CyanBold, padRight(e.TicketID, idW)), outStr)
 	}
+	sb.WriteByte('\n')
 	if res.DryRun {
 		fmt.Fprintf(&sb, "%s\n", theme.S(theme.Dim, fmt.Sprintf("%d candidate(s)  ·  %d claimed (●)", len(res.Entries), len(res.SkippedClaimedIDs))))
 		fmt.Fprintf(&sb, "%s %s\n", theme.S(theme.BannerDryRun, "[DRY RUN]"), theme.S(theme.Yellow, "No workspace state or local claims were modified."))
@@ -304,7 +305,7 @@ func RenderLabelPropagate(res core.LabelPropagateResult, cfg DisplayConfig, them
 	for _, id := range res.SkippedIDs {
 		fmt.Fprintf(&sb, "%s  %s\n", theme.S(theme.CyanBold, padRight(id, idW)), theme.S(theme.Dim, "skipped (already matched)"))
 	}
-	fmt.Fprintf(&sb, "%s\n", theme.S(theme.Dim, fmt.Sprintf("%d updated  ·  %d skipped", len(res.UpdatedIDs), len(res.SkippedIDs))))
+	fmt.Fprintf(&sb, "\n%s\n", theme.S(theme.Dim, fmt.Sprintf("%d updated  ·  %d skipped", len(res.UpdatedIDs), len(res.SkippedIDs))))
 	return sb.String()
 }
 
@@ -462,6 +463,7 @@ func RenderWorkspaceFix(res core.FixResult, cfg DisplayConfig, theme Theme) stri
 			fmt.Fprintf(&sb, "%s  %s %s\n", theme.S(theme.CyanBold, padRight(m.TicketID, idW)), theme.S(theme.Green, "→ cleared parent"), theme.S(theme.Cyan, m.ClearedParentID))
 		}
 	}
+	sb.WriteByte('\n')
 	if res.DryRun {
 		fmt.Fprintf(&sb, "%s\n", theme.S(theme.Dim, fmt.Sprintf("%d planned repair(s)", len(res.ModifiedTickets))))
 		fmt.Fprintf(&sb, "%s %s\n", theme.S(theme.BannerDryRun, "[DRY RUN]"), theme.S(theme.Yellow, "No workspace state or local claims were modified."))

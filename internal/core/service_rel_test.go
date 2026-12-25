@@ -1041,7 +1041,7 @@ func TestService_RelTree_ExpandModesOrderingDanglingAndCycles(t *testing.T) {
 		if err != nil {
 			t.Fatalf("RelTree(cycle member): %v", err)
 		}
-		if !resCycle.CycleDetected || resCycle.DanglingParentID != nil || resCycle.Root.TicketID != "APP-cccccc" {
+		if !resCycle.CycleDetected || resCycle.DanglingParentID != nil || resCycle.Root.TicketID != "APP-cccccc" || resCycle.CycleParentID != "APP-aaaaaa" {
 			t.Fatalf("unexpected cycle metadata: %+v", resCycle)
 		}
 		// Path: C -> B -> A; A's cyclic child C is omitted so A has ChildCount=2 (C and H), Children=[H].
@@ -1061,7 +1061,7 @@ func TestService_RelTree_ExpandModesOrderingDanglingAndCycles(t *testing.T) {
 		if err != nil {
 			t.Fatalf("RelTree(hanging): %v", err)
 		}
-		if !resHang.CycleDetected || resHang.Root.TicketID != "APP-cccccc" {
+		if !resHang.CycleDetected || resHang.Root.TicketID != "APP-cccccc" || resHang.CycleParentID != "APP-aaaaaa" {
 			t.Fatalf("unexpected hanging metadata: %+v", resHang)
 		}
 	})

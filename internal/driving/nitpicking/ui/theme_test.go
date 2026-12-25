@@ -165,4 +165,71 @@ func TestNewThemeForConfig_MarkdownPaletteProfiles(t *testing.T) {
 			t.Fatalf("expected unstyled output under NO_COLOR, got %q", got)
 		}
 	})
+
+	t.Run("ACCESSIBLE=1 disables theme even if Color is true", func(t *testing.T) {
+		t.Parallel()
+
+		// Given
+		cfg := ui.DisplayConfig{IsTTY: true, Color: true, Color256: true, Accessible: true, Width: 80}
+
+		// When
+		theme := ui.NewThemeForConfig(cfg)
+
+		// Then
+		if theme.Enabled || theme.Color256 {
+			t.Fatalf("expected Enabled=false and Color256=false under Accessible, got Enabled=%v Color256=%v", theme.Enabled, theme.Color256)
+		}
+		if got := theme.S(theme.Cyan, "NP-hqk068"); got != "NP-hqk068" {
+			t.Fatalf("expected unstyled output under Accessible, got %q", got)
+		}
+	})
+}
+
+func TestResolveDisplayConfig_AccessibleDisablesColor(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		name      string
+		isTTY     bool
+		env       map[string]string
+		wantIsTTY bool
+	}{
+		{
+			name:      "ACCESSIBLE=1 on TTY disables all color flags while preserving IsTTY",
+			isTTY:     true,
+			env:       map[string]string{"TERM": "xterm-256color", "ACCESSIBLE": "1"},
+			wantIsTTY: true,
+		},
+		{
+			name:      "ACCESSIBLE=1 with CLICOLOR_FORCE=1 on non-TTY disables color and IsTTY",
+			isTTY:     false,
+			env:       map[string]string{"TERM": "xterm-256color", "CLICOLOR_FORCE": "1", "ACCESSIBLE": "1"},
+			wantIsTTY: false,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			// Given
+			streams := shared.IOStreams{StdoutIsTTY: tc.isTTY, StderrIsTTY: tc.isTTY}
+			envLookup := func(k string) string { return tc.env[k] }
+
+			// When
+			cfg := ui.ResolveDisplayConfig(streams, envLookup)
+
+			// Then
+			if !cfg.Accessible {
+				t.Fatalf("Accessible = false, want true")
+			}
+			if cfg.IsTTY != tc.wantIsTTY {
+				t.Fatalf("IsTTY = %v, want %v", cfg.IsTTY, tc.wantIsTTY)
+			}
+			if cfg.Color || cfg.Color256 || cfg.ErrColor || cfg.TTYColor {
+				t.Fatalf("expected all color flags false under ACCESSIBLE=1, got Color=%v Color256=%v ErrColor=%v TTYColor=%v",
+					cfg.Color, cfg.Color256, cfg.ErrColor, cfg.TTYColor)
+			}
+		})
+	}
 }

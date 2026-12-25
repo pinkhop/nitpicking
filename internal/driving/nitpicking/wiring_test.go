@@ -1128,7 +1128,13 @@ func TestNitpicking_All45LeafCommands_Wiring(t *testing.T) {
 		t.Parallel()
 
 		// Given
-		stub := &stubService{tallyRes: core.TallyResult{Total: 1, Open: 1, Ready: 1, ReasonsNotReady: map[string]int{}}}
+		stub := &stubService{tallyRes: core.TallyResult{
+			Total:           1,
+			Open:            1,
+			Ready:           1,
+			Comments:        core.TallyComments{Total: 3, Open: 2, Deferred: 1, Closed: 0},
+			ReasonsNotReady: map[string]int{},
+		}}
 
 		// When
 		code, out, errOut := runNP(t, stub, nil, "query", "tally")
@@ -1136,6 +1142,11 @@ func TestNitpicking_All45LeafCommands_Wiring(t *testing.T) {
 		// Then
 		if code != 0 || errOut != "" || stub.calledMethod != "QueryTally" || !strings.Contains(out, "Workspace Tally") {
 			t.Fatalf("code=%d err=%q", code, errOut)
+		}
+		for _, want := range []string{"Comments (3 total)", "open: 2", "deferred: 1", "closed: 0"} {
+			if !strings.Contains(out, want) {
+				t.Fatalf("expected %q in output:\n%s", want, out)
+			}
 		}
 	})
 

@@ -1,4 +1,5 @@
 ID          PRI  TITLE
 APP-111111  P0  Fix login timeout
 APP-222222  P2  Add golden tests for tables
+
 2 ready ticket(s)  ·  ordered by priority:asc, ticket_id

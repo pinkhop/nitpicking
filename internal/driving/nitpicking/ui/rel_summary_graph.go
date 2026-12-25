@@ -40,8 +40,186 @@ type preparedBlockingChain struct {
 	links map[dagNodeKey][]renderdag.Link[dagNodeKey]
 }
 
+type treeGlyphs struct {
+	branch    string
+	last      string
+	pipe      string
+	space     string
+	focus     string
+	legendSep string
+}
+
+func useASCIITree(cfg DisplayConfig, theme Theme) bool {
+	return !cfg.IsTTY || !theme.Enabled || cfg.Accessible
+}
+
+func selectTreeGlyphs(ascii bool) treeGlyphs {
+	if ascii {
+		return treeGlyphs{
+			branch:    "|- ",
+			last:      "\\- ",
+			pipe:      "|  ",
+			space:     "   ",
+			focus:     ">",
+			legendSep: "|",
+		}
+	}
+	return treeGlyphs{
+		branch:    "├─ ",
+		last:      "└─ ",
+		pipe:      "│  ",
+		space:     "   ",
+		focus:     "▶",
+		legendSep: "·",
+	}
+}
+
+func renderHierarchies(hierarchies []core.HierarchyComponent, ruleW int, cfg DisplayConfig, theme Theme) string {
+	ascii := useASCIITree(cfg, theme)
+	glyphs := selectTreeGlyphs(ascii)
+	renderTheme := theme
+	if ascii {
+		renderTheme = NewTheme(false)
+	}
+
+	var sb strings.Builder
+	header := fmt.Sprintf("Hierarchies (%d)", len(hierarchies))
+	if ascii {
+		sb.WriteString(plainSectionHeader(header, ruleW) + "\n")
+	} else {
+		sb.WriteString(renderTheme.SectionHeader(header, ruleW) + "\n")
+	}
+
+	for i, h := range hierarchies {
+		if i > 0 {
+			_ = sb.WriteByte('\n')
+		}
+		childrenOf := make(map[string][]string)
+		parentOf := make(map[string]string, len(h.Edges))
+		danglingParentOf := make(map[string]string)
+		for _, e := range h.Edges {
+			if e.Dangling {
+				danglingParentOf[e.ChildID] = e.ParentID
+				continue
+			}
+			childrenOf[e.ParentID] = append(childrenOf[e.ParentID], e.ChildID)
+			parentOf[e.ChildID] = e.ParentID
+		}
+		for pid := range childrenOf {
+			slices.Sort(childrenOf[pid])
+		}
+
+		roots := slices.Clone(h.RootIDs)
+		if len(roots) == 0 && len(h.MemberIDs) > 0 {
+			if start := smallestCycleMember(h.MemberIDs, parentOf); start != "" {
+				roots = []string{start}
+			} else {
+				roots = []string{h.MemberIDs[0]}
+			}
+		}
+
+		idxLabel := fmt.Sprintf("#%d", i+1)
+		prefix := "  " + renderTheme.S(renderTheme.Dim, idxLabel) + "  "
+		contIndent := strings.Repeat(" ", 2+len(idxLabel)+2)
+		visited := make(map[string]bool, len(h.MemberIDs))
+
+		for rootIdx, rootID := range roots {
+			linePrefix := contIndent
+			if rootIdx == 0 {
+				linePrefix = prefix
+			}
+			countStr := renderTheme.S(renderTheme.Dim, fmt.Sprintf("(%d tickets)", len(h.MemberIDs)))
+			if dp, ok := danglingParentOf[rootID]; ok {
+				fmt.Fprintf(&sb, "%s%s %s %s %s %s\n",
+					linePrefix,
+					renderTheme.S(renderTheme.Cyan, rootID),
+					renderTheme.S(renderTheme.Dim, "->"),
+					renderTheme.S(renderTheme.Cyan, dp),
+					renderTheme.S(renderTheme.YellowBold, "[dangling_parent]"),
+					countStr)
+			} else {
+				fmt.Fprintf(&sb, "%s%s %s\n",
+					linePrefix,
+					renderTheme.S(renderTheme.Cyan, rootID),
+					countStr)
+			}
+			visited[rootID] = true
+
+			var walk func(nodeID, childPrefix string)
+			walk = func(nodeID, childPrefix string) {
+				var realChildren []string
+				var cycleChildren []string
+				for _, cid := range childrenOf[nodeID] {
+					if visited[cid] {
+						cycleChildren = append(cycleChildren, cid)
+					} else {
+						realChildren = append(realChildren, cid)
+					}
+				}
+				total := len(realChildren) + len(cycleChildren)
+				pos := 0
+				for _, cid := range realChildren {
+					pos++
+					last := pos == total
+					branch := glyphs.branch
+					nextPrefix := childPrefix + glyphs.pipe
+					if last {
+						branch = glyphs.last
+						nextPrefix = childPrefix + glyphs.space
+					}
+					fmt.Fprintf(&sb, "%s%s%s\n",
+						contIndent,
+						renderTheme.S(renderTheme.Dim, childPrefix+branch),
+						renderTheme.S(renderTheme.Cyan, cid))
+					visited[cid] = true
+					walk(cid, nextPrefix)
+				}
+				for _, cid := range cycleChildren {
+					pos++
+					last := pos == total
+					branch := glyphs.branch
+					if last {
+						branch = glyphs.last
+					}
+					fmt.Fprintf(&sb, "%s%s%s %s\n",
+						contIndent,
+						renderTheme.S(renderTheme.Dim, childPrefix+branch),
+						renderTheme.S(renderTheme.Cyan, cid),
+						renderTheme.S(renderTheme.RedBold, "[cycle]"))
+				}
+			}
+			walk(rootID, "")
+		}
+	}
+	return sb.String()
+}
+
+func smallestCycleMember(members []string, parentOf map[string]string) string {
+	sorted := slices.Clone(members)
+	slices.Sort(sorted)
+	seenIdx := make(map[string]int, len(sorted))
+	var path []string
+	cur := sorted[0]
+	for cur != "" {
+		if idx, ok := seenIdx[cur]; ok {
+			cycle := path[idx:]
+			best := cycle[0]
+			for _, id := range cycle[1:] {
+				if id < best {
+					best = id
+				}
+			}
+			return best
+		}
+		seenIdx[cur] = len(path)
+		path = append(path, cur)
+		cur = parentOf[cur]
+	}
+	return sorted[0]
+}
+
 func renderBlockingChains(chains []core.BlockingChainComponent, ruleW int, cfg DisplayConfig, theme Theme) string {
-	useASCIILarge := !cfg.IsTTY || !theme.Enabled || cfg.Accessible
+	useASCIILarge := useASCIITree(cfg, theme)
 	headerArrow := "▼"
 	sepChar := "┄"
 	if useASCIILarge {

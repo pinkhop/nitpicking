@@ -1,12 +1,12 @@
 metadata:
-  version: "1.2.0"
+  version: "1.3.0"
   version_date: "2026-12-25"
   status: "Approved"
   specification:
     title: "Nitpicking CLI (`nitpicking` and `nit`) — Specification"
     locations:
       - "specs/cli/SPEC.md"
-    version: "1.2.0"
+    version: "1.3.0"
     version_date: "2026-12-25"
 
 examples:
@@ -550,6 +550,9 @@ examples:
           by_state: { open: 1, deferred: 0, closed: 1 }
           ready: 0
           claimed: 2
+          comments:
+            total: 0
+            by_state: { open: 0, deferred: 0, closed: 0 }
           reasons_not_ready:
             claimed: 1
             blocked: 0
@@ -565,7 +568,58 @@ examples:
             closed: 1
     because: >
       Under NP-CMD-QUERY-005, top-level claimed counts both FOO-aaaaaa and FOO-bbbbbb (2), whereas
-      reasons_not_ready.claimed counts only the open claimed ticket FOO-aaaaaa (1).
+      reasons_not_ready.claimed counts only the open claimed ticket FOO-aaaaaa (1). When no comments
+      exist on non-deleted tickets, comments.total and all comments.by_state counts report 0.
+
+  - id: query-tally-comment-counts-by-state-and-deleted-exclusion
+    summary: "query tally counts comments on non-deleted tickets by their owning ticket's current state, excludes comments on deleted tickets, and satisfies comments.total == open + deferred + closed."
+    illustrates:
+      - NP-CMD-QUERY-005
+      - NP-READINESS-001
+      - NP-NIT-012
+      - NP-NITPICKING-008
+    given:
+      cwd: "/work/repo"
+      workspace:
+        prefix: "FOO"
+        operations:
+          - { op_id: "op-1", causal_parent: null, replica_id: "rep-fixture-000000000001", hlc: { physical_ms: 1700000000000, logical_counter: 0 }, wall_time_ms: 1700000000000, author: "alice", ticket_id: "FOO-aaaaaa", op_type: "ticket_create", payload: { title: "Open ticket", description: "", acceptance_criteria: "", priority: "P2", state: "open", parent: null } }
+          - { op_id: "op-2", causal_parent: "op-1", replica_id: "rep-fixture-000000000001", hlc: { physical_ms: 1700000000001, logical_counter: 0 }, wall_time_ms: 1700000000001, author: "alice", ticket_id: "FOO-aaaaaa", op_type: "comment_add", payload: { comment_id: "FOO-aaaaaa-caaaaa", body: "First open note", observed_slot_ops: [] } }
+          - { op_id: "op-3", causal_parent: "op-1", replica_id: "rep-fixture-000000000001", hlc: { physical_ms: 1700000000002, logical_counter: 0 }, wall_time_ms: 1700000000002, author: "bob", ticket_id: "FOO-aaaaaa", op_type: "comment_add", payload: { comment_id: "FOO-aaaaaa-cbbbba", body: "Second open note", observed_slot_ops: [] } }
+          - { op_id: "op-4", causal_parent: null, replica_id: "rep-fixture-000000000001", hlc: { physical_ms: 1700000000003, logical_counter: 0 }, wall_time_ms: 1700000000003, author: "alice", ticket_id: "FOO-bbbbbb", op_type: "ticket_create", payload: { title: "Deferred ticket", description: "", acceptance_criteria: "", priority: "P2", state: "deferred", parent: null } }
+          - { op_id: "op-5", causal_parent: "op-4", replica_id: "rep-fixture-000000000001", hlc: { physical_ms: 1700000000004, logical_counter: 0 }, wall_time_ms: 1700000000004, author: "alice", ticket_id: "FOO-bbbbbb", op_type: "comment_add", payload: { comment_id: "FOO-bbbbbb-caaaaa", body: "Deferred note", observed_slot_ops: [] } }
+          - { op_id: "op-6", causal_parent: null, replica_id: "rep-fixture-000000000001", hlc: { physical_ms: 1700000000005, logical_counter: 0 }, wall_time_ms: 1700000000005, author: "alice", ticket_id: "FOO-cccccc", op_type: "ticket_create", payload: { title: "Closed ticket", description: "", acceptance_criteria: "", priority: "P2", state: "open", parent: null } }
+          - { op_id: "op-7", causal_parent: "op-6", replica_id: "rep-fixture-000000000001", hlc: { physical_ms: 1700000000006, logical_counter: 0 }, wall_time_ms: 1700000000006, author: "alice", ticket_id: "FOO-cccccc", op_type: "state_set", payload: { state: "closed" } }
+          - { op_id: "op-8", causal_parent: "op-6", replica_id: "rep-fixture-000000000001", hlc: { physical_ms: 1700000000007, logical_counter: 0 }, wall_time_ms: 1700000000007, author: "alice", ticket_id: "FOO-cccccc", op_type: "comment_add", payload: { comment_id: "FOO-cccccc-caaaaa", body: "Closed note", observed_slot_ops: [] } }
+          - { op_id: "op-9", causal_parent: null, replica_id: "rep-fixture-000000000001", hlc: { physical_ms: 1700000000008, logical_counter: 0 }, wall_time_ms: 1700000000008, author: "alice", ticket_id: "FOO-dddddd", op_type: "ticket_create", payload: { title: "Deleted ticket", description: "", acceptance_criteria: "", priority: "P2", state: "open", parent: null } }
+          - { op_id: "op-10", causal_parent: "op-9", replica_id: "rep-fixture-000000000001", hlc: { physical_ms: 1700000000009, logical_counter: 0 }, wall_time_ms: 1700000000009, author: "alice", ticket_id: "FOO-dddddd", op_type: "comment_add", payload: { comment_id: "FOO-dddddd-caaaaa", body: "Excluded note", observed_slot_ops: [] } }
+          - { op_id: "op-11", causal_parent: "op-9", replica_id: "rep-fixture-000000000001", hlc: { physical_ms: 1700000000010, logical_counter: 0 }, wall_time_ms: 1700000000010, author: "alice", ticket_id: "FOO-dddddd", op_type: "ticket_delete", payload: { observed_leaf_ops: ["op-10"] } }
+    when:
+      invocations:
+        - { cli: nit, argv: [query, tally] }
+        - { cli: nitpicking, argv: [query, tally] }
+    then:
+      outcomes:
+        - exit_status: 0
+          stderr_empty: true
+          stdout_json:
+            subset_object:
+              total: 3
+              by_state: { open: 1, deferred: 1, closed: 1 }
+              comments:
+                total: 4
+                by_state: { open: 2, deferred: 1, closed: 1 }
+        - exit_status: 0
+          stderr_empty: true
+          stdout_reports:
+            comments_total: 4
+            comments_open: 2
+            comments_deferred: 1
+            comments_closed: 1
+    because: >
+      Under NP-CMD-QUERY-005, comments on non-deleted tickets are tallied solely under their
+      owning ticket's current state (2 open, 1 deferred, 1 closed, total 4), while the comment
+      on deleted ticket FOO-dddddd is excluded from both total and by_state counts.
 
   - id: query-list-parent-edge-cases-dangling-cycle-and-errors
     summary: "--parent <ticket_id> matches direct non-deleted children strictly (T.parent == P) even when P has a dangling parent or belongs to a parent_cycle, accepts redundant --ancestors=some, rejects --ancestors=none or invalid syntax (exit 2), fails with not_found (exit 3) on missing or deleted P, and fails with prefix_mismatch (exit 5) on prefix mismatch."

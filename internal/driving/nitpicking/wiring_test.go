@@ -1214,11 +1214,102 @@ func TestNitpicking_All45LeafCommands_Wiring(t *testing.T) {
 		stub := &stubService{relTreeRes: core.RelTreeResult{Root: &core.TreeNode{TicketID: "APP-aaaaaa", Priority: crdt.PriorityP1, State: crdt.StateOpen}, FocusedID: "APP-aaaaaa", Expand: core.ExpandSiblings}}
 
 		// When
-		code, _, errOut := runNP(t, stub, nil, "rel", "tree", "--ticket", "APP-aaaaaa", "--expand", "siblings", "--no-trunc")
+		code, _, errOut := runNP(t, stub, nil, "rel", "tree", "APP-aaaaaa", "--expand", "siblings", "--no-trunc")
 
 		// Then
 		if code != 0 || errOut != "" || stub.calledMethod != "RelTree" || stub.rawID != "APP-aaaaaa" || stub.expandMode != core.ExpandSiblings {
 			t.Fatalf("code=%d err=%q", code, errOut)
+		}
+	})
+
+	t.Run("rel tree deprecated --ticket emits warning on success only", func(t *testing.T) {
+		t.Parallel()
+
+		// Given
+		stub := &stubService{relTreeRes: core.RelTreeResult{Root: &core.TreeNode{TicketID: "APP-aaaaaa", Priority: crdt.PriorityP1, State: crdt.StateOpen}, FocusedID: "APP-aaaaaa", Expand: core.ExpandTarget}}
+
+		// When
+		code, out, errOut := runNP(t, stub, nil, "rel", "tree", "--ticket", "APP-aaaaaa")
+
+		// Then
+		if code != 0 || stub.calledMethod != "RelTree" || stub.rawID != "APP-aaaaaa" {
+			t.Fatalf("code=%d out=%q err=%q method=%q id=%q", code, out, errOut, stub.calledMethod, stub.rawID)
+		}
+		if !strings.Contains(errOut, "--ticket") || !strings.Contains(errOut, "positional") {
+			t.Fatalf("expected deprecation warning mentioning --ticket and positional on stderr, got %q", errOut)
+		}
+		if strings.Contains(out, "Warning:") {
+			t.Fatalf("stdout must stay clean of deprecation warning, got %q", out)
+		}
+	})
+
+	t.Run("rel tree deprecated --ticket does not emit warning on error", func(t *testing.T) {
+		t.Parallel()
+
+		// Given
+		stub := &stubService{err: core.NewError(core.CategoryNotFound, "ticket_not_found", "Not found", "missing")}
+
+		// When
+		code, out, errOut := runNP(t, stub, nil, "rel", "tree", "--ticket", "APP-aaaaaa")
+
+		// Then
+		if code != 3 || out != "" {
+			t.Fatalf("code=%d out=%q err=%q", code, out, errOut)
+		}
+		if strings.Contains(errOut, "Warning: --ticket is deprecated") {
+			t.Fatalf("must not emit deprecation warning on error, got %q", errOut)
+		}
+	})
+
+	t.Run("rel tree rejects combined positional and --ticket, missing ID, and extra args", func(t *testing.T) {
+		t.Parallel()
+
+		cases := []struct {
+			name string
+			args []string
+		}{
+			{name: "same ID", args: []string{"rel", "tree", "APP-aaaaaa", "--ticket", "APP-aaaaaa"}},
+			{name: "same ID differing case", args: []string{"rel", "tree", "APP-aaaaaa", "--ticket", "app-AAAAAA"}},
+			{name: "different IDs", args: []string{"rel", "tree", "APP-aaaaaa", "--ticket", "APP-bbbbbb"}},
+			{name: "missing ticket ID", args: []string{"rel", "tree"}},
+			{name: "extra positional arg", args: []string{"rel", "tree", "APP-aaaaaa", "APP-bbbbbb"}},
+		}
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				t.Parallel()
+
+				// Given
+				stub := &stubService{}
+
+				// When
+				code, out, errOut := runNP(t, stub, nil, tc.args...)
+
+				// Then
+				if code != 2 || out != "" || errOut == "" || stub.calledMethod != "" {
+					t.Fatalf("expected exit 2 without calling service, got code=%d out=%q err=%q method=%q", code, out, errOut, stub.calledMethod)
+				}
+			})
+		}
+	})
+
+	t.Run("rel tree --help shows positional <ticket_id> and omits deprecated --ticket", func(t *testing.T) {
+		t.Parallel()
+
+		// Given
+		stub := &stubService{}
+
+		// When
+		code, out, errOut := runNP(t, stub, nil, "rel", "tree", "--help")
+
+		// Then
+		if code != 0 || errOut != "" {
+			t.Fatalf("code=%d err=%q", code, errOut)
+		}
+		if !strings.Contains(out, "<ticket_id>") {
+			t.Fatalf("expected <ticket_id> in rel tree --help, got:\n%s", out)
+		}
+		if strings.Contains(out, "--ticket") {
+			t.Fatalf("deprecated --ticket must be omitted from rel tree --help, got:\n%s", out)
 		}
 	})
 
@@ -1336,11 +1427,102 @@ func TestNitpicking_All45LeafCommands_Wiring(t *testing.T) {
 		stub := &stubService{commentAddRes: core.CommentAddResult{CommentID: "APP-aaaaaa-c000001", CreatedAtMS: ts}}
 
 		// When
-		code, _, errOut := runNP(t, stub, nil, "comment", "add", "--ticket", "APP-aaaaaa", "--body", "hi", "--author", "alice")
+		code, _, errOut := runNP(t, stub, nil, "comment", "add", "APP-aaaaaa", "--body", "hi", "--author", "alice")
 
 		// Then
 		if code != 0 || errOut != "" || stub.calledMethod != "CommentAdd" || stub.rawID != "APP-aaaaaa" || stub.bodyArg != "hi" {
 			t.Fatalf("code=%d err=%q", code, errOut)
+		}
+	})
+
+	t.Run("comment add deprecated --ticket emits warning on success only", func(t *testing.T) {
+		t.Parallel()
+
+		// Given
+		stub := &stubService{commentAddRes: core.CommentAddResult{CommentID: "APP-aaaaaa-c000001", CreatedAtMS: ts}}
+
+		// When
+		code, out, errOut := runNP(t, stub, nil, "comment", "add", "--ticket", "APP-aaaaaa", "--body", "hi", "--author", "alice")
+
+		// Then
+		if code != 0 || stub.calledMethod != "CommentAdd" || stub.rawID != "APP-aaaaaa" || stub.bodyArg != "hi" {
+			t.Fatalf("code=%d out=%q err=%q method=%q id=%q", code, out, errOut, stub.calledMethod, stub.rawID)
+		}
+		if !strings.Contains(errOut, "--ticket") || !strings.Contains(errOut, "positional") {
+			t.Fatalf("expected deprecation warning mentioning --ticket and positional on stderr, got %q", errOut)
+		}
+		if strings.Contains(out, "Warning:") {
+			t.Fatalf("stdout must stay clean of deprecation warning, got %q", out)
+		}
+	})
+
+	t.Run("comment add deprecated --ticket does not emit warning on error", func(t *testing.T) {
+		t.Parallel()
+
+		// Given
+		stub := &stubService{err: core.NewError(core.CategoryNotFound, "ticket_not_found", "Not found", "missing")}
+
+		// When
+		code, out, errOut := runNP(t, stub, nil, "comment", "add", "--ticket", "APP-aaaaaa", "--body", "hi", "--author", "alice")
+
+		// Then
+		if code != 3 || out != "" {
+			t.Fatalf("code=%d out=%q err=%q", code, out, errOut)
+		}
+		if strings.Contains(errOut, "Warning: --ticket is deprecated") {
+			t.Fatalf("must not emit deprecation warning on error, got %q", errOut)
+		}
+	})
+
+	t.Run("comment add rejects combined positional and --ticket, missing ID, and extra args", func(t *testing.T) {
+		t.Parallel()
+
+		cases := []struct {
+			name string
+			args []string
+		}{
+			{name: "same ID", args: []string{"comment", "add", "APP-aaaaaa", "--ticket", "APP-aaaaaa", "--body", "hi", "--author", "alice"}},
+			{name: "same ID differing case", args: []string{"comment", "add", "APP-aaaaaa", "--ticket", "app-AAAAAA", "--body", "hi", "--author", "alice"}},
+			{name: "different IDs", args: []string{"comment", "add", "APP-aaaaaa", "--ticket", "APP-bbbbbb", "--body", "hi", "--author", "alice"}},
+			{name: "missing ticket ID", args: []string{"comment", "add", "--body", "hi", "--author", "alice"}},
+			{name: "extra positional arg", args: []string{"comment", "add", "APP-aaaaaa", "APP-bbbbbb", "--body", "hi", "--author", "alice"}},
+		}
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				t.Parallel()
+
+				// Given
+				stub := &stubService{}
+
+				// When
+				code, out, errOut := runNP(t, stub, nil, tc.args...)
+
+				// Then
+				if code != 2 || out != "" || errOut == "" || stub.calledMethod != "" {
+					t.Fatalf("expected exit 2 without calling service, got code=%d out=%q err=%q method=%q", code, out, errOut, stub.calledMethod)
+				}
+			})
+		}
+	})
+
+	t.Run("comment add --help shows positional <ticket_id> and omits deprecated --ticket", func(t *testing.T) {
+		t.Parallel()
+
+		// Given
+		stub := &stubService{}
+
+		// When
+		code, out, errOut := runNP(t, stub, nil, "comment", "add", "--help")
+
+		// Then
+		if code != 0 || errOut != "" {
+			t.Fatalf("code=%d err=%q", code, errOut)
+		}
+		if !strings.Contains(out, "<ticket_id>") {
+			t.Fatalf("expected <ticket_id> in comment add --help, got:\n%s", out)
+		}
+		if strings.Contains(out, "--ticket") {
+			t.Fatalf("deprecated --ticket must be omitted from comment add --help, got:\n%s", out)
 		}
 	})
 

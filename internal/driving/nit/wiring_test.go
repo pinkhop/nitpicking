@@ -1193,13 +1193,91 @@ func TestNit_All35LeafCommands_WiringAndJSONFloor(t *testing.T) {
 		}
 
 		// When
-		code, out, errOut := runNitStub(t, stub, "", false, nil, "rel", "tree", "--ticket", "APP-aaaaaa", "--expand", "all")
+		code, out, errOut := runNitStub(t, stub, "", false, nil, "rel", "tree", "APP-aaaaaa", "--expand", "all")
 
 		// Then
 		if code != 0 || errOut != "" || stub.calledMethod != "RelTree" || stub.rawID != "APP-aaaaaa" || stub.expandMode != core.ExpandAll {
 			t.Fatalf("unexpected: code=%d err=%q rawID=%q expand=%q", code, errOut, stub.rawID, stub.expandMode)
 		}
 		assertHasKeys(t, unmarshalJSONObject(t, out), "root", "focused_id", "dangling_parent_id", "cycle_detected", "expand")
+	})
+
+	t.Run("rel tree deprecated --ticket succeeds with silent stderr", func(t *testing.T) {
+		t.Parallel()
+
+		// Given
+		stub := &stubTicketService{
+			relTreeRes: core.RelTreeResult{
+				Root:      &core.TreeNode{TicketID: "APP-aaaaaa", Title: "Root", Priority: crdt.PriorityP1, State: crdt.StateOpen, Children: []*core.TreeNode{}},
+				FocusedID: "APP-aaaaaa",
+				Expand:    core.ExpandTarget,
+			},
+		}
+
+		// When
+		code, out, errOut := runNitStub(t, stub, "", false, nil, "rel", "tree", "--ticket", "APP-aaaaaa")
+
+		// Then
+		if code != 0 || errOut != "" || stub.calledMethod != "RelTree" || stub.rawID != "APP-aaaaaa" {
+			t.Fatalf("unexpected: code=%d err=%q method=%q id=%q", code, errOut, stub.calledMethod, stub.rawID)
+		}
+		assertHasKeys(t, unmarshalJSONObject(t, out), "root", "focused_id", "dangling_parent_id", "cycle_detected", "expand")
+	})
+
+	t.Run("rel tree rejects combined positional and --ticket, missing ID, and extra args", func(t *testing.T) {
+		t.Parallel()
+
+		cases := []struct {
+			name string
+			args []string
+		}{
+			{name: "same ID", args: []string{"rel", "tree", "APP-aaaaaa", "--ticket", "APP-aaaaaa"}},
+			{name: "same ID differing case", args: []string{"rel", "tree", "APP-aaaaaa", "--ticket", "app-AAAAAA"}},
+			{name: "different IDs", args: []string{"rel", "tree", "APP-aaaaaa", "--ticket", "APP-bbbbbb"}},
+			{name: "missing ticket ID", args: []string{"rel", "tree"}},
+			{name: "extra positional arg", args: []string{"rel", "tree", "APP-aaaaaa", "APP-bbbbbb"}},
+		}
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				t.Parallel()
+
+				// Given
+				stub := &stubTicketService{}
+
+				// When
+				code, out, errOut := runNitStub(t, stub, "", false, nil, tc.args...)
+
+				// Then
+				assertNitError(t, code, out, errOut, 2, "validation_error")
+				if stub.calledMethod != "" {
+					t.Fatalf("service must not be called, called %s", stub.calledMethod)
+				}
+			})
+		}
+	})
+
+	t.Run("rel tree --help shows positional <ticket_id>, omits --ticket, and isolates nitpicking", func(t *testing.T) {
+		t.Parallel()
+
+		// Given
+		stub := &stubTicketService{}
+
+		// When
+		code, out, errOut := runNitStub(t, stub, "", false, nil, "rel", "tree", "--help")
+
+		// Then
+		if code != 0 || errOut != "" {
+			t.Fatalf("code=%d err=%q", code, errOut)
+		}
+		if !strings.Contains(out, "<ticket_id>") {
+			t.Fatalf("expected <ticket_id> in nit rel tree --help, got:\n%s", out)
+		}
+		if strings.Contains(out, "--ticket") {
+			t.Fatalf("deprecated --ticket must be omitted from nit rel tree --help, got:\n%s", out)
+		}
+		if strings.Contains(strings.ToLower(out), "nitpicking") {
+			t.Fatalf("nit rel tree --help must not mention nitpicking, got:\n%s", out)
+		}
 	})
 
 	t.Run("label set", func(t *testing.T) {
@@ -1324,6 +1402,22 @@ func TestNit_All35LeafCommands_WiringAndJSONFloor(t *testing.T) {
 		stub := &stubTicketService{commentAddRes: core.CommentAddResult{CommentID: "APP-aaaaaa-c000001", CreatedAtMS: ts}}
 
 		// When
+		code, out, errOut := runNitStub(t, stub, `{"body":"Note"}`, false, nil, "comment", "add", "APP-aaaaaa", "--author", "agent-1")
+
+		// Then
+		if code != 0 || errOut != "" || stub.calledMethod != "CommentAdd" || stub.rawID != "APP-aaaaaa" || stub.bodyArg != "Note" {
+			t.Fatalf("unexpected: code=%d err=%q id=%q body=%q", code, errOut, stub.rawID, stub.bodyArg)
+		}
+		assertHasKeys(t, unmarshalJSONObject(t, out), "comment_id", "created_at")
+	})
+
+	t.Run("comment add deprecated --ticket succeeds with silent stderr", func(t *testing.T) {
+		t.Parallel()
+
+		// Given
+		stub := &stubTicketService{commentAddRes: core.CommentAddResult{CommentID: "APP-aaaaaa-c000001", CreatedAtMS: ts}}
+
+		// When
 		code, out, errOut := runNitStub(t, stub, `{"body":"Note"}`, false, nil, "comment", "add", "--ticket", "APP-aaaaaa", "--author", "agent-1")
 
 		// Then
@@ -1331,6 +1425,62 @@ func TestNit_All35LeafCommands_WiringAndJSONFloor(t *testing.T) {
 			t.Fatalf("unexpected: code=%d err=%q id=%q body=%q", code, errOut, stub.rawID, stub.bodyArg)
 		}
 		assertHasKeys(t, unmarshalJSONObject(t, out), "comment_id", "created_at")
+	})
+
+	t.Run("comment add rejects combined positional and --ticket, missing ID, and extra args", func(t *testing.T) {
+		t.Parallel()
+
+		cases := []struct {
+			name string
+			args []string
+		}{
+			{name: "same ID", args: []string{"comment", "add", "APP-aaaaaa", "--ticket", "APP-aaaaaa", "--author", "agent-1"}},
+			{name: "same ID differing case", args: []string{"comment", "add", "APP-aaaaaa", "--ticket", "app-AAAAAA", "--author", "agent-1"}},
+			{name: "different IDs", args: []string{"comment", "add", "APP-aaaaaa", "--ticket", "APP-bbbbbb", "--author", "agent-1"}},
+			{name: "missing ticket ID", args: []string{"comment", "add", "--author", "agent-1"}},
+			{name: "extra positional arg", args: []string{"comment", "add", "APP-aaaaaa", "APP-bbbbbb", "--author", "agent-1"}},
+		}
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				t.Parallel()
+
+				// Given
+				stub := &stubTicketService{}
+
+				// When
+				code, out, errOut := runNitStub(t, stub, `{"body":"Note"}`, false, nil, tc.args...)
+
+				// Then
+				assertNitError(t, code, out, errOut, 2, "validation_error")
+				if stub.calledMethod != "" {
+					t.Fatalf("service must not be called, called %s", stub.calledMethod)
+				}
+			})
+		}
+	})
+
+	t.Run("comment add --help shows positional <ticket_id>, omits --ticket, and isolates nitpicking", func(t *testing.T) {
+		t.Parallel()
+
+		// Given
+		stub := &stubTicketService{}
+
+		// When
+		code, out, errOut := runNitStub(t, stub, "", false, nil, "comment", "add", "--help")
+
+		// Then
+		if code != 0 || errOut != "" {
+			t.Fatalf("code=%d err=%q", code, errOut)
+		}
+		if !strings.Contains(out, "<ticket_id>") {
+			t.Fatalf("expected <ticket_id> in nit comment add --help, got:\n%s", out)
+		}
+		if strings.Contains(out, "--ticket") {
+			t.Fatalf("deprecated --ticket must be omitted from nit comment add --help, got:\n%s", out)
+		}
+		if strings.Contains(strings.ToLower(out), "nitpicking") {
+			t.Fatalf("nit comment add --help must not mention nitpicking, got:\n%s", out)
+		}
 	})
 
 	t.Run("comment show", func(t *testing.T) {

@@ -80,8 +80,8 @@ func TestBlackbox_Version_DefaultBuiltBinariesReportSemVer(t *testing.T) {
 		if !semverExactRegexp.MatchString(payload.Version) {
 			t.Errorf("version %q is not valid SemVer 2.0.0", payload.Version)
 		}
-		if payload.SpecVersion != "1.1.0" {
-			t.Errorf("spec_version = %q, want 1.1.0", payload.SpecVersion)
+		if payload.SpecVersion != "1.2.0" {
+			t.Errorf("spec_version = %q, want 1.2.0", payload.SpecVersion)
 		}
 		if len(payload.BundleVersions) != 1 || payload.BundleVersions[0] != 1 {
 			t.Errorf("bundle_versions = %v, want [1]", payload.BundleVersions)
@@ -110,8 +110,8 @@ func TestBlackbox_Version_DefaultBuiltBinariesReportSemVer(t *testing.T) {
 		if !nitpickingVersionRegexp.MatchString(firstLine) {
 			t.Errorf("first line %q does not match nitpicking <semver>", firstLine)
 		}
-		if !strings.Contains(out, "1.1.0") {
-			t.Errorf("output %q missing spec version 1.1.0", out)
+		if !strings.Contains(out, "1.2.0") {
+			t.Errorf("output %q missing spec version 1.2.0", out)
 		}
 	})
 }
@@ -137,8 +137,8 @@ func TestBlackbox_Version_InjectedLdflagsReportedByBothCLIs(t *testing.T) {
 		if payload["version"] != "0.5.2" {
 			t.Errorf("version = %v, want 0.5.2", payload["version"])
 		}
-		if payload["spec_version"] != "1.1.0" {
-			t.Errorf("spec_version = %v, want 1.1.0", payload["spec_version"])
+		if payload["spec_version"] != "1.2.0" {
+			t.Errorf("spec_version = %v, want 1.2.0", payload["spec_version"])
 		}
 		bundleVersions, ok := payload["bundle_versions"].([]any)
 		if !ok || len(bundleVersions) != 1 || bundleVersions[0] != float64(1) {
@@ -176,8 +176,8 @@ func TestBlackbox_Version_InjectedLdflagsReportedByBothCLIs(t *testing.T) {
 		if !regexp.MustCompile(`^nitpicking\s+0\.5\.2(?:\s|$)`).MatchString(firstLine) {
 			t.Errorf("first line %q does not report injected version 0.5.2", firstLine)
 		}
-		if !strings.Contains(out, "1.1.0") {
-			t.Errorf("output %q missing spec version 1.1.0", out)
+		if !strings.Contains(out, "1.2.0") {
+			t.Errorf("output %q missing spec version 1.2.0", out)
 		}
 		platform := runtime.GOOS + "/" + runtime.GOARCH
 		if !strings.Contains(out, platform) {

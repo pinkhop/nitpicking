@@ -30,12 +30,12 @@ The table below summarizes both bare root invocations and all 45 commands define
 | Relationships | `rel remove` | `nitpicking`, `nit` | Remove a `blocked_by`, `blocks`, or `related_to` relationship (`--source`, `--type`, `--target`). |
 | Relationships | `rel summary` | `nitpicking`, `nit` | Show grouped hierarchies, blocking chains, and `related_to` clusters across active tickets (optionally `--include-closed`). |
 | Relationships | `rel graph` | `nitpicking`, `nit` | Show the active relationship graph (`nodes` and `edges`; optionally `--include-closed`). |
-| Relationships | `rel tree` | `nitpicking`, `nit` | Show cycle-safe focused ancestry and descendant hierarchy tree (`--ticket`, optional `--expand`). |
+| Relationships | `rel tree` | `nitpicking`, `nit` | Show cycle-safe focused ancestry and descendant hierarchy tree (`<ticket_id>`, optional `--expand`). |
 | Labels | `label set` | `nitpicking`, `nit` | Attach or replace a workspace-owned `key:value` label on a ticket (`<label>`, `--ticket`). |
 | Labels | `label remove` | `nitpicking`, `nit` | Remove a label key from a ticket ASCII case-insensitively (`<key>`, `--ticket`). |
 | Labels | `label propagate` | `nitpicking`, `nit` | Propagate a parent ticket's label down to descendants, overwriting differing values for that key (`<key>`, `--ticket`). |
 | Labels | `label list` | `nitpicking`, `nit` | Discover all in-use lowercase label keys and value usage counts (total and by state), optionally scoped by `--ancestors` and `--descendants`. |
-| Comments | `comment add` | `nitpicking`, `nit` | Append an immutable comment to any non-deleted ticket (`--ticket`). |
+| Comments | `comment add` | `nitpicking`, `nit` | Append an immutable comment to any non-deleted ticket (`<ticket_id>`). |
 | Comments | `comment show` | `nitpicking`, `nit` | Show a single comment and its owning ticket ID by comment ID (`<comment_id>`). |
 | Comments | `comment search` | `nitpicking`, `nit` | Search comment bodies and authors (`<query>`) scoped by comment-specific flags (`--ticket`, `--comment-author`, `--tree`, `--related-to`) and ticket-level filters (`--label`, `--parent`, `--ancestors`, `--descendants`, `--state`, `--priority`, `--claimed` / `--unclaimed`, `--ready` / `--not-ready`, `--created-by`). |
 | Workspace | `workspace init` | `nitpicking` | Initialize a new `.np/` workspace with a permanent project prefix (`[<prefix>]`, `--prefix` / `NP_PREFIX`). |

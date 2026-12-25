@@ -1,13 +1,13 @@
 metadata:
-  version: "1.1.0"
-  version_date: "2026-12-23"
+  version: "1.2.0"
+  version_date: "2026-12-25"
   status: "Approved"
   specification:
     title: "Nitpicking CLI (`nitpicking` and `nit`) — Specification"
     locations:
       - "specs/cli/SPEC.md"
-    version: "1.1.0"
-    version_date: "2026-12-23"
+    version: "1.2.0"
+    version_date: "2026-12-25"
 
 examples:
   - id: rel-add-blocks-normalizes-and-rejects-cycle
@@ -375,9 +375,9 @@ examples:
           - { op_id: "op-7", causal_parent: null, replica_id: "rep-fixture-000000000001", hlc: { physical_ms: 1700000000006, logical_counter: 0 }, wall_time_ms: 1700000000006, author: "alice", ticket_id: "FOO-111111", op_type: "ticket_create", payload: { title: "Nephew 1", description: "", acceptance_criteria: "", priority: "P2", state: "open", parent: "FOO-ffffff" } }
     when:
       invocations:
-        - { cli: nit, argv: [rel, tree, --ticket, FOO-eeeeee] }
-        - { cli: nit, argv: [rel, tree, --ticket, FOO-eeeeee, --expand, siblings] }
-        - { cli: nit, argv: [rel, tree, --ticket, FOO-eeeeee, --expand, all] }
+        - { cli: nit, argv: [rel, tree, FOO-eeeeee] }
+        - { cli: nit, argv: [rel, tree, FOO-eeeeee, --expand, siblings] }
+        - { cli: nit, argv: [rel, tree, FOO-eeeeee, --expand, all] }
     then:
       outcomes:
         - exit_status: 0
@@ -938,7 +938,7 @@ examples:
         utf8: '{"body":"Post-close audit note"}'
     when:
       invocations:
-        - { cli: nit, argv: [comment, add, --ticket, FOO-aaaaaa, --author, alice] }
+        - { cli: nit, argv: [comment, add, FOO-aaaaaa, --author, alice] }
         - { cli: nit, argv: [comment, search, audit, --parent, FOO-zzzzzz] }
     then:
       outcomes:
@@ -1111,3 +1111,84 @@ examples:
       semantics (selecting FOO-bbbbbb-c222222 while excluding parent FOO-aaaaaa-c111111 and
       claimed P2 FOO-cccccc-c333333), while rejecting --parent + --ancestors=none with
       validation_error (exit 2) and missing --parent with not_found (exit 3).
+
+  - id: rel-tree-and-comment-add-deprecated-ticket-flag-and-conflicts
+    summary: "rel tree and comment add accept deprecated --ticket with nitpicking stderr warning and silent nit stderr, and reject combined positional + --ticket, missing ID, or extra args with validation_error (exit 2)."
+    illustrates:
+      - NP-CMD-REL-005
+      - NP-CMD-COMMENT-001
+      - NP-HELP-003
+      - NP-NIT-004
+      - NP-NITPICKING-005
+    given:
+      cwd: "/work/repo"
+      workspace:
+        prefix: "FOO"
+        state:
+          tickets:
+            - { ticket_id: "FOO-aaaaaa", title: "Root", state: "open" }
+            - { ticket_id: "FOO-bbbbbb", title: "Other", state: "open" }
+      stdin:
+        utf8: '{"body":"Deprecated flag note"}'
+    when:
+      invocations:
+        - { cli: nit, argv: [rel, tree, --ticket, FOO-aaaaaa] }
+        - { cli: nitpicking, argv: [rel, tree, --ticket, FOO-aaaaaa] }
+        - { cli: nit, argv: [comment, add, --ticket, FOO-aaaaaa, --author, alice] }
+        - { cli: nitpicking, argv: [comment, add, --ticket, FOO-aaaaaa, --body, "Deprecated flag note", --author, alice] }
+        - { cli: nit, argv: [rel, tree, FOO-aaaaaa, --ticket, FOO-aaaaaa] }
+        - { cli: nitpicking, argv: [rel, tree, FOO-aaaaaa, --ticket, foo-AAAAAA] }
+        - { cli: nit, argv: [comment, add, FOO-aaaaaa, --ticket, FOO-aaaaaa, --author, alice] }
+        - { cli: nitpicking, argv: [comment, add, FOO-aaaaaa, --ticket, foo-AAAAAA, --body, "Conflict", --author, alice] }
+        - { cli: nit, argv: [rel, tree] }
+        - { cli: nit, argv: [rel, tree, FOO-aaaaaa, FOO-bbbbbb] }
+        - { cli: nit, argv: [comment, add, --author, alice] }
+        - { cli: nit, argv: [comment, add, FOO-aaaaaa, FOO-bbbbbb, --author, alice] }
+    then:
+      outcomes:
+        - exit_status: 0
+          stderr_empty: true
+          stdout_json:
+            subset_object:
+              focused_id: "FOO-aaaaaa"
+        - exit_status: 0
+          stderr_warns_about: "--ticket"
+          stdout_contains: "FOO-aaaaaa"
+        - exit_status: 0
+          stderr_empty: true
+          stdout_json:
+            required_non_empty_strings: [comment_id, created_at]
+        - exit_status: 0
+          stderr_warns_about: "--ticket"
+          stdout_contains: "FOO-aaaaaa-c"
+        - exit_status: 2
+          stdout_empty: true
+          stderr_json: { category: "validation_error", exit_code: 2 }
+        - exit_status: 2
+          stdout_empty: true
+          stderr_indicates_category: "validation_error"
+        - exit_status: 2
+          stdout_empty: true
+          stderr_json: { category: "validation_error", exit_code: 2 }
+        - exit_status: 2
+          stdout_empty: true
+          stderr_indicates_category: "validation_error"
+        - exit_status: 2
+          stdout_empty: true
+          stderr_json: { category: "validation_error", exit_code: 2 }
+        - exit_status: 2
+          stdout_empty: true
+          stderr_json: { category: "validation_error", exit_code: 2 }
+        - exit_status: 2
+          stdout_empty: true
+          stderr_json: { category: "validation_error", exit_code: 2 }
+        - exit_status: 2
+          stdout_empty: true
+          stderr_json: { category: "validation_error", exit_code: 2 }
+    because: >
+      Under NP-CMD-REL-005 and NP-CMD-COMMENT-001, positional <ticket_id> is the primary syntax
+      while deprecated --ticket <ticket_id> remains accepted for compatibility (silent stderr
+      in nit per NP-NIT-004, deprecation warning on stderr with clean stdout in nitpicking per
+      NP-NITPICKING-005). Combining both forms fails with validation_error (exit 2) even when
+      both reference the same ticket in identical or differing case, as do omitting both forms
+      and supplying extra positional arguments.

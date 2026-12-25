@@ -1,6 +1,6 @@
 # Agents Guide: Nitpicking Specifications (`specs/`)
 
-This guide provides a compact navigation map for AI coding agents working with the Nitpicking specifications: the `bundle-format/v1` specification (`1.0.0`, Approved) and the chaptered CLI specification (`1.1.0`, Approved).
+This guide provides a compact navigation map for AI coding agents working with the Nitpicking specifications: the `bundle-format/v1` specification (`1.0.0`, Approved) and the chaptered CLI specification (`1.2.0`, Approved).
 
 
 ## Directory Layout

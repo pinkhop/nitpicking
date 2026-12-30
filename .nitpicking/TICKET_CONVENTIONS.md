@@ -113,8 +113,16 @@ Marks a ticket whose durable intent is to be delivered by decomposing it into ch
 - **No `task`/`epic` Core Assumption:** Nitpicking omits built-in `epic` roles from its core model so teams can express this intent with an ordinary label without reintroducing `epic` terminology.
 - **Park before scoping when blocked or undecided:** If the direction is not ready to break down yet, keep the ticket `deferred` until it is ready for decomposition.
 - **Keep child labels crisp:** Each child ticket carries its own `type`, `artifact`, `worker`, and (when CLI-facing) `cli` labels so leaf roll-ups stay accurate. Do not copy `delivery:decomposition` onto implementation children unless a child itself is intended to be further decomposed.
+- **Propagate `initiative` and `root` labels:** Whenever decomposing a ticket into child tickets, propagate any `initiative` and/or `root` label present on the parent down to its descendants using `nit label propagate initiative --ticket <parent_id>` and `nit label propagate root --ticket <parent_id>` so deep descendants remain discoverable by cluster and ready-queue filters.
 
 _(Pair `delivery:decomposition` with `worker:pair` when scoping needs human judgment, or `worker:agent` when the breakdown is clear enough for an agent to create the child tickets and dependency links.)_
+
+### Optional Cluster Labels: `initiative:<slug>` and `root:<ticket_id>`
+
+Because `--parent <ticket_id>` matches only direct children (`NP-CMD-QUERY-001`), multi-ticket trees use `initiative:<slug>` (a lowercase slug naming the effort, such as `initiative:workspace-storage`) and/or `root:<ticket_id>` (the canonical uppercase-prefix `TicketID` of the top-level root ticket, bearing in mind that `LabelValue` filtering is case-sensitive per `NP-TYPES-011`) across the root ticket and every descendant:
+
+- **Whole-Cluster & Deep-Queue Queries:** Use `--label initiative:<slug>` or `--label root:<ticket_id>` with `query list` to inspect the entire cluster across states, or with `ready` and `claim next` to select the next ready leaf descendant at any depth up to five levels.
+- **Propagation on Further Decomposition:** Whenever any ticket carrying `initiative:<slug>` and/or `root:<ticket_id>` is decomposed into child tickets, propagate those labels to the new children (`nit label propagate initiative --ticket <id>` and/or `nit label propagate root --ticket <id>`). Keep `root:<ticket_id>` pointing to the top-level cluster root rather than overwriting it with an intermediate parent's ID.
 
 
 ## Dependencies & Sequencing

@@ -93,6 +93,7 @@ The `bundle-format/v1` specification package (`specs/bundle-format/v1/`) is publ
 This repository tracks its own work using Nitpicking in the local, gitignored `.np/` workspace (with portable snapshots published in [`.nitpicking/NP.npb`](.nitpicking/NP.npb); see [`.nitpicking/README.md`](.nitpicking/README.md)).
 
 - **Getting Started with `nit`:** Coding agents interact with the ticket tracker through the agent-safe `nit` CLI. Run bare `nit` (with no arguments) to read its built-in orientation guide, safety rules, JSON conventions, and command reference before issuing tracker commands.
+- **Workspace That Needs an Upgrade:** If a `nit` command exits `1` with the `reason` `workspace_upgrade_required`, an older version created the workspace, and `nit` cannot upgrade it. `nit workspace doctor` reports the same condition as a `workspace_integrity` finding, but exits `0`. Do not retry the command, and do not run `nitpicking workspace upgrade` yourself: it breaks every active claim, including those of other agents. Stop tracker work, and tell the user that the workspace needs that command.
 - **Creating and Updating Tickets:** Follow [`.nitpicking/TICKET_CONVENTIONS.md`](.nitpicking/TICKET_CONVENTIONS.md) by default, unless instructed otherwise.
 - **Picking Up a Ticket:** Follow [`.nitpicking/WORKFLOW.md`](.nitpicking/WORKFLOW.md) by default, unless instructed otherwise.
 

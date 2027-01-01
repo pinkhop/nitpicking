@@ -20,14 +20,14 @@ Nitpicking is useful when you want structured, dependency-aware work tracking th
 
 Nitpicking ships two command-line executables sharing one `.np/` workspace format, each tailored to a distinct audience and trust boundary:
 
-- **`nitpicking` — The Full Human Application:** `nitpicking` is the primary tool for developers and operators. It exposes all 45 leaf commands across the complete workspace lifecycle (`init`, `info`, `doctor`, `fix`, `reset`), ticket authoring via canonical flags and inline `--interactive` terminal forms, state transitions, local claim management (including breaking stuck claims), permanent deletion with `--children <delete|detach>` guards, batch closing of completed parents, queries, relationships, labels, comments, and portable CRDT bundle workflows — all with terminal-friendly human output.
-- **`nit` — The Lite Agent Interface:** `nit` is a focused, strictly non-interactive, JSON-only companion CLI built for autonomous coding agents and scripts working in the same `.np/` workspace. It shares the command hierarchy with `nitpicking` across 35 non-destructive leaf commands (including `claim list`, `claim acquire`, `claim next`, and `claim release`), reads structured payloads from `stdin`, emits RFC 8259 JSON on `stdout` and `stderr` (guaranteeing documented required fields, fixed error categories, and exit codes `0`–`6` while permitting additive fields and implementation-chosen error `reason` tokens), prints built-in Markdown orientation when invoked bare, and permanently removes destructive or privileged administrative operations (workspace init/reset, permanent deletion, claim breaking, batch close-completed, and bundle workflows).
+- **`nitpicking` — The Full Human Application:** `nitpicking` is the primary tool for developers and operators. It exposes all 45 specified leaf commands and the additional `workspace upgrade` command, across the complete workspace lifecycle (`init`, `info`, `doctor`, `fix`, `upgrade`, `reset`), ticket authoring via canonical flags and inline `--interactive` terminal forms, state transitions, local claim management (including breaking stuck claims), permanent deletion with `--children <delete|detach>` guards, batch closing of completed parents, queries, relationships, labels, comments, and portable CRDT bundle workflows — all with terminal-friendly human output.
+- **`nit` — The Lite Agent Interface:** `nit` is a focused, strictly non-interactive, JSON-only companion CLI built for autonomous coding agents and scripts working in the same `.np/` workspace. It shares the command hierarchy with `nitpicking` across 35 non-destructive leaf commands (including `claim list`, `claim acquire`, `claim next`, and `claim release`), reads structured payloads from `stdin`, emits RFC 8259 JSON on `stdout` and `stderr` (guaranteeing documented required fields, fixed error categories, and exit codes `0`–`6` while permitting additive fields and implementation-chosen error `reason` tokens), prints built-in Markdown orientation when invoked bare, and permanently removes destructive or privileged administrative operations (workspace init/upgrade/reset, permanent deletion, claim breaking, batch close-completed, and bundle workflows).
 
 | Dimension | `nitpicking` (Full Human Tool) | `nit` (Lite Agent Interface) |
 | --- | --- | --- |
 | Audience | Human developers, operators, and maintainers | Autonomous coding agents and automation scripts |
 | Interface | Human-readable UTF-8 terminal output (styled with lipgloss and GFM Markdown rendering) with canonical authoring flags and inline `--interactive` terminal forms | Strictly non-interactive, floor-not-ceiling RFC 8259 JSON (`stdin`, `stdout`, `stderr`) plus bare-invocation Markdown orientation |
-| Trust Boundary | Full operator surface: `workspace init` / `reset`, `claim break`, `ticket delete --children <delete\|detach>`, `state close-completed`, `workspace fix search_index`, and `bundle` workflows | Non-destructive day-to-day subset (including `claim list`); privileged and destructive commands are permanently omitted |
+| Trust Boundary | Full operator surface: `workspace init` / `upgrade` / `reset`, `claim break`, `ticket delete --children <delete\|detach>`, `state close-completed`, `workspace fix search_index`, and `bundle` workflows | Non-destructive day-to-day subset (including `claim list`); privileged and destructive commands are permanently omitted |
 | Specification | [`specs/cli/SPEC.md`](./specs/cli/SPEC.md) | [`specs/cli/SPEC.md`](./specs/cli/SPEC.md) |
 
 
@@ -109,6 +109,24 @@ nitpicking state close APP-a1b2c3 \
 
 Run `nitpicking ready` again and `APP-d3e4f5` now appears at the top of the ready queue. The canonical authoring flags above (`--title`, `--priority`, `--body`, `--reason`, and so on) work across every conformant `nitpicking` implementation; this Go implementation also provides inline `--interactive` terminal forms (with `ctrl+e` external-editor support in multiline fields) on `ticket create`, `ticket update`, `comment add`, and `state close`, pre-populated with any authoring flags already supplied.
 
+### Upgrading an Older Workspace
+
+A workspace created by an older version of Nitpicking can have an older storage schema. Almost every command that opens such a workspace fails without changing it:
+
+```text
+error[storage_error]: workspace schema version 1 requires upgrade to version 2
+  Exit code: 1
+  Hint: Run nitpicking workspace upgrade to upgrade this workspace to the current schema.
+```
+
+To upgrade it, run this command from the project directory in an interactive terminal, and type the confirmation code that it shows:
+
+```shell
+nitpicking workspace upgrade
+```
+
+The upgrade keeps all tickets and their history, but breaks every active claim, so agents that held one must claim their tickets again. An older `nitpicking` or `nit` cannot open the upgraded workspace, so update both executables everywhere you use it.
+
 
 ## Working with Coding Agents Using `nit`
 
@@ -138,6 +156,8 @@ EOF
 ```
 
 If the ready queue is empty, `nit claim next` exits with code `6` (`no_ready_ticket`), emitting a structured JSON error envelope with `category` and `reason` codes so scripts and agents can distinguish an idle queue cleanly from a missing workspace (exit `3`, `not_found`) or a claim conflict (exit `4`, `claim_conflict`). If an agent ever abandons a session without releasing its claim, you can inspect active claims with `nitpicking claim list` and clear the stuck lock with `nitpicking claim break <ticket_id>`.
+
+`nit` cannot upgrade a workspace. If an agent reports exit code `1` with the `reason` `workspace_upgrade_required`, [upgrade the workspace](#upgrading-an-older-workspace) yourself, and then let the agent continue.
 
 For a working example of how this repository dogfoods Nitpicking — including our current ticket conventions, agent workflow, and an inspectable CRDT bundle of this project's own backlog — see [`.nitpicking/README.md`](./.nitpicking/README.md).
 

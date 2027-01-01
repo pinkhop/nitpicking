@@ -171,6 +171,27 @@ In a new agent session, ask the agent to run `nitpicking version` and then `nit 
 Repeat this check whenever you move the script or change the configuration. If the script is missing, Antigravity runs every command unchecked, and Codex either does the same or blocks every command, depending on your system's `sh`.
 
 
+## Upgrade an Older Workspace Yourself
+
+A workspace created by an older version of Nitpicking must be upgraded before most commands can use it, and only `nitpicking` can do that. Until then, almost every `nit` command that opens the workspace exits `1` with this error, which `nit` writes on a single line:
+
+```json
+{
+  "category": "storage_error",
+  "reason": "workspace_upgrade_required",
+  "title": "Workspace schema upgrade required",
+  "detail": "workspace schema version 1 requires upgrade to version 2",
+  "exit_code": 1,
+  "retryable": false,
+  "hint": "Ask the person who initialized or administers this workspace to upgrade its storage schema."
+}
+```
+
+The exception is `nit workspace doctor`, which exits `0` and reports the same condition as a `workspace_integrity` finding.
+
+The agent should report this to you rather than try to fix it. Run `nitpicking workspace upgrade` yourself in an interactive terminal, and then let the agent continue. The upgrade breaks every active claim, so agents that held one must claim their tickets again.
+
+
 ## Allow `nitpicking` for One Session
 
 If you work on Nitpicking itself, you may want an agent to run a `nitpicking` binary that you just built. Set `ALLOW_NITPICKING=1` when you start the agent:

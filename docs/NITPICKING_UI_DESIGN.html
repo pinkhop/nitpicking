@@ -566,7 +566,7 @@
       <section id="overview">
         <h1><code>nitpicking</code> Go CLI UI Specification &amp; Style Guide</h1>
         <p>
-          This document defines the canonical output and input layouts for the Go implementation of <code>nitpicking</code> across all 45 leaf commands (under 12 top-level command words) specified in <code>specs/cli/SPEC.md</code>, plus bare orientation and <code>--help</code>. Every terminal mockup uses an <strong>80-column baseline viewport</strong> (with 60- and 120-column scaling tests in <a href="#sec-scaling">Section 19</a>, untruncated piped output in <a href="#sec-piped">Section 18</a>, and <code>stderr</code> diagnostics/forms in <a href="#sec-input">Sections 14</a>, <a href="#sec-errors">17</a>, and <a href="#sec-piped">18</a>) and is verified to remain legible when ANSI styling is disabled (use the toolbar above to test <code>NO_COLOR</code> mode and light or dark terminals). All sections share one harmonized <code>AUTH-*</code> workspace fixture, with deliberate mutation or stress scenarios (such as <code>state close-completed</code>, <code>ticket delete</code>, <code>bundle merge</code>, and 10-character <code>NITPICKING-*</code> prefix tests) noted in place.
+          This document defines the canonical output and input layouts for the Go implementation of <code>nitpicking</code> across all 45 specified leaf commands (under 12 top-level command words) in <code>specs/cli/SPEC.md</code>, the <code>workspace upgrade</code> implementation extension subcommand, and bare orientation and <code>--help</code>. Every terminal mockup uses an <strong>80-column baseline viewport</strong> (with 60- and 120-column scaling tests in <a href="#sec-scaling">Section 19</a>, untruncated piped output in <a href="#sec-piped">Section 18</a>, and <code>stderr</code> diagnostics/forms in <a href="#sec-input">Sections 14</a>, <a href="#sec-errors">17</a>, and <a href="#sec-piped">18</a>) and is verified to remain legible when ANSI styling is disabled (use the toolbar above to test <code>NO_COLOR</code> mode and light or dark terminals). All sections share one harmonized <code>AUTH-*</code> workspace fixture, with deliberate mutation or stress scenarios (such as <code>state close-completed</code>, <code>ticket delete</code>, <code>bundle merge</code>, and 10-character <code>NITPICKING-*</code> prefix tests) noted in place.
         </p>
 
         <div class="callout">
@@ -581,7 +581,7 @@
 
         <h3>Cross-Cutting Design Language</h3>
           <p>
-            To keep all 45 leaf commands visually cohesive, every ANSI hue and Unicode/ASCII glyph is assigned a well-defined, non-colliding semantic role, column widths and timestamp formats are standardized across commands, and status pills and interactive controls remain unambiguous when <code>NO_COLOR</code> strips ANSI styling.
+            To keep all 45 specified leaf commands and the <code>workspace upgrade</code> extension visually cohesive, every ANSI hue and Unicode/ASCII glyph is assigned a well-defined, non-colliding semantic role, column widths and timestamp formats are standardized across commands, and status pills and interactive controls remain unambiguous when <code>NO_COLOR</code> strips ANSI styling.
           </p>
           <h4>1. Unified Semantic Color Palette</h4>
           <table class="doc-table">
@@ -696,15 +696,25 @@
                 <td>Fixed left columns stay untruncated; variable titles flex to terminal width (80-col baseline, truncated at the character/display-cell boundary to <code>width - 1</code> cells + <code>…</code> on TTY, trimming any trailing space immediately before <code>…</code>); no truncation when piped (see <a href="#sec-piped">Section 18</a>) or with <code>--no-trunc</code> (<code>specs/cli/05_CONVENTIONS_AND_CONFORMANCE.md</code> Conformance Boundary extension; see <a href="#sec-alignment">Section 21</a>)</td>
                 <td>Preserves full titles in pipes and wide terminals while never overflowing 80-column TTY viewports</td>
               </tr>
+              <tr>
+                <td>Fields Shown in Full</td>
+                <td>On a TTY, a single-line field that is not truncated, such as a title in <code>claim list</code> or with <code>--no-trunc</code>, wraps to the terminal width with a hanging indent at the column where the field starts. This also applies to authors, labels, ID lists, error details, and <code>Message:</code> and <code>Why:</code> in <code>workspace doctor</code>. Break at spaces, and inside a word only if it does not fit on a line. Continuation lines keep the rail of <code>ticket history</code>, <code>rel tree</code>, and comment headers. In <code>label list</code>, a long label continues inside the <code>LABEL</code> column with a 2-space indent.</td>
+                <td>Text in a wrapped field cannot start in the first column and imitate a row. If fewer than 16 columns would remain for the field, reduce the indent, but never below 2. Do not wrap paths, the <code>Fix:</code> line in <code>workspace doctor</code>, or the <code>Hint:</code> line of an error: they are meant to be copied, and a line break inside a command would make a paste run only part of it. Prefix, replica ID, and operation ID lines, including those below an error, are not wrapped either, because their values contain no spaces and so cannot imitate columns. The terminal breaks these lines itself, which leaves a residual risk: the rest of a long one starts in the first column, and a path can contain spaces, so it can still look like a row. Piped output is never wrapped.</td>
+              </tr>
+              <tr>
+                <td>Untrusted Text</td>
+                <td>Control characters (<code>Cc</code>), invisible format characters (<code>Cf</code>), and line and paragraph separators (<code>Zl</code>, <code>Zp</code>) display as visible escapes such as <code>\x1b</code> and <code>\u202e</code>. Exceptions: <code>U+200C</code> and <code>U+200D</code>, which scripts and emoji sequences need; the implicit directional marks <code>U+200E</code>, <code>U+200F</code>, and <code>U+061C</code>; and characters with the property <code>Prepended_Concatenation_Mark</code>, such as <code>U+0600</code>, which are ordinary visible signs. Tag characters are escaped, so the flag emoji of England, Scotland, and Wales display with escapes. In single-line fields, each run of line breaks and tabs displays as one space; GFM prose keeps them. A path with nothing to escape displays as it is, including its backslashes; any other path displays in quoted form (<code>"a\nb.npb"</code>), so the quotes show that escapes are in use. In identifiers, enum values, and workspace metadata, everything except visible ASCII is escaped.</td>
+                <td>Titles, authors, label values, and prose are escaped on a TTY only (see <a href="#sec-piped">Section 18</a> for piped output); everything else is always escaped, including invalid UTF-8 bytes (<code>\xff</code>). Escape before truncating, then truncate and pad by display columns, so that wide, joined, and combining characters cannot make a truncated row wrap. Terminals disagree about the width of some sequences, so use the larger width. Characters of ambiguous East Asian width count as one column, so a truncated field can exceed its budget on a terminal configured to draw them wide. A <code>Hint:</code> command names a placeholder instead of a path that would need escaping or shell quoting, and interactive forms name a ticket only by its canonical <code>TicketID</code>.</td>
+              </tr>
             </tbody>
           </table>
       </section>
 
       <!-- SECTION 1: COMMAND-TO-PATTERN MATRIX -->
       <section id="command-matrix">
-        <h2>1. Command-to-Pattern Matrix (All 45 Leaf Commands)</h2>
+        <h2>1. Command-to-Pattern Matrix (45 Specified Leaf Commands + Extensions)</h2>
         <p>
-          Every leaf command in <code>specs/cli/SPEC.md</code> maps to one of the canonical layout patterns below. Bare <code>nitpicking</code> orientation and <code>--help</code> follow <code>NP-NITPICKING-001</code> and <code>NP-HELP-001</code>, and single-record mutations or utility commands emit compact 1–6 line key-value confirmations using the shared semantic color and token grammar.
+          Every leaf command in <code>specs/cli/SPEC.md</code> — plus the <code>workspace upgrade</code> implementation extension (<a href="#sec-alignment">Section 21</a>) — maps to one of the canonical layout patterns below. Bare <code>nitpicking</code> orientation and <code>--help</code> follow <code>NP-NITPICKING-001</code> and <code>NP-HELP-001</code>, and single-record mutations or utility commands emit compact 1–6 line key-value confirmations using the shared semantic color and token grammar.
         </p>
 
         <table class="doc-table">
@@ -909,6 +919,11 @@
             <tr>
               <td><code>workspace reset</code></td>
               <td><code>NP-CMD-WORKSPACE-006</code></td>
+              <td><a href="#sec-confirmations">Compact Key-Value Confirmation</a></td>
+            </tr>
+            <tr>
+              <td><code>workspace upgrade</code></td>
+              <td><span class="badge b-ext">extension</span> <code>05_CONVENTIONS_AND_CONFORMANCE</code></td>
               <td><a href="#sec-confirmations">Compact Key-Value Confirmation</a></td>
             </tr>
             <tr>
@@ -2077,16 +2092,16 @@ only in second       5  <span class="c-dim">2026-12-06 16:05:00Z (2h ago)</span>
       <section id="sec-confirmations">
         <h2>16. Straightforward Commands: Compact Confirmations, Orientation &amp; <code>--help</code></h2>
         <p>
-          <strong>Scope &amp; Requirements:</strong> Single-record mutations, workspace initialization/info, bundle snapshots/restores, <code>version</code>, <code>author</code>, bare orientation (<code>NP-NITPICKING-001</code>), and <code>--help</code> (<code>NP-HELP-001</code>, <code>NP-HELP-003</code>) do not need tables or prose sections. They emit compact 1–3 line key-value confirmations or plain-text help while honoring the shared palette and token-omission invariants.
+          <strong>Scope &amp; Requirements:</strong> Single-record mutations, workspace lifecycle commands, bundle snapshots/restores, <code>version</code>, <code>author</code>, bare orientation (<code>NP-NITPICKING-001</code>), and <code>--help</code> (<code>NP-HELP-001</code>, <code>NP-HELP-003</code>) do not need tables or prose sections. They emit compact 1–4 line key-value confirmations or plain-text help while honoring the shared palette and token-omission invariants.
         </p>
 
         <div class="pattern">
           <div class="pattern-head">
             <h3>Workspace, Bundle &amp; Utility Confirmations</h3>
-            <span class="lineage">Covers <code>workspace init</code>, <code>workspace info</code>, <code>workspace reset</code>, <code>bundle create</code>, <code>bundle restore</code>, <code>author</code>, and <code>version</code></span>
+            <span class="lineage">Covers <code>workspace init</code>, <code>workspace info</code>, <code>workspace reset</code>, <code>workspace upgrade</code>, <code>bundle create</code>, <code>bundle restore</code>, <code>author</code>, and <code>version</code></span>
           </div>
           <p>
-            Multi-line key-value confirmations (<code>workspace init</code>, <code>workspace info</code>, <code>workspace reset</code>, <code>bundle create</code>, <code>bundle restore</code>, <code>version</code>) align their leading verb or CLI name and <code>c-dim</code> field labels (<code>Prefix:</code>, <code>spec:</code>) in a 13-character column, while <code>author</code> emits the bare author string for direct shell substitution. <code>bundle create</code> accepts an optional <code>[&lt;output_path&gt;]</code> defaulting to <code>&lt;prefix&gt;.npb</code> in the current working directory, and replaces an existing destination file only when this design's <code>--overwrite</code> extension is passed (<a href="#sec-alignment">Section 21</a>). Every required fact appears: the workspace path and prefix; the destination path, bundle format version, and operation count on <code>bundle create</code>; and the restored operation count and cleared-claims notice on <code>bundle restore</code>. This design also shows <code>replica_id</code> by default, which the specification allows on request. <code>version</code> shows the CLI version, the supported specification version (<code>spec_version</code>), every supported bundle format version (<code>bundle_versions</code>), and the platform (<code>NP-CMD-VERSION-001</code>, <code>NP-FLAGS-007</code>). <code>bundle restore</code> accepts <code>--tolerance-seconds</code> exactly as <code>bundle merge</code> does (<a href="#sec-merge">Section 11</a>). Privileged workspace-mutating commands (<code>workspace init</code>, <code>workspace reset</code>, <code>bundle restore</code>, etc.) require the controlling-terminal challenge below before mutating state (this design's choice under <code>NP-NITPICKING-002</code>; post-confirmation <code>stdout</code> outputs shown here).
+            Multi-line key-value confirmations (<code>workspace init</code>, <code>workspace info</code>, <code>workspace reset</code>, <code>workspace upgrade</code>, <code>bundle create</code>, <code>bundle restore</code>, <code>version</code>) align their leading verb or CLI name and <code>c-dim</code> field labels (<code>Prefix:</code>, <code>spec:</code>) in a 13-character column, while <code>author</code> emits the bare author string for direct shell substitution. <code>workspace upgrade</code> (implementation extension; see <a href="#sec-alignment">Section 21</a>) runs read-only pre-flight planning first: when the workspace is already at the latest schema version supported by the binary, it emits a single-line idempotent status confirmation and exits <code>0</code> without prompting or touching local claims; when an older schema version is upgraded, it displays the upgraded path, prefix, schema transition, restored operation count, rotated <code>replica_id</code>, and cleared-claims notice (reporting how many active claims were broken when non-zero). <code>bundle create</code> accepts an optional <code>[&lt;output_path&gt;]</code> defaulting to <code>&lt;prefix&gt;.npb</code> in the current working directory, and replaces an existing destination file only when this design's <code>--overwrite</code> extension is passed (<a href="#sec-alignment">Section 21</a>). Every required fact appears: the workspace path and prefix; the destination path, bundle format version, and operation count on <code>bundle create</code>; and the restored operation count and cleared-claims notice on <code>bundle restore</code>. This design also shows <code>replica_id</code> by default, which the specification allows on request. <code>version</code> shows the CLI version, the supported specification version (<code>spec_version</code>), every supported bundle format version (<code>bundle_versions</code>), and the platform (<code>NP-CMD-VERSION-001</code>, <code>NP-FLAGS-007</code>). <code>bundle restore</code> accepts <code>--tolerance-seconds</code> exactly as <code>bundle merge</code> does (<a href="#sec-merge">Section 11</a>). Privileged workspace-mutating commands (<code>workspace init</code>, <code>workspace reset</code>, <code>workspace upgrade</code> when an upgrade is needed, <code>bundle restore</code>, etc.) require the controlling-terminal challenge below before mutating state (this design's choice under <code>NP-NITPICKING-002</code>; post-confirmation <code>stdout</code> outputs shown here).
           </p>
           <div class="term-wrap"><div class="term-frame">
             <div class="term-bar"><span><span class="term-dots"><i></i><i></i><i></i></span>TTY · 80 columns</span><span>Workspace, bundle, and utility confirmations</span></div>
@@ -2103,6 +2118,15 @@ only in second       5  <span class="c-dim">2026-12-06 16:05:00Z (2h ago)</span>
 <span class="c-white b">Reset</span>        /Volumes/Projects/auth-svc/.np
 <span class="c-dim">Prefix:</span>      AUTH  <span class="c-dim">·</span>  <span class="c-dim">Replica ID:</span> rpl_3a9c7e2f8b1d4065a2e9c7f1b4d8e3a6
 <span class="c-dim">Local claims:</span> cleared (all tickets, operations, and tombstones removed)
+
+<span class="c-prompt">$</span> nitpicking workspace upgrade
+<span class="c-green b">Upgraded</span>     /Volumes/Projects/auth-svc/.np
+<span class="c-dim">Prefix:</span>      AUTH  <span class="c-dim">·</span>  <span class="c-dim">Schema:</span> v1 → v2  <span class="c-dim">·</span>  <span class="c-dim">Operations:</span> 53
+<span class="c-dim">Replica ID:</span>  rpl_6c2e9a4f1b8d3075e4a2c8f0d1b6e9a3
+<span class="c-dim">Local claims:</span> cleared (2 broken)
+
+<span class="c-prompt">$</span> nitpicking workspace upgrade
+<span class="c-dim">Already at schema v2: /Volumes/Projects/auth-svc/.np (no upgrade needed)</span>
 
 <span class="c-prompt">$</span> nitpicking bundle create
 <span class="c-green b">Created</span>      AUTH.npb
@@ -2153,13 +2177,13 @@ agent-auth-4f9a
         <div class="pattern">
           <div class="pattern-head">
             <h3>Privileged Command Controlling-Terminal Challenge</h3>
-            <span class="lineage">Gates the 8 <code>nitpicking</code>-only workspace-mutating commands under <code>NP-NITPICKING-002</code></span>
+            <span class="lineage">Gates the 9 <code>nitpicking</code>-only workspace-mutating commands under <code>NP-NITPICKING-002</code></span>
           </div>
           <p>
-            The 8 <code>nitpicking</code>-only workspace-mutating operations — <code>ticket delete</code>, <code>state close-completed</code> (except <code>--dry-run</code>), <code>claim break</code>, <code>workspace init</code>, <code>workspace fix search_index</code>, <code>workspace reset</code>, <code>bundle restore</code>, and <code>bundle merge</code> (except <code>--dry-run</code>) — require a random 4-character Crockford Base32 challenge (no hyphen) written to and read directly from the controlling terminal (<code>/dev/tty</code> on Unix, <code>CONIN$</code>/<code>CONOUT$</code> on Windows) with no bypass flag. Pre-flight flag/argument validation runs before prompting so invalid invocations fail immediately. Line 1 and the 4-character code render in <code>yellow bold</code> (plain text under <code>NO_COLOR</code> or <code>TERM=dumb</code>), keeping <code>stdout</code> clean; one blank line is written to the controlling terminal after input before the command's <code>stdout</code> confirmation or <code>stderr</code> error diagnostic. Input matching is case-insensitive and accepts Crockford <code>i</code>/<code>l</code>→<code>1</code> and <code>o</code>→<code>0</code>; empty input, mismatch, EOF, interrupt, or no controlling terminal aborts without mutating the workspace (<code>validation_error</code>, exit <code>2</code>).
+            The 9 <code>nitpicking</code>-only workspace-mutating operations — <code>ticket delete</code>, <code>state close-completed</code> (except <code>--dry-run</code>), <code>claim break</code>, <code>workspace init</code>, <code>workspace fix search_index</code>, <code>workspace reset</code>, <code>workspace upgrade</code> (when the stored schema version is older than the binary's current version), <code>bundle restore</code>, and <code>bundle merge</code> (except <code>--dry-run</code>) — require a random 4-character Crockford Base32 challenge (no hyphen) written to and read directly from the controlling terminal (<code>/dev/tty</code> on Unix, <code>CONIN$</code>/<code>CONOUT$</code> on Windows) with no bypass flag. Pre-flight validation runs before prompting so invalid invocations fail immediately; on <code>workspace upgrade</code>, read-only pre-flight planning also detects already-current workspaces (exiting <code>0</code> idempotently with no prompt and zero broken claims, after verifying only <code>workspace_meta</code>; <code>workspace doctor</code> detects damage to the other tables) and workspaces that are missing, prefix-mismatched, corrupt, newer than supported, or on a prior schema with a tampered protected table (failing before prompting), and when <code>active_claims &gt; 0</code> explicitly warns in the challenge line that upgrading will break all <code>N</code> active claim(s). Line 1 and the 4-character code render in <code>yellow bold</code> (plain text under <code>NO_COLOR</code> or <code>TERM=dumb</code>), keeping <code>stdout</code> clean; one blank line is written to the controlling terminal after input before the command's <code>stdout</code> confirmation or <code>stderr</code> error diagnostic. Input matching is case-insensitive and accepts Crockford <code>i</code>/<code>l</code>→<code>1</code> and <code>o</code>→<code>0</code>; empty input, mismatch, EOF, interrupt, or no controlling terminal aborts without mutating the workspace (<code>validation_error</code>, exit <code>2</code>).
           </p>
           <div class="term-wrap"><div class="term-frame">
-            <div class="term-bar"><span><span class="term-dots"><i></i><i></i><i></i></span>TTY · /dev/tty + stdout/stderr · 80 columns</span><span>Privileged command challenge (confirm, mismatch, no TTY)</span></div>
+            <div class="term-bar"><span><span class="term-dots"><i></i><i></i><i></i></span>TTY · /dev/tty + stdout/stderr · 80 columns</span><span>Privileged command challenge (confirm, upgrade with claims, mismatch, no TTY)</span></div>
             <pre class="term-ruler">12345678901234567890123456789012345678901234567890123456789012345678901234567890</pre>
             <pre class="term-body"><span class="c-prompt">$</span> nitpicking claim break AUTH-4c5d6e
 <span class="c-yellow b">Privileged operation — interactive confirmation required.</span>
@@ -2167,6 +2191,16 @@ Confirm claim break AUTH-4c5d6e
 Type <span class="c-yellow b">K7MP</span> to confirm (or press Enter / Ctrl-C to abort): k7mp
 
 <span class="c-magenta b">Claim broken</span> <span class="c-cyan b">AUTH-4c5d6e</span>  <span class="c-dim">(was</span> <span class="c-white b">codex-worker-auth-04</span> <span class="c-dim">· 2026-12-06 16:10:00Z)</span>
+
+<span class="c-prompt">$</span> nitpicking workspace upgrade
+<span class="c-yellow b">Privileged operation — interactive confirmation required.</span>
+Confirm workspace upgrade (schema v1 → v2; breaks 2 active claim(s))
+Type <span class="c-yellow b">4H8N</span> to confirm (or press Enter / Ctrl-C to abort): 4h8n
+
+<span class="c-green b">Upgraded</span>     /Volumes/Projects/auth-svc/.np
+<span class="c-dim">Prefix:</span>      AUTH  <span class="c-dim">·</span>  <span class="c-dim">Schema:</span> v1 → v2  <span class="c-dim">·</span>  <span class="c-dim">Operations:</span> 53
+<span class="c-dim">Replica ID:</span>  rpl_6c2e9a4f1b8d3075e4a2c8f0d1b6e9a3
+<span class="c-dim">Local claims:</span> cleared (2 broken)
 
 <span class="c-prompt">$</span> nitpicking workspace reset
 <span class="c-yellow b">Privileged operation — interactive confirmation required.</span>
@@ -2189,7 +2223,7 @@ Type <span class="c-yellow b">9X2B</span> to confirm (or press Enter / Ctrl-C to
             <span class="lineage">Satisfies <code>NP-NITPICKING-001</code>, <code>NP-HELP-001</code>, and <code>NP-HELP-003</code> (library-neutral)</span>
           </div>
           <p>
-            <strong>Required Contract:</strong> Bare <code>nitpicking</code> (zero arguments, zero flags) writes human-readable orientation to <code>stdout</code> without opening a workspace, ignores <code>NP_WORKSPACE</code>, <code>NP_PREFIX</code>, and <code>NP_AUTHOR</code>, and exits <code>0</code> (<code>NP-NITPICKING-001</code>). The specification recommends summarizing the tool's role, its main command groups, the shared flags, and how to invoke <code>--help</code>; this design lists all 12 top-level command words and all 3 shared flags/env vars. Top-level <code>nitpicking --help</code> / <code>-h</code> includes the recommended terse <code>COMMON COMMANDS:</code> hint naming <code>workspace init &lt;your-project-prefix&gt;</code>, <code>query list</code>, <code>ready</code>, <code>ticket show</code>, <code>ticket create</code>, <code>comment add</code>, <code>state close</code>, <code>state defer</code>, and <code>state undefer</code> (<code>NP-HELP-001</code>). Every specified command, subcommand, positional argument, and flag MUST appear in <code>--help</code> at its command level (<code>NP-HELP-003</code>). The specification permits hidden extension flags; this design has none, so its extension flags and <code>--no-*</code> boolean forms are listed too.
+            <strong>Required Contract:</strong> Bare <code>nitpicking</code> (zero arguments, zero flags) writes human-readable orientation to <code>stdout</code> without opening a workspace, ignores <code>NP_WORKSPACE</code>, <code>NP_PREFIX</code>, and <code>NP_AUTHOR</code>, and exits <code>0</code> (<code>NP-NITPICKING-001</code>). The specification recommends summarizing the tool's role, its main command groups, the shared flags, and how to invoke <code>--help</code>; this design lists all 12 top-level command words and all 3 shared flags/env vars. Top-level <code>nitpicking --help</code> / <code>-h</code> includes the recommended terse <code>COMMON COMMANDS:</code> hint naming <code>workspace init &lt;your-project-prefix&gt;</code>, <code>query list</code>, <code>ready</code>, <code>ticket show</code>, <code>ticket create</code>, <code>comment add</code>, <code>state close</code>, <code>state defer</code>, and <code>state undefer</code> (<code>NP-HELP-001</code>). Every specified command, subcommand, positional argument, and flag MUST appear in <code>--help</code> at its command level (<code>NP-HELP-003</code>). The specification permits hidden extension subcommands and flags; this design has none, so its extension subcommands, extension flags, and <code>--no-*</code> boolean forms are listed too.
           </p>
           <p>
             <strong>Recommended Formatting &amp; Copy (Not Required):</strong> Because different GNU-style flag-handling libraries (such as <code>urfave/cli</code>, <code>cobra</code>, <code>clap</code>, or <code>argparse</code>) generate different section headers, option alignment, default-value annotations, and wrapping, the exact prose and layout shown below are <em>recommended</em> rather than prescriptive. Implementations may adopt their flag library's native GNU-style help formatting as long as all required commands, flags, env vars, and usage signatures are clearly presented.
@@ -2209,7 +2243,7 @@ Type <span class="c-yellow b">9X2B</span> to confirm (or press Enter / Ctrl-C to
   rel        Manage blocking/related links and inspect hierarchy trees
   label      Set, remove, propagate, and list workspace labels
   comment    Add, view, and search immutable ticket comments
-  workspace  Initialize, inspect, diagnose, fix, and reset workspaces
+  workspace  Initialize, inspect, diagnose, fix, reset, and upgrade workspaces
   bundle     Create, restore, merge, combine, and compare CRDT v1 bundles
   author     Generate valid session author names
   version    Print CLI, specification, bundle format, and platform versions
@@ -2281,7 +2315,7 @@ Display full ticket detail, readiness, claim info, relationships, and comments
             <tr>
               <td><code>1</code></td>
               <td><code>storage_error</code></td>
-              <td>Unreadable/corrupted <code>.np/</code> workspace, missing/non-directory <code>workspace init</code> target, unsupported bundle version, a missing parent directory or directory destination on <code>bundle create</code> / <code>bundle combine</code>, or I/O / lock timeout.</td>
+              <td>Unreadable/corrupted <code>.np/</code> workspace, unupgraded (<code>workspace_upgrade_required</code>) or newer unsupported (<code>workspace_incompatible</code>) workspace schema version, missing/non-directory <code>workspace init</code> target, unsupported bundle version, a missing parent directory or directory destination on <code>bundle create</code> / <code>bundle combine</code>, or I/O / lock timeout.</td>
             </tr>
             <tr>
               <td><code>2</code></td>
@@ -2467,7 +2501,10 @@ Display full ticket detail, readiness, claim info, relationships, and comments
           </tbody>
         </table>
         <p class="callout">
-          <strong>Control Whitespace in Piped TSV:</strong> <code>NPB1-TYPE-001</code> permits horizontal tabs (<code>\t</code>), line feeds (<code>\n</code>), and carriage returns (<code>\r</code>) inside stored titles and comment bodies, while <code>NP-TYPES-006</code> requires stored text to be emitted verbatim. Placing <code>title</code> or <code>body</code> as the final TSV column protects all earlier columns; scripts needing lossless parsing of multiline or tab-containing text should consume <code>nit</code> JSON output.
+          <strong>Control Whitespace in Piped TSV:</strong> <code>NPB1-TYPE-001</code> permits horizontal tabs (<code>\t</code>), line feeds (<code>\n</code>), and carriage returns (<code>\r</code>) inside stored titles and comment bodies, while <code>NP-TYPES-009</code> requires stored text to be emitted verbatim. Placing <code>title</code> or <code>body</code> as the final TSV column protects all earlier columns; scripts needing lossless parsing of multiline or tab-containing text should consume <code>nit</code> JSON output.
+        </p>
+        <p class="callout">
+          <strong>Untrusted Text in Piped Output:</strong> Titles, authors, label values, and prose are emitted verbatim in every piped layout, not only in TSV, except that <code>comment search</code> bodies and <code>ticket history --oneline</code> summaries have their whitespace collapsed to stay on one line. Bidirectional controls and carriage returns therefore pass through. <code>NPB1-TYPE-001</code> does not allow <code>ESC</code> or C1 controls in this text, but a forged database can contain them, so do not send piped output from an untrusted workspace straight to a terminal. Identifiers, enum values, workspace metadata, paths, and errors are escaped even when piped. This does not change a valid identifier, and it keeps the output valid UTF-8 (<code>NP-NITPICKING-005</code>–<code>006</code>).
         </p>
 
         <div class="pattern">
@@ -2516,7 +2553,7 @@ AUTH-9p1q2r<span class="c-dim">⇥</span>P1<span class="c-dim">⇥</span>open<sp
             <tr>
               <td><strong>Narrow (&lt;80 cols, e.g. 60)</strong></td>
               <td>Fixed left columns (<code>ID</code> sized to <code>max(2, max_id_len)</code>, <code>PRI</code> = 5, <code>STATE</code> = 10, <code>R C</code> = 5) stay intact; fluid <code>TITLE</code> shrinks and truncates with <code>…</code>. <code>label list</code> omits the <code>DISTRIBUTION</code> bar below 72 cols.</td>
-              <td><code>ticket show</code> collapses 2-column <code>State:</code>/<code>Priority:</code> onto separate lines below 68 cols; long <code>Created:</code>/<code>Claimed:</code> timestamps wrap onto a 2-space-indented line; <code>───</code> rules and prose wrap to viewport width (40-col floor).</td>
+              <td><code>ticket show</code> collapses 2-column <code>State:</code>/<code>Priority:</code> onto separate lines below 68 cols; long <code>Created:</code>/<code>Claimed:</code> lines wrap under the author; <code>───</code> rules and prose wrap to viewport width (40-col floor).</td>
             </tr>
             <tr>
               <td><strong>Baseline (80 cols)</strong></td>
@@ -2883,19 +2920,24 @@ AUTH-9p1q2r<span class="c-dim">⇥</span>P1<span class="c-dim">⇥</span>open<sp
       <section id="sec-alignment">
         <h2>21. Spec Alignment &amp; Implementation Extensions</h2>
         <p>
-          <strong>Conformance Boundary:</strong> Under <code>specs/cli/05_CONVENTIONS_AND_CONFORMANCE.md</code> Conformance Boundary, an implementation may add compatible flags, helper subcommands, and presentation enhancements, visible or hidden (<code>NP-HELP-003</code>), so long as no addition conflicts with a normative requirement or weakens a required safety guard. The specification requires the canonical authoring flags and allows alternative authoring mechanisms beside them (<code>NP-NITPICKING-002</code>). Within that latitude this design makes three choices of its own: every extension flag is listed in <code>--help</code>, flag-driven invocation is the default with <code>--interactive</code> as an opt-in, and no extension alters a domain token.
+          <strong>Conformance Boundary:</strong> Under <code>specs/cli/05_CONVENTIONS_AND_CONFORMANCE.md</code> Conformance Boundary, an implementation may add compatible flags, helper subcommands, and presentation enhancements, visible or hidden (<code>NP-HELP-003</code>), so long as no addition conflicts with a normative requirement or weakens a required safety guard. The specification requires the canonical authoring flags and allows alternative authoring mechanisms beside them (<code>NP-NITPICKING-002</code>). Within that latitude this design makes three choices of its own: every extension subcommand and flag is listed in <code>--help</code>, flag-driven invocation is the default with <code>--interactive</code> as an opt-in, and no extension alters a domain token.
         </p>
 
-        <h3>Implementation Extension Flags (<code>specs/cli/05_CONVENTIONS_AND_CONFORMANCE.md</code> Conformance Boundary)</h3>
+        <h3>Implementation Extension Subcommands &amp; Flags (<code>specs/cli/05_CONVENTIONS_AND_CONFORMANCE.md</code> Conformance Boundary)</h3>
         <table class="doc-table">
           <thead>
             <tr>
-              <th>Flag(s)</th>
+              <th>Subcommand / Flag(s)</th>
               <th>Status &amp; Commands</th>
               <th>Behavioral Contract</th>
             </tr>
           </thead>
           <tbody>
+            <tr>
+              <td><code>workspace upgrade</code></td>
+              <td><span class="badge b-ext">extension</span> <code>nitpicking</code> only (excluded from <code>nit</code> per <code>NP-NIT-010</code>–<code>011</code>)</td>
+              <td>Explicitly upgrades an older SQLite workspace schema (<code>0 &lt; PRAGMA user_version &lt; current</code>) directly to the current schema via verified in-memory bundle export and restore, rotating the workspace salt and <code>replica_id</code>, preserving the monotonic HLC ceiling, and clearing active local claims. Skips <code>--author</code> validation (<code>NP-FLAGS-002</code> item 2); runs read-only pre-flight planning first (exiting <code>0</code> idempotently without prompting or touching claims when already current, after verifying only <code>workspace_meta</code>, so <code>workspace doctor</code> is needed to detect damage to the other tables; and failing before prompting on workspaces that are missing, prefix-mismatched, corrupt, newer than supported, or on a prior schema with a tampered protected table); requires the controlling-terminal challenge with an explicit broken-claims count warning when <code>active_claims &gt; 0</code>.</td>
+            </tr>
             <tr>
               <td><code>--trunc</code> / <code>--no-trunc</code></td>
               <td><span class="badge b-ext">extension</span> <code>ready</code>, <code>query list</code>, <code>query closable</code></td>
@@ -2942,7 +2984,7 @@ AUTH-9p1q2r<span class="c-dim">⇥</span>P1<span class="c-dim">⇥</span>open<sp
             <tr>
               <td>Privileged command controlling-terminal challenge (<a href="#sec-batch">Sections 15</a>–<a href="#sec-confirmations">16</a>)</td>
               <td><code>NP-NITPICKING-002</code>, <code>NP-CMD-TICKET-006</code>, <code>NP-FLAGS-004</code></td>
-              <td>The specification leaves confirmation prompts to the implementation. This design gates the 8 <code>nitpicking</code>-only workspace-mutating operations (<code>ticket delete</code>, <code>state close-completed</code> without <code>--dry-run</code>, <code>claim break</code>, <code>workspace init</code>, <code>workspace fix search_index</code>, <code>workspace reset</code>, <code>bundle restore</code>, and <code>bundle merge</code> without <code>--dry-run</code>) behind a 4-character Crockford Base32 challenge on the controlling terminal (<code>/dev/tty</code> / <code>CONIN$</code>+<code>CONOUT$</code>) with no bypass flag, while still enforcing <code>--children</code>, <code>--claim-token</code>, and <code>--overwrite</code>.</td>
+              <td>The specification leaves confirmation prompts to the implementation. This design gates the 9 <code>nitpicking</code>-only workspace-mutating operations (<code>ticket delete</code>, <code>state close-completed</code> without <code>--dry-run</code>, <code>claim break</code>, <code>workspace init</code>, <code>workspace fix search_index</code>, <code>workspace reset</code>, <code>workspace upgrade</code> when the stored schema is older than current, <code>bundle restore</code>, and <code>bundle merge</code> without <code>--dry-run</code>) behind a 4-character Crockford Base32 challenge on the controlling terminal (<code>/dev/tty</code> / <code>CONIN$</code>+<code>CONOUT$</code>) with no bypass flag, while still enforcing <code>--children</code>, <code>--claim-token</code>, and <code>--overwrite</code>.</td>
             </tr>
             <tr>
               <td><code>comment show</code> &amp; <code>CommentID</code> (<a href="#sec-search">Section 13</a>)</td>
@@ -2987,7 +3029,7 @@ AUTH-9p1q2r<span class="c-dim">⇥</span>P1<span class="c-dim">⇥</span>open<sp
       <section id="synthesis">
         <h2>22. Layout Pattern Quick Reference</h2>
         <p>
-          The command views in Sections 2–17 instantiate eight reusable layout patterns across all 45 <code>nitpicking</code> leaf commands (plus orientation, <code>--help</code>, and <code>stderr</code> errors), governed by the cross-cutting contracts in Sections 18–21:
+          The command views in Sections 2–17 instantiate eight reusable layout patterns across all 45 specified <code>nitpicking</code> leaf commands and the <code>workspace upgrade</code> extension (plus orientation, <code>--help</code>, and <code>stderr</code> errors), governed by the cross-cutting contracts in Sections 18–21:
         </p>
 
         <table class="doc-table">
@@ -3031,7 +3073,7 @@ AUTH-9p1q2r<span class="c-dim">⇥</span>P1<span class="c-dim">⇥</span>open<sp
             </tr>
             <tr>
               <td><strong>7. Compact Key-Value Confirmation &amp; Plain-Text Help</strong></td>
-              <td><code>workspace init</code>/<code>info</code>/<code>reset</code>, <code>claim acquire</code>/<code>next</code>/<code>break</code>/<code>release</code>, <code>ticket create --claim</code>, leaf <code>ticket delete</code>, <code>bundle create</code>/<code>restore</code>, <code>rel add</code>/<code>remove</code>, <code>label set</code>/<code>remove</code>, <code>author</code>, <code>version</code>, bare/<code>--help</code></td>
+              <td><code>workspace init</code>/<code>info</code>/<code>reset</code>/<code>upgrade</code>, <code>claim acquire</code>/<code>next</code>/<code>break</code>/<code>release</code>, <code>ticket create --claim</code>, leaf <code>ticket delete</code>, <code>bundle create</code>/<code>restore</code>, <code>rel add</code>/<code>remove</code>, <code>label set</code>/<code>remove</code>, <code>author</code>, <code>version</code>, bare/<code>--help</code></td>
               <td>13-char aligned dim labels (multi-line), single-space semantic action verbs, borderless one-time <code>claim_token</code> lines, and plain-text bare orientation / <code>--help</code> listing every flag.</td>
             </tr>
             <tr>

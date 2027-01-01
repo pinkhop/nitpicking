@@ -61,19 +61,19 @@ backend = "go:github.com/polyfloyd/go-errorlint"
 specifiers = ["1.8.0"]
 
 [[tools."go:github.com/securego/gosec/v2/cmd/gosec"]]
-version = "2.30.0"
+version = "2.31.0"
 backend = "go:github.com/securego/gosec/v2/cmd/gosec"
-specifiers = ["2.30.0"]
+specifiers = ["2.31.0"]
 
 [[tools."go:golang.org/x/tools/cmd/goimports"]]
-version = "0.53.0"
+version = "0.54.0"
 backend = "go:golang.org/x/tools/cmd/goimports"
-specifiers = ["0.53.0"]
+specifiers = ["0.54.0"]
 
 [[tools."go:golang.org/x/vuln/cmd/govulncheck"]]
-version = "1.10.0"
+version = "1.11.0"
 backend = "go:golang.org/x/vuln/cmd/govulncheck"
-specifiers = ["1.10.0"]
+specifiers = ["1.11.0"]
 
 [[tools.gofumpt]]
 version = "0.12.0"
@@ -170,48 +170,48 @@ url = "https://github.com/dominikh/go-tools/releases/download/2026.2.2/staticche
 url_api = "https://api.github.com/repos/dominikh/go-tools/releases/assets/633962362"
 
 [[tools.typos]]
-version = "1.53.0"
+version = "1.54.0"
 backend = "aqua:crate-ci/typos"
-specifiers = ["1.53.0"]
+specifiers = ["1.54.0"]
 
 [tools.typos."platforms.linux-arm64"]
-checksum = "sha256:836dc050ba38f728ec8ed35ecb6d47d2959a8a6a9f22003c2dac0e08e605f7e6"
+checksum = "sha256:a3a39e4f0c108e27ec38a984f9b0c7fab28f2beca5152b764c9df7e77b3c9242"
 checksum_source = "mise-versions"
-url = "https://github.com/crate-ci/typos/releases/download/v1.53.0/typos-v1.53.0-aarch64-unknown-linux-musl.tar.gz"
-url_api = "https://api.github.com/repos/crate-ci/typos/releases/assets/815613697"
+url = "https://github.com/crate-ci/typos/releases/download/v1.54.0/typos-v1.54.0-aarch64-unknown-linux-musl.tar.gz"
+url_api = "https://api.github.com/repos/crate-ci/typos/releases/assets/981031480"
 
 [tools.typos."platforms.linux-arm64-musl"]
-checksum = "sha256:836dc050ba38f728ec8ed35ecb6d47d2959a8a6a9f22003c2dac0e08e605f7e6"
+checksum = "sha256:a3a39e4f0c108e27ec38a984f9b0c7fab28f2beca5152b764c9df7e77b3c9242"
 checksum_source = "mise-versions"
-url = "https://github.com/crate-ci/typos/releases/download/v1.53.0/typos-v1.53.0-aarch64-unknown-linux-musl.tar.gz"
-url_api = "https://api.github.com/repos/crate-ci/typos/releases/assets/815613697"
+url = "https://github.com/crate-ci/typos/releases/download/v1.54.0/typos-v1.54.0-aarch64-unknown-linux-musl.tar.gz"
+url_api = "https://api.github.com/repos/crate-ci/typos/releases/assets/981031480"
 
 [tools.typos."platforms.linux-x64"]
-checksum = "sha256:e9f7ad767336661a22b4977e929bdb8fef3d3d1ddb630e0cace651058e762681"
+checksum = "sha256:12111285386a5aac0785547f4472f20d82194b95fe0db5bdf525eae20bb9c52b"
 checksum_source = "mise-versions"
-url = "https://github.com/crate-ci/typos/releases/download/v1.53.0/typos-v1.53.0-x86_64-unknown-linux-musl.tar.gz"
-url_api = "https://api.github.com/repos/crate-ci/typos/releases/assets/815616265"
+url = "https://github.com/crate-ci/typos/releases/download/v1.54.0/typos-v1.54.0-x86_64-unknown-linux-musl.tar.gz"
+url_api = "https://api.github.com/repos/crate-ci/typos/releases/assets/981034224"
 
 [tools.typos."platforms.linux-x64-musl"]
-checksum = "sha256:e9f7ad767336661a22b4977e929bdb8fef3d3d1ddb630e0cace651058e762681"
+checksum = "sha256:12111285386a5aac0785547f4472f20d82194b95fe0db5bdf525eae20bb9c52b"
 checksum_source = "mise-versions"
-url = "https://github.com/crate-ci/typos/releases/download/v1.53.0/typos-v1.53.0-x86_64-unknown-linux-musl.tar.gz"
-url_api = "https://api.github.com/repos/crate-ci/typos/releases/assets/815616265"
+url = "https://github.com/crate-ci/typos/releases/download/v1.54.0/typos-v1.54.0-x86_64-unknown-linux-musl.tar.gz"
+url_api = "https://api.github.com/repos/crate-ci/typos/releases/assets/981034224"
 
 [tools.typos."platforms.macos-arm64"]
-checksum = "sha256:a4877e9ec7062dcd4115a65184c31452dbdc59f06e42c81e13a2230710d92717"
+checksum = "sha256:eecafd50439ba793156a847aaef03595e8b9f3484229a903f7f9052eb9151687"
 checksum_source = "mise-versions"
-url = "https://github.com/crate-ci/typos/releases/download/v1.53.0/typos-v1.53.0-aarch64-apple-darwin.tar.gz"
-url_api = "https://api.github.com/repos/crate-ci/typos/releases/assets/815617361"
+url = "https://github.com/crate-ci/typos/releases/download/v1.54.0/typos-v1.54.0-aarch64-apple-darwin.tar.gz"
+url_api = "https://api.github.com/repos/crate-ci/typos/releases/assets/981039693"
 
 [tools.typos."platforms.macos-x64"]
-checksum = "sha256:5324d78ad8e0ee0579e515fdfb473c5730b5c76ebbc3da99832f5c48bd08e3b2"
+checksum = "sha256:519380682edb203636deb7636b17c1afc328544f213f4ca6e136ba4368df0616"
 checksum_source = "mise-versions"
-url = "https://github.com/crate-ci/typos/releases/download/v1.53.0/typos-v1.53.0-x86_64-apple-darwin.tar.gz"
-url_api = "https://api.github.com/repos/crate-ci/typos/releases/assets/815615423"
+url = "https://github.com/crate-ci/typos/releases/download/v1.54.0/typos-v1.54.0-x86_64-apple-darwin.tar.gz"
+url_api = "https://api.github.com/repos/crate-ci/typos/releases/assets/981057813"
 
 [tools.typos."platforms.windows-x64"]
-checksum = "sha256:275d91f4f695cd26a1f296154e4073ff1efbbe7ebbdd6d041ed5cd5dd96ebf1b"
+checksum = "sha256:37c04ce3b64345871fe12f13702cb060db609b6d7b9aa7ce617630da293a5dea"
 checksum_source = "mise-versions"
-url = "https://github.com/crate-ci/typos/releases/download/v1.53.0/typos-v1.53.0-x86_64-pc-windows-msvc.zip"
-url_api = "https://api.github.com/repos/crate-ci/typos/releases/assets/815616739"
+url = "https://github.com/crate-ci/typos/releases/download/v1.54.0/typos-v1.54.0-x86_64-pc-windows-msvc.zip"
+url_api = "https://api.github.com/repos/crate-ci/typos/releases/assets/981037958"

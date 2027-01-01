@@ -1046,3 +1046,73 @@ func TestService_TicketUpdate_EmptyParent_ModeSpecificDetail(t *testing.T) {
 		}
 	})
 }
+
+func TestService_TicketHistory_IncludesBranchDismissAndDeletedPeerRelationships(t *testing.T) {
+	t.Parallel()
+
+	// Given: a ticket with a ticket-scoped branch_dismiss, a pair-scoped branch_dismiss, and
+	// blocking_set/related_set operations referencing a peer that is later deleted.
+	svc, store := newSeededWorkspace(
+		t,
+		seedTicket{ID: "APP-aaaaaa"},
+		seedTicket{ID: "APP-bbbbbb"},
+	)
+	baseOps := seedOperations(
+		seedTicket{ID: "APP-aaaaaa"},
+		seedTicket{ID: "APP-bbbbbb"},
+	)
+	opTitle := remoteOperation("APP-aaaaaa", "op-title-1", 10, crdt.OpFieldUpdate, crdt.Payload{
+		Field: crdt.FieldTitle, FieldValue: new("Updated"),
+	})
+	opTitle.CausalParent = new(opID("create", "APP-aaaaaa"))
+	opDismissTicket := remoteOperation("APP-aaaaaa", "op-dismiss-t", 11, crdt.OpBranchDismiss, crdt.Payload{})
+	opDismissTicket.CausalParent = new(opTitle.OpID)
+
+	opBlock := crdt.Operation{
+		OpID: "op-blk-ab", ReplicaID: "remote-replica", HLC: crdt.HLC{PhysicalMS: seedStartMS + 12}, WallTimeMS: seedStartMS + 12,
+		Author: "bob", Endpoints: [2]string{"APP-aaaaaa", "APP-bbbbbb"}, OpType: crdt.OpBlockingSet,
+		Payload: crdt.Payload{BlockingDirection: crdt.BlockingABlockedByB},
+	}
+	opDismissPair := crdt.Operation{
+		OpID: "op-dismiss-p", CausalParent: new(opBlock.OpID), ReplicaID: "remote-replica",
+		HLC: crdt.HLC{PhysicalMS: seedStartMS + 13}, WallTimeMS: seedStartMS + 13,
+		Author: "bob", OpType: crdt.OpBranchDismiss, Payload: crdt.Payload{},
+	}
+	opRel := crdt.Operation{
+		OpID: "op-rel-ab", ReplicaID: "remote-replica", HLC: crdt.HLC{PhysicalMS: seedStartMS + 14}, WallTimeMS: seedStartMS + 14,
+		Author: "bob", Endpoints: [2]string{"APP-aaaaaa", "APP-bbbbbb"}, OpType: crdt.OpRelatedSet,
+		Payload: crdt.Payload{RelatedState: crdt.RelatedPresent},
+	}
+	opDelPeer := remoteOperation("APP-bbbbbb", "op-del-b", 15, crdt.OpTicketDelete, crdt.Payload{
+		ObservedLeafOps: []string{opBlock.OpID, opRel.OpID, opID("create", "APP-bbbbbb")},
+	})
+	opDelPeer.CausalParent = new(opID("create", "APP-bbbbbb"))
+
+	bundleOps := append(baseOps, opTitle, opDismissTicket, opBlock, opDismissPair, opRel, opDelPeer)
+	bundlePath := writeBundle(t, store, bundleOps...)
+	if _, err := svc.BundleMerge(t.Context(), human(), bundlePath, false, 60); err != nil {
+		t.Fatalf("BundleMerge: %v", err)
+	}
+
+	// When: TicketHistory runs on APP-aaaaaa via scoped OperationsForTickets.
+	hist, err := svc.TicketHistory(t.Context(), human(), "APP-aaaaaa")
+	// Then: it matches full crdt.Reduce(allOps).Tickets["APP-aaaaaa"].AuditHistory identically.
+	if err != nil {
+		t.Fatalf("TicketHistory: %v", err)
+	}
+	snap := takeSnapshot(t, store)
+	want := crdt.Reduce(snap.Operations).Tickets["APP-aaaaaa"].AuditHistory
+	requireSame(t, "scoped TicketHistory matches full reduction", want, hist)
+	var seenBlock, seenRel bool
+	for _, h := range hist {
+		if h.OpID == opBlock.OpID {
+			seenBlock = true
+		}
+		if h.OpID == opRel.OpID {
+			seenRel = true
+		}
+	}
+	if !seenBlock || !seenRel {
+		t.Fatalf("expected deleted-peer blocking_set and related_set in TicketHistory, got %+v", hist)
+	}
+}

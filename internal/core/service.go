@@ -1,7 +1,6 @@
 package core
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"slices"
@@ -19,29 +18,54 @@ type SharedOptions struct {
 	CWD               string
 }
 
-// Service is the API-first application core implementing all 45 Nitpicking commands.
+// Service is the API-first application core implementing all Nitpicking commands.
 type Service struct {
-	workspaces ForStoringWorkspace
-	bundles    ForAccessingBundleFiles
-	clock      ForTellingTime
-	rng        ForGeneratingRandomness
+	workspaceManager ForManagingWorkspaces
+	inspector        ForInspectingWorkspaces
+	reader           ForReadingWorkspaces
+	writer           ForWritingWorkspaces
+	bundles          ForAccessingBundleFiles
+	clock            ForTellingTime
+	rng              ForGeneratingRandomness
 }
 
-// NewService constructs a Service wired to its driven ports.
+// NewService constructs a Service wired directly to its driven ports.
 func NewService(
-	workspaces ForStoringWorkspace,
+	workspaceManager ForManagingWorkspaces,
+	inspector ForInspectingWorkspaces,
+	reader ForReadingWorkspaces,
+	writer ForWritingWorkspaces,
 	bundles ForAccessingBundleFiles,
 	clock ForTellingTime,
 	rng ForGeneratingRandomness,
 ) *Service {
 	return &Service{
-		workspaces: workspaces,
-		bundles:    bundles,
-		clock:      clock,
-		rng:        rng,
+		workspaceManager: workspaceManager,
+		inspector:        inspector,
+		reader:           reader,
+		writer:           writer,
+		bundles:          bundles,
+		clock:            clock,
+		rng:              rng,
 	}
 }
 
+func buildDiscoveryOptions(shared SharedOptions, idPrefixes ...string) (DiscoveryOptions, error) {
+	expPrefix, err := validateSharedPrefixAndWorkspace(shared)
+	if err != nil {
+		return DiscoveryOptions{}, err
+	}
+	return DiscoveryOptions{
+		ExplicitWorkspace: shared.ExplicitWorkspace,
+		ExplicitPrefix:    expPrefix,
+		IDPrefixes:        idPrefixes,
+		CWD:               shared.CWD,
+	}, nil
+}
+
+// translateErr converts an error from a driven port into a *Error. A port should report only
+// *Error and *StorageError. Any other error is still a storage failure, and is translated as
+// one because the CLI adapters treat an error of unknown type as a mistake in the arguments.
 func (s *Service) translateErr(mode ClientMode, err error) error {
 	if err == nil {
 		return nil
@@ -52,7 +76,18 @@ func (s *Service) translateErr(mode ClientMode, err error) error {
 	if se, ok := errors.AsType[*StorageError](err); ok {
 		return TranslateStorageErrorForMode(se, mode)
 	}
-	return err
+	unrecognized := &StorageError{Kind: StorageIOError, Message: "unexpected storage failure", Cause: err}
+	return TranslateStorageErrorForMode(unrecognized, mode)
+}
+
+// nowMS returns the current time in Unix milliseconds. It fails if the clock is outside the
+// range that a stored timestamp may have (NP-TYPES-005).
+func (s *Service) nowMS() (int64, error) {
+	nowMS := s.clock.NowUTC().UTC().UnixMilli()
+	if _, err := validateWallClock(nowMS); err != nil {
+		return 0, err
+	}
+	return nowMS, nil
 }
 
 func validateSharedPrefixAndWorkspace(shared SharedOptions) (string, error) {
@@ -78,128 +113,6 @@ func requireAuthor(shared SharedOptions) (string, error) {
 			fmt.Sprintf("invalid author %q: %v", shared.Author, err))
 	}
 	return shared.Author, nil
-}
-
-// checkIDPrefixes validates that all supplied IDs share a single prefix and match
-// explicitPrefix (if non-empty). Returns the common inferred prefix (if any).
-func checkIDPrefixes(explicitPrefix string, idPrefixes ...string) (string, error) {
-	var inferred string
-	for _, p := range idPrefixes {
-		if p == "" {
-			continue
-		}
-		if explicitPrefix != "" && p != explicitPrefix {
-			err := NewError(CategoryPrefixMismatch, "id_prefix_mismatch", "Prefix mismatch",
-				fmt.Sprintf("ID prefix %q does not match expected prefix %q", p, explicitPrefix))
-			err.Context = &ErrorContext{ExpectedPrefix: explicitPrefix, ActualPrefix: p}
-			return "", err
-		}
-		if inferred == "" {
-			inferred = p
-		} else if p != inferred {
-			err := NewError(CategoryPrefixMismatch, "mixed_id_prefixes", "Mixed ID prefixes",
-				fmt.Sprintf("supplied IDs mix prefixes %q and %q", inferred, p))
-			err.Context = &ErrorContext{ExpectedPrefix: inferred, ActualPrefix: p}
-			return "", err
-		}
-	}
-	if explicitPrefix != "" {
-		return explicitPrefix, nil
-	}
-	return inferred, nil
-}
-
-func (s *Service) discoverWorkspace(ctx context.Context, shared SharedOptions, idPrefixes ...string) (WorkspaceLocation, error) {
-	expPrefix, err := validateSharedPrefixAndWorkspace(shared)
-	if err != nil {
-		return WorkspaceLocation{}, err
-	}
-	inferred, err := checkIDPrefixes(expPrefix, idPrefixes...)
-	if err != nil && shared.ExplicitWorkspace == "" {
-		// When --workspace is unset, ID prefix mismatch is reported directly (NP-FLAGS-004..005).
-		return WorkspaceLocation{}, err
-	}
-	loc, dErr := s.workspaces.DiscoverWorkspace(ctx, DiscoveryOptions{
-		ExplicitWorkspace: shared.ExplicitWorkspace,
-		ExplicitPrefix:    expPrefix,
-		InferredPrefix:    inferred,
-		CWD:               shared.CWD,
-	})
-	if dErr != nil {
-		return WorkspaceLocation{}, s.translateErr(shared.Mode, dErr)
-	}
-	// Once workspace is opened, check ID prefixes against workspace.Prefix (NP-ERRORS-004).
-	for _, p := range idPrefixes {
-		if p != "" && p != loc.Prefix {
-			pErr := NewError(CategoryPrefixMismatch, "workspace_prefix_mismatch", "Prefix mismatch",
-				fmt.Sprintf("ID prefix %q does not match workspace prefix %q", p, loc.Prefix))
-			pErr.Context = &ErrorContext{ExpectedPrefix: loc.Prefix, ActualPrefix: p}
-			return WorkspaceLocation{}, pErr
-		}
-	}
-	return loc, nil
-}
-
-func (s *Service) openRead(ctx context.Context, shared SharedOptions, idPrefixes []string, fn func(WorkspaceInfo, ReadModel, WorkspaceReader) error) error {
-	loc, err := s.discoverWorkspace(ctx, shared, idPrefixes...)
-	if err != nil {
-		return err
-	}
-	err = s.workspaces.Read(ctx, loc.Path, func(r WorkspaceReader) error {
-		info := r.Metadata()
-		if shared.ExplicitPrefix != "" && info.Prefix != shared.ExplicitPrefix {
-			pErr := NewError(CategoryPrefixMismatch, "workspace_prefix_mismatch", "Prefix mismatch",
-				fmt.Sprintf("workspace prefix %q does not match expected prefix %q", info.Prefix, shared.ExplicitPrefix))
-			pErr.Context = &ErrorContext{ExpectedPrefix: shared.ExplicitPrefix, ActualPrefix: info.Prefix}
-			return pErr
-		}
-		ops, err := r.AllOperations()
-		if err != nil {
-			return err
-		}
-		claims, err := r.ListClaims()
-		if err != nil {
-			return err
-		}
-		claimMap := make(map[string]ClaimRecord, len(claims))
-		for _, cl := range claims {
-			claimMap[cl.TicketID] = cl
-		}
-		rm := BuildReadModel(crdt.Reduce(ops), claimMap)
-		return fn(info, rm, r)
-	})
-	return s.translateErr(shared.Mode, err)
-}
-
-func (s *Service) openWrite(ctx context.Context, shared SharedOptions, idPrefixes []string, fn func(WorkspaceInfo, ReadModel, map[string]ClaimRecord, WorkspaceWriter) error) error {
-	loc, err := s.discoverWorkspace(ctx, shared, idPrefixes...)
-	if err != nil {
-		return err
-	}
-	err = s.workspaces.Write(ctx, loc.Path, func(w WorkspaceWriter) error {
-		info := w.Metadata()
-		if shared.ExplicitPrefix != "" && info.Prefix != shared.ExplicitPrefix {
-			pErr := NewError(CategoryPrefixMismatch, "workspace_prefix_mismatch", "Prefix mismatch",
-				fmt.Sprintf("workspace prefix %q does not match expected prefix %q", info.Prefix, shared.ExplicitPrefix))
-			pErr.Context = &ErrorContext{ExpectedPrefix: shared.ExplicitPrefix, ActualPrefix: info.Prefix}
-			return pErr
-		}
-		ops, err := w.AllOperations()
-		if err != nil {
-			return err
-		}
-		claims, err := w.ListClaims()
-		if err != nil {
-			return err
-		}
-		claimMap := make(map[string]ClaimRecord, len(claims))
-		for _, cl := range claims {
-			claimMap[cl.TicketID] = cl
-		}
-		rm := BuildReadModel(crdt.Reduce(ops), claimMap)
-		return fn(info, rm, claimMap, w)
-	})
-	return s.translateErr(shared.Mode, err)
 }
 
 func ticketNotFoundErr(tid string) *Error {

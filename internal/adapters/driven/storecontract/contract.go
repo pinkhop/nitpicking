@@ -3,6 +3,7 @@ package storecontract
 import (
 	"crypto/rand"
 	"errors"
+	"fmt"
 	"io"
 	"path/filepath"
 	"testing"
@@ -14,29 +15,75 @@ import (
 	"github.com/pinkhop/nitpicking/internal/crdt"
 )
 
-// Harness provides an isolated store instance and directory helper for one contract subtest.
-type Harness struct {
-	Store    core.ForStoringWorkspace
-	RootDir  string
-	MakeDir  func(rel string) string
-	Parallel bool
+type discoveredWorkspace struct {
+	Path   string
+	Prefix string
 }
 
-// Run executes the shared core.ForStoringWorkspace contract suite against the store
+func discoverViaRead(t *testing.T, h SplitHarness, opts core.DiscoveryOptions) (discoveredWorkspace, error) {
+	t.Helper()
+	var loc discoveredWorkspace
+	err := h.Reader.OpenRead(t.Context(), opts, func(r core.ReadSession) error {
+		meta := r.Metadata()
+		loc = discoveredWorkspace{Path: meta.Path, Prefix: meta.Prefix}
+		return nil
+	})
+	return loc, err
+}
+
+func discoverForDoctorViaInspect(t *testing.T, h SplitHarness, opts core.DiscoveryOptions) (string, *core.StorageError, error) {
+	t.Helper()
+	var target string
+	var unreadable *core.StorageError
+	err := h.Inspector.InspectWorkspace(t.Context(), opts, func(rep core.IntegrityReport, _ core.ReadSession) error {
+		target = rep.WorkspacePath
+		unreadable = rep.OpenError
+		return nil
+	})
+	return target, unreadable, err
+}
+
+func searchTicketIDs(r core.ReadSession, query string, includeComments bool) ([]string, error) {
+	tickets, err := r.QueryTickets(core.TicketQuery{
+		SearchQuery:     new(query),
+		IncludeComments: includeComments,
+	})
+	if err != nil {
+		return nil, err
+	}
+	out := make([]string, len(tickets))
+	for i, tk := range tickets {
+		out[i] = tk.TicketID
+	}
+	return out, nil
+}
+
+func searchCommentIDs(r core.ReadSession, query string) ([]string, error) {
+	comments, err := r.SearchComments(core.CommentQuery{SearchQuery: query})
+	if err != nil {
+		return nil, err
+	}
+	out := make([]string, len(comments))
+	for i, c := range comments {
+		out[i] = c.CommentID
+	}
+	return out, nil
+}
+
+// Run executes the shared workspace storage contract suite against the split-port store
 // produced by newHarness.
 //
 // Search contract note: both SQLite (FTS5 unicode61 with quoted whitespace-delimited
 // terms) and the in-memory store match whitespace-separated query terms using AND
 // semantics at token boundaries across a ticket's indexed fields (title, description,
-// acceptance_criteria, author) or across a single comment's (body, author). Substring
-// fallback within partial words is layered in core.Service rather than in the store.
+// acceptance_criteria, author) or across a single comment's (body, author).
 // One intentional difference remains outside the ASCII/basic-Unicode contract: SQLite
 // FTS5's default unicode61 tokenizer folds diacritics, whereas the in-memory store
 // compares lowercased Unicode letter/number tokens verbatim.
-func Run(t *testing.T, newHarness func(t *testing.T) Harness) {
+func Run(t *testing.T, newHarness func(t *testing.T) SplitHarness) {
 	t.Helper()
 
-	run := func(name string, fn func(t *testing.T, h Harness)) {
+	run := func(name string, fn func(t *testing.T, h SplitHarness)) {
 		t.Run(name, func(t *testing.T) {
 			h := newHarness(t)
 			if h.Parallel {
@@ -51,6 +98,9 @@ func Run(t *testing.T, newHarness func(t *testing.T) Harness) {
 	run("InitWorkspace_ExistingEmptyNPDir_Succeeds", testInitExistingEmptyNPDir)
 	run("InitWorkspace_AlreadyInitialized_ReturnsAlreadyExists", testInitDuplicate)
 	run("InitWorkspace_MissingRootDir_ReturnsStorageIOError", testInitMissingRoot)
+	run("InitWorkspace_WrongSaltLength_ReturnsStorageIOErrorAndCreatesNothing", testInitWrongSaltLength)
+	run("InitWorkspace_LockedExistingWorkspace_ReturnsAlreadyExists", testInitLockedExisting)
+	run("ResetAndUpgrade_WrongSaltLengthAndMissingWorkspace_ReportTheSaltLength", testResetAndUpgradeWrongSaltLength)
 
 	// DiscoverWorkspace
 	run("DiscoverWorkspace_ExplicitAbsoluteProjectDir_FindsWorkspace", testDiscoverExplicitAbsProject)
@@ -65,7 +115,7 @@ func Run(t *testing.T, newHarness func(t *testing.T) Harness) {
 	run("DiscoverWorkspace_ParentWalkNoPrefix_FindsNearestWorkspace", testDiscoverWalkNearest)
 	run("DiscoverWorkspace_ParentWalkWithExplicitPrefix_SkipsOtherPrefix", testDiscoverWalkExplicitPrefix)
 	run("DiscoverWorkspace_ParentWalkWithInferredPrefix_SkipsOtherPrefix", testDiscoverWalkInferredPrefix)
-	run("DiscoverWorkspace_ParentWalkExplicitPrefixOverridesInferred_SelectsExplicit", testDiscoverWalkExplicitOverridesInferred)
+	run("DiscoverWorkspace_ParentWalkExplicitPrefixConflictsWithIDPrefix_ReturnsPrefixMismatch", testDiscoverWalkExplicitOverridesInferred)
 	run("DiscoverWorkspace_ParentWalkUnmatchedPrefix_ReturnsNotFound", testDiscoverWalkUnmatchedPrefix)
 	run("DiscoverWorkspace_ParentWalkNoWorkspace_ReturnsNotFound", testDiscoverWalkMissing)
 
@@ -79,10 +129,17 @@ func Run(t *testing.T, newHarness func(t *testing.T) Harness) {
 	// Read, Write, AppendOperations, ReplaceAllOperations, Rollback
 	run("AppendOperations_PersistsOrderHLCAndMaterializedData", testAppendOperations)
 	run("AppendOperations_EmptySlice_LeavesStateAndHLCUnchanged", testAppendOperationsEmpty)
+	run("AppendOperations_StoredOpID_ReturnsStorageIOErrorAndChangesNothing", testAppendStoredOpID)
+	run("AppendOperations_OpIDRepeatedInBatch_ReturnsStorageIOErrorAndChangesNothing", testAppendRepeatedOpID)
+	run("Operations_ChangedByTheCaller_StayUnchangedInTheStore", testOperationsIsolatedFromCallers)
+	run("OperationsForTickets_ValidLog_SelectsByTheTicketsOfEachOperation", testOperationsForTicketsValidLog)
+	run("OperationsForTickets_DismissalWithoutTarget_IsFoundByItsOwnOpID", testOperationsForTicketsUntargetedDismissal)
+	run("OpenWrite_ReadsInsideTheCallback_SeeEarlierWrites", testOpenWriteReadsOwnWrites)
 	run("ReplaceAllOperations_ReplacesOpsReplicaIDAndHLC", testReplaceAllOperations)
 	run("ReplaceAllOperations_EmptySlice_ClearsOpsAndSearchIndex", testReplaceAllOperationsEmpty)
+	run("ReplaceAllOperations_RepeatedOpID_ReturnsStorageIOErrorAndChangesNothing", testReplaceAllRepeatedOpID)
 	run("Write_CallbackError_RollsBackOpsHLCAndClaims", testWriteRollbackOnError)
-	run("Read_MissingWorkspace_ReturnsStorageIOError", testReadMissingWorkspace)
+	run("OpenRead_MissingWorkspace_ReturnsNotFound", testReadMissingWorkspace)
 	run("Read_CallbackCoreError_PropagatesUnchanged", testReadCallbackCoreError)
 
 	// Claims
@@ -94,7 +151,7 @@ func Run(t *testing.T, newHarness func(t *testing.T) Harness) {
 
 	// ResetWorkspace
 	run("ResetWorkspace_ClearsOpsClaimsSearchAndRotatesReplicaPreservingPrefix", testResetWorkspace)
-	run("ResetWorkspace_MissingWorkspace_ReturnsStorageIOError", testResetMissingWorkspace)
+	run("Reset_MissingWorkspace_ReturnsNotFound", testResetMissingWorkspace)
 
 	// SearchTickets & SearchComments
 	run("SearchTickets_MatchesTitleDescriptionAcceptanceCriteriaAndAuthor", testSearchTicketsAllFields)
@@ -116,7 +173,7 @@ func Run(t *testing.T, newHarness func(t *testing.T) Harness) {
 	// InspectIntegrity & RebuildSearchIndex
 	run("InspectIntegrity_CleanWorkspace_ReportsNoFailures", testInspectIntegrityClean)
 	run("RebuildSearchIndex_CleanWorkspace_Succeeds", testRebuildSearchIndexClean)
-	run("RebuildSearchIndex_MissingWorkspace_ReturnsStorageIOError", testRebuildSearchIndexMissing)
+	run("RepairSearchIndex_MissingWorkspace_ReturnsNotFound", testRebuildSearchIndexMissing)
 }
 
 func randomSalt(t *testing.T) []byte {
@@ -128,28 +185,36 @@ func randomSalt(t *testing.T) []byte {
 	return b
 }
 
-func initTestWorkspace(t *testing.T, h Harness, dir, prefix, replicaID string) core.WorkspaceInfo {
+func requireStorageFailureKind(t *testing.T, err error, want core.StorageFailureKind) {
 	t.Helper()
-	info, err := h.Store.InitWorkspace(t.Context(), dir, prefix, replicaID, randomSalt(t))
+	storageErr, ok := errors.AsType[*core.StorageError](err)
+	if !ok || storageErr.Kind != want {
+		t.Fatalf("expected a StorageError of kind %v, got %v", want, err)
+	}
+}
+
+func initTestWorkspace(t *testing.T, h SplitHarness, dir, prefix, replicaID string) core.WorkspaceInfo {
+	t.Helper()
+	info, err := h.Manager.InitWorkspace(t.Context(), dir, prefix, replicaID, randomSalt(t))
 	if err != nil {
 		t.Fatalf("given InitWorkspace(%q, %q): %v", dir, prefix, err)
 	}
 	return info
 }
 
-func testInitFresh(t *testing.T, h Harness) {
+func testInitFresh(t *testing.T, h SplitHarness) {
 	// Given
 	projDir := h.MakeDir("proj")
 	salt := randomSalt(t)
 
 	// When
-	info, err := h.Store.InitWorkspace(t.Context(), projDir, "APP", "rep-init-1", salt)
+	info, err := h.Manager.InitWorkspace(t.Context(), projDir, "APP", "rep-init-1", salt)
 	var readMeta core.WorkspaceInfo
 	var readOps []crdt.Operation
 	var readClaims []core.ClaimRecord
 	var readErr error
 	if err == nil {
-		readErr = h.Store.Read(t.Context(), info.Path, func(r core.WorkspaceReader) error {
+		readErr = h.Reader.OpenRead(t.Context(), core.DiscoveryOptions{ExplicitWorkspace: info.Path}, func(r core.ReadSession) error {
 			readMeta = r.Metadata()
 			var rErr error
 			readOps, rErr = r.AllOperations()
@@ -188,13 +253,13 @@ func testInitFresh(t *testing.T, h Harness) {
 	}
 }
 
-func testInitExistingEmptyNPDir(t *testing.T, h Harness) {
+func testInitExistingEmptyNPDir(t *testing.T, h SplitHarness) {
 	// Given
 	projDir := h.MakeDir("proj")
 	_ = h.MakeDir("proj/.np")
 
 	// When
-	info, err := h.Store.InitWorkspace(t.Context(), projDir, "EMPTY", "rep-1", randomSalt(t))
+	info, err := h.Manager.InitWorkspace(t.Context(), projDir, "EMPTY", "rep-1", randomSalt(t))
 	// Then
 	if err != nil {
 		t.Fatalf("InitWorkspace into existing empty .np/ failed: %v", err)
@@ -204,13 +269,13 @@ func testInitExistingEmptyNPDir(t *testing.T, h Harness) {
 	}
 }
 
-func testInitDuplicate(t *testing.T, h Harness) {
+func testInitDuplicate(t *testing.T, h SplitHarness) {
 	// Given
 	projDir := h.MakeDir("proj")
 	_ = initTestWorkspace(t, h, projDir, "APP", "rep-1")
 
 	// When
-	_, err := h.Store.InitWorkspace(t.Context(), projDir, "APP", "rep-2", randomSalt(t))
+	_, err := h.Manager.InitWorkspace(t.Context(), projDir, "APP", "rep-2", randomSalt(t))
 
 	// Then
 	ce, ok := errors.AsType[*core.Error](err)
@@ -219,12 +284,12 @@ func testInitDuplicate(t *testing.T, h Harness) {
 	}
 }
 
-func testInitMissingRoot(t *testing.T, h Harness) {
+func testInitMissingRoot(t *testing.T, h SplitHarness) {
 	// Given
 	missingDir := filepath.Join(h.RootDir, "does-not-exist")
 
 	// When
-	_, err := h.Store.InitWorkspace(t.Context(), missingDir, "APP", "rep-1", randomSalt(t))
+	_, err := h.Manager.InitWorkspace(t.Context(), missingDir, "APP", "rep-1", randomSalt(t))
 
 	// Then
 	se, ok := errors.AsType[*core.StorageError](err)
@@ -233,14 +298,62 @@ func testInitMissingRoot(t *testing.T, h Harness) {
 	}
 }
 
-func testDiscoverExplicitAbsProject(t *testing.T, h Harness) {
+func testInitWrongSaltLength(t *testing.T, h SplitHarness) {
+	// Given
+	projDir := h.MakeDir("proj")
+
+	for _, length := range []int{0, 31, 33} {
+		// When
+		_, initErr := h.Manager.InitWorkspace(t.Context(), projDir, "APP", "rep-1", make([]byte, length))
+		_, discoverErr := discoverViaRead(t, h, core.DiscoveryOptions{ExplicitWorkspace: projDir})
+
+		// Then
+		requireStorageFailureKind(t, initErr, core.StorageIOError)
+		coreErr, ok := errors.AsType[*core.Error](discoverErr)
+		if !ok || coreErr.Category != core.CategoryNotFound {
+			t.Fatalf("salt length %d: expected no workspace, got %v", length, discoverErr)
+		}
+	}
+}
+
+func testResetAndUpgradeWrongSaltLength(t *testing.T, h SplitHarness) {
+	// Given: a path without a workspace, so that a wrong order of the checks reports not_found.
+	opts := core.DiscoveryOptions{ExplicitWorkspace: h.MakeDir("missing"), CWD: h.RootDir}
+	shortSalt := randomSalt(t)[:31]
+
+	// When
+	_, resetErr := h.Manager.Reset(t.Context(), opts, "rep-2", shortSalt)
+	_, upgradeErr := h.Manager.Upgrade(t.Context(), opts, "rep-2", shortSalt, 0)
+
+	// Then
+	requireStorageFailureKind(t, resetErr, core.StorageIOError)
+	requireStorageFailureKind(t, upgradeErr, core.StorageIOError)
+}
+
+func testInitLockedExisting(t *testing.T, h SplitHarness) {
+	// Given
+	projDir := h.MakeDir("proj")
+	initTestWorkspace(t, h, projDir, "APP", "rep-1")
+	h.HoldWriteLock(projDir)
+
+	// When
+	_, err := h.Manager.InitWorkspace(t.Context(), projDir, "APP", "rep-2", randomSalt(t))
+
+	// Then
+	coreErr, ok := errors.AsType[*core.Error](err)
+	if !ok || coreErr.Category != core.CategoryAlreadyExists {
+		t.Fatalf("expected CategoryAlreadyExists, got %v", err)
+	}
+}
+
+func testDiscoverExplicitAbsProject(t *testing.T, h SplitHarness) {
 	// Given
 	projDir := h.MakeDir("proj")
 	otherDir := h.MakeDir("other")
 	info := initTestWorkspace(t, h, projDir, "APP", "rep-1")
 
 	// When
-	loc, err := h.Store.DiscoverWorkspace(t.Context(), core.DiscoveryOptions{
+	loc, err := discoverViaRead(t, h, core.DiscoveryOptions{
 		ExplicitWorkspace: projDir,
 		CWD:               otherDir,
 	})
@@ -248,20 +361,20 @@ func testDiscoverExplicitAbsProject(t *testing.T, h Harness) {
 	if err != nil {
 		t.Fatalf("DiscoverWorkspace failed: %v", err)
 	}
-	want := core.WorkspaceLocation{Path: info.Path, Prefix: "APP"}
+	want := discoveredWorkspace{Path: info.Path, Prefix: "APP"}
 	if diff := cmp.Diff(want, loc); diff != "" {
 		t.Fatalf("location mismatch (-want +got):\n%s", diff)
 	}
 }
 
-func testDiscoverExplicitAbsNP(t *testing.T, h Harness) {
+func testDiscoverExplicitAbsNP(t *testing.T, h SplitHarness) {
 	// Given
 	projDir := h.MakeDir("proj")
 	otherDir := h.MakeDir("other")
 	info := initTestWorkspace(t, h, projDir, "APP", "rep-1")
 
 	// When
-	loc, err := h.Store.DiscoverWorkspace(t.Context(), core.DiscoveryOptions{
+	loc, err := discoverViaRead(t, h, core.DiscoveryOptions{
 		ExplicitWorkspace: info.Path,
 		CWD:               otherDir,
 	})
@@ -269,20 +382,20 @@ func testDiscoverExplicitAbsNP(t *testing.T, h Harness) {
 	if err != nil {
 		t.Fatalf("DiscoverWorkspace failed: %v", err)
 	}
-	want := core.WorkspaceLocation{Path: info.Path, Prefix: "APP"}
+	want := discoveredWorkspace{Path: info.Path, Prefix: "APP"}
 	if diff := cmp.Diff(want, loc); diff != "" {
 		t.Fatalf("location mismatch (-want +got):\n%s", diff)
 	}
 }
 
-func testDiscoverExplicitRelProject(t *testing.T, h Harness) {
+func testDiscoverExplicitRelProject(t *testing.T, h SplitHarness) {
 	// Given
 	projDir := h.MakeDir("proj")
 	siblingDir := h.MakeDir("sibling")
 	info := initTestWorkspace(t, h, projDir, "APP", "rep-1")
 
 	// When
-	loc, err := h.Store.DiscoverWorkspace(t.Context(), core.DiscoveryOptions{
+	loc, err := discoverViaRead(t, h, core.DiscoveryOptions{
 		ExplicitWorkspace: "../proj",
 		CWD:               siblingDir,
 	})
@@ -290,20 +403,20 @@ func testDiscoverExplicitRelProject(t *testing.T, h Harness) {
 	if err != nil {
 		t.Fatalf("DiscoverWorkspace failed: %v", err)
 	}
-	want := core.WorkspaceLocation{Path: info.Path, Prefix: "APP"}
+	want := discoveredWorkspace{Path: info.Path, Prefix: "APP"}
 	if diff := cmp.Diff(want, loc); diff != "" {
 		t.Fatalf("location mismatch (-want +got):\n%s", diff)
 	}
 }
 
-func testDiscoverExplicitRelNP(t *testing.T, h Harness) {
+func testDiscoverExplicitRelNP(t *testing.T, h SplitHarness) {
 	// Given
 	projDir := h.MakeDir("proj")
 	siblingDir := h.MakeDir("sibling")
 	info := initTestWorkspace(t, h, projDir, "APP", "rep-1")
 
 	// When
-	loc, err := h.Store.DiscoverWorkspace(t.Context(), core.DiscoveryOptions{
+	loc, err := discoverViaRead(t, h, core.DiscoveryOptions{
 		ExplicitWorkspace: "../proj/.np",
 		CWD:               siblingDir,
 	})
@@ -311,19 +424,19 @@ func testDiscoverExplicitRelNP(t *testing.T, h Harness) {
 	if err != nil {
 		t.Fatalf("DiscoverWorkspace failed: %v", err)
 	}
-	want := core.WorkspaceLocation{Path: info.Path, Prefix: "APP"}
+	want := discoveredWorkspace{Path: info.Path, Prefix: "APP"}
 	if diff := cmp.Diff(want, loc); diff != "" {
 		t.Fatalf("location mismatch (-want +got):\n%s", diff)
 	}
 }
 
-func testDiscoverExplicitPrefixMatch(t *testing.T, h Harness) {
+func testDiscoverExplicitPrefixMatch(t *testing.T, h SplitHarness) {
 	// Given
 	projDir := h.MakeDir("proj")
 	info := initTestWorkspace(t, h, projDir, "APP", "rep-1")
 
 	// When
-	loc, err := h.Store.DiscoverWorkspace(t.Context(), core.DiscoveryOptions{
+	loc, err := discoverViaRead(t, h, core.DiscoveryOptions{
 		ExplicitWorkspace: projDir,
 		ExplicitPrefix:    "APP",
 		CWD:               h.RootDir,
@@ -332,19 +445,19 @@ func testDiscoverExplicitPrefixMatch(t *testing.T, h Harness) {
 	if err != nil {
 		t.Fatalf("DiscoverWorkspace failed: %v", err)
 	}
-	want := core.WorkspaceLocation{Path: info.Path, Prefix: "APP"}
+	want := discoveredWorkspace{Path: info.Path, Prefix: "APP"}
 	if diff := cmp.Diff(want, loc); diff != "" {
 		t.Fatalf("location mismatch (-want +got):\n%s", diff)
 	}
 }
 
-func testDiscoverExplicitPrefixMismatch(t *testing.T, h Harness) {
+func testDiscoverExplicitPrefixMismatch(t *testing.T, h SplitHarness) {
 	// Given
 	projDir := h.MakeDir("proj")
 	_ = initTestWorkspace(t, h, projDir, "APP", "rep-1")
 
 	// When
-	_, err := h.Store.DiscoverWorkspace(t.Context(), core.DiscoveryOptions{
+	_, err := discoverViaRead(t, h, core.DiscoveryOptions{
 		ExplicitWorkspace: projDir,
 		ExplicitPrefix:    "OTHER",
 		CWD:               h.RootDir,
@@ -360,12 +473,12 @@ func testDiscoverExplicitPrefixMismatch(t *testing.T, h Harness) {
 	}
 }
 
-func testDiscoverExplicitMissing(t *testing.T, h Harness) {
+func testDiscoverExplicitMissing(t *testing.T, h SplitHarness) {
 	// Given
 	missingDir := filepath.Join(h.RootDir, "missing")
 
 	// When
-	_, err := h.Store.DiscoverWorkspace(t.Context(), core.DiscoveryOptions{
+	_, err := discoverViaRead(t, h, core.DiscoveryOptions{
 		ExplicitWorkspace: missingDir,
 		CWD:               h.RootDir,
 	})
@@ -377,14 +490,14 @@ func testDiscoverExplicitMissing(t *testing.T, h Harness) {
 	}
 }
 
-func testDiscoverExplicitDoesNotWalkUpward(t *testing.T, h Harness) {
+func testDiscoverExplicitDoesNotWalkUpward(t *testing.T, h SplitHarness) {
 	// Given: parent has an initialized workspace, child exists but has no .np/
 	parentDir := h.MakeDir("parent")
 	childDir := h.MakeDir("parent/child")
 	_ = initTestWorkspace(t, h, parentDir, "APP", "rep-1")
 
 	// When
-	_, err := h.Store.DiscoverWorkspace(t.Context(), core.DiscoveryOptions{
+	_, err := discoverViaRead(t, h, core.DiscoveryOptions{
 		ExplicitWorkspace: childDir,
 		CWD:               childDir,
 	})
@@ -396,27 +509,27 @@ func testDiscoverExplicitDoesNotWalkUpward(t *testing.T, h Harness) {
 	}
 }
 
-func testDiscoverWalkNested(t *testing.T, h Harness) {
+func testDiscoverWalkNested(t *testing.T, h SplitHarness) {
 	// Given
 	projDir := h.MakeDir("proj")
 	nestedDir := h.MakeDir("proj/a/b/c")
 	info := initTestWorkspace(t, h, projDir, "APP", "rep-1")
 
 	// When
-	loc, err := h.Store.DiscoverWorkspace(t.Context(), core.DiscoveryOptions{
+	loc, err := discoverViaRead(t, h, core.DiscoveryOptions{
 		CWD: nestedDir,
 	})
 	// Then
 	if err != nil {
 		t.Fatalf("DiscoverWorkspace failed: %v", err)
 	}
-	want := core.WorkspaceLocation{Path: info.Path, Prefix: "APP"}
+	want := discoveredWorkspace{Path: info.Path, Prefix: "APP"}
 	if diff := cmp.Diff(want, loc); diff != "" {
 		t.Fatalf("location mismatch (-want +got):\n%s", diff)
 	}
 }
 
-func testDiscoverWalkNearest(t *testing.T, h Harness) {
+func testDiscoverWalkNearest(t *testing.T, h SplitHarness) {
 	// Given
 	outerDir := h.MakeDir("outer")
 	innerDir := h.MakeDir("outer/inner")
@@ -425,20 +538,20 @@ func testDiscoverWalkNearest(t *testing.T, h Harness) {
 	innerInfo := initTestWorkspace(t, h, innerDir, "INN", "rep-inn")
 
 	// When
-	loc, err := h.Store.DiscoverWorkspace(t.Context(), core.DiscoveryOptions{
+	loc, err := discoverViaRead(t, h, core.DiscoveryOptions{
 		CWD: deepDir,
 	})
 	// Then
 	if err != nil {
 		t.Fatalf("DiscoverWorkspace failed: %v", err)
 	}
-	want := core.WorkspaceLocation{Path: innerInfo.Path, Prefix: "INN"}
+	want := discoveredWorkspace{Path: innerInfo.Path, Prefix: "INN"}
 	if diff := cmp.Diff(want, loc); diff != "" {
 		t.Fatalf("location mismatch (-want +got):\n%s", diff)
 	}
 }
 
-func testDiscoverWalkExplicitPrefix(t *testing.T, h Harness) {
+func testDiscoverWalkExplicitPrefix(t *testing.T, h SplitHarness) {
 	// Given
 	outerDir := h.MakeDir("outer")
 	innerDir := h.MakeDir("outer/inner")
@@ -447,7 +560,7 @@ func testDiscoverWalkExplicitPrefix(t *testing.T, h Harness) {
 	_ = initTestWorkspace(t, h, innerDir, "INN", "rep-inn")
 
 	// When
-	loc, err := h.Store.DiscoverWorkspace(t.Context(), core.DiscoveryOptions{
+	loc, err := discoverViaRead(t, h, core.DiscoveryOptions{
 		ExplicitPrefix: "OUT",
 		CWD:            deepDir,
 	})
@@ -455,13 +568,13 @@ func testDiscoverWalkExplicitPrefix(t *testing.T, h Harness) {
 	if err != nil {
 		t.Fatalf("DiscoverWorkspace failed: %v", err)
 	}
-	want := core.WorkspaceLocation{Path: outerInfo.Path, Prefix: "OUT"}
+	want := discoveredWorkspace{Path: outerInfo.Path, Prefix: "OUT"}
 	if diff := cmp.Diff(want, loc); diff != "" {
 		t.Fatalf("location mismatch (-want +got):\n%s", diff)
 	}
 }
 
-func testDiscoverWalkInferredPrefix(t *testing.T, h Harness) {
+func testDiscoverWalkInferredPrefix(t *testing.T, h SplitHarness) {
 	// Given
 	outerDir := h.MakeDir("outer")
 	innerDir := h.MakeDir("outer/inner")
@@ -470,52 +583,50 @@ func testDiscoverWalkInferredPrefix(t *testing.T, h Harness) {
 	_ = initTestWorkspace(t, h, innerDir, "INN", "rep-inn")
 
 	// When
-	loc, err := h.Store.DiscoverWorkspace(t.Context(), core.DiscoveryOptions{
-		InferredPrefix: "OUT",
-		CWD:            deepDir,
+	loc, err := discoverViaRead(t, h, core.DiscoveryOptions{
+		IDPrefixes: []string{"OUT"},
+		CWD:        deepDir,
 	})
 	// Then
 	if err != nil {
 		t.Fatalf("DiscoverWorkspace failed: %v", err)
 	}
-	want := core.WorkspaceLocation{Path: outerInfo.Path, Prefix: "OUT"}
+	want := discoveredWorkspace{Path: outerInfo.Path, Prefix: "OUT"}
 	if diff := cmp.Diff(want, loc); diff != "" {
 		t.Fatalf("location mismatch (-want +got):\n%s", diff)
 	}
 }
 
-func testDiscoverWalkExplicitOverridesInferred(t *testing.T, h Harness) {
+func testDiscoverWalkExplicitOverridesInferred(t *testing.T, h SplitHarness) {
 	// Given
 	outerDir := h.MakeDir("outer")
 	innerDir := h.MakeDir("outer/inner")
 	deepDir := h.MakeDir("outer/inner/deep")
-	outerInfo := initTestWorkspace(t, h, outerDir, "OUT", "rep-out")
+	_ = initTestWorkspace(t, h, outerDir, "OUT", "rep-out")
 	_ = initTestWorkspace(t, h, innerDir, "INN", "rep-inn")
 
-	// When
-	loc, err := h.Store.DiscoverWorkspace(t.Context(), core.DiscoveryOptions{
+	// When: ExplicitPrefix conflicts with IDPrefixes during parent walk (NP-FLAGS-004).
+	_, err := discoverViaRead(t, h, core.DiscoveryOptions{
 		ExplicitPrefix: "OUT",
-		InferredPrefix: "INN",
+		IDPrefixes:     []string{"INN"},
 		CWD:            deepDir,
 	})
+
 	// Then
-	if err != nil {
-		t.Fatalf("DiscoverWorkspace failed: %v", err)
-	}
-	want := core.WorkspaceLocation{Path: outerInfo.Path, Prefix: "OUT"}
-	if diff := cmp.Diff(want, loc); diff != "" {
-		t.Fatalf("location mismatch (-want +got):\n%s", diff)
+	ce, ok := errors.AsType[*core.Error](err)
+	if !ok || ce.Category != core.CategoryPrefixMismatch {
+		t.Fatalf("expected CategoryPrefixMismatch, got %v", err)
 	}
 }
 
-func testDiscoverWalkUnmatchedPrefix(t *testing.T, h Harness) {
+func testDiscoverWalkUnmatchedPrefix(t *testing.T, h SplitHarness) {
 	// Given
 	projDir := h.MakeDir("proj")
 	subDir := h.MakeDir("proj/sub")
 	_ = initTestWorkspace(t, h, projDir, "APP", "rep-1")
 
 	// When
-	_, err := h.Store.DiscoverWorkspace(t.Context(), core.DiscoveryOptions{
+	_, err := discoverViaRead(t, h, core.DiscoveryOptions{
 		ExplicitPrefix: "NOPE",
 		CWD:            subDir,
 	})
@@ -527,12 +638,12 @@ func testDiscoverWalkUnmatchedPrefix(t *testing.T, h Harness) {
 	}
 }
 
-func testDiscoverWalkMissing(t *testing.T, h Harness) {
+func testDiscoverWalkMissing(t *testing.T, h SplitHarness) {
 	// Given
 	emptyDir := h.MakeDir("empty/sub")
 
 	// When
-	_, err := h.Store.DiscoverWorkspace(t.Context(), core.DiscoveryOptions{
+	_, err := discoverViaRead(t, h, core.DiscoveryOptions{
 		CWD: emptyDir,
 	})
 
@@ -543,13 +654,13 @@ func testDiscoverWalkMissing(t *testing.T, h Harness) {
 	}
 }
 
-func testDiscoverForDoctorExplicitValid(t *testing.T, h Harness) {
+func testDiscoverForDoctorExplicitValid(t *testing.T, h SplitHarness) {
 	// Given
 	projDir := h.MakeDir("proj")
 	info := initTestWorkspace(t, h, projDir, "APP", "rep-1")
 
 	// When
-	target, unreadable, err := h.Store.DiscoverForDoctor(t.Context(), core.DiscoveryOptions{
+	target, unreadable, err := discoverForDoctorViaInspect(t, h, core.DiscoveryOptions{
 		ExplicitWorkspace: projDir,
 		CWD:               h.RootDir,
 	})
@@ -563,13 +674,13 @@ func testDiscoverForDoctorExplicitValid(t *testing.T, h Harness) {
 	}
 }
 
-func testDiscoverForDoctorExplicitPrefixMismatch(t *testing.T, h Harness) {
+func testDiscoverForDoctorExplicitPrefixMismatch(t *testing.T, h SplitHarness) {
 	// Given
 	projDir := h.MakeDir("proj")
 	_ = initTestWorkspace(t, h, projDir, "APP", "rep-1")
 
 	// When
-	_, unreadable, err := h.Store.DiscoverForDoctor(t.Context(), core.DiscoveryOptions{
+	_, unreadable, err := discoverForDoctorViaInspect(t, h, core.DiscoveryOptions{
 		ExplicitWorkspace: projDir,
 		ExplicitPrefix:    "OTHER",
 		CWD:               h.RootDir,
@@ -585,12 +696,12 @@ func testDiscoverForDoctorExplicitPrefixMismatch(t *testing.T, h Harness) {
 	}
 }
 
-func testDiscoverForDoctorExplicitMissing(t *testing.T, h Harness) {
+func testDiscoverForDoctorExplicitMissing(t *testing.T, h SplitHarness) {
 	// Given
 	missingDir := filepath.Join(h.RootDir, "missing")
 
 	// When
-	target, unreadable, err := h.Store.DiscoverForDoctor(t.Context(), core.DiscoveryOptions{
+	target, unreadable, err := discoverForDoctorViaInspect(t, h, core.DiscoveryOptions{
 		ExplicitWorkspace: missingDir,
 		CWD:               h.RootDir,
 	})
@@ -606,7 +717,7 @@ func testDiscoverForDoctorExplicitMissing(t *testing.T, h Harness) {
 	}
 }
 
-func testDiscoverForDoctorWalkPrefix(t *testing.T, h Harness) {
+func testDiscoverForDoctorWalkPrefix(t *testing.T, h SplitHarness) {
 	// Given
 	outerDir := h.MakeDir("outer")
 	innerDir := h.MakeDir("outer/inner")
@@ -615,7 +726,7 @@ func testDiscoverForDoctorWalkPrefix(t *testing.T, h Harness) {
 	_ = initTestWorkspace(t, h, innerDir, "INN", "rep-inn")
 
 	// When
-	target, unreadable, err := h.Store.DiscoverForDoctor(t.Context(), core.DiscoveryOptions{
+	target, unreadable, err := discoverForDoctorViaInspect(t, h, core.DiscoveryOptions{
 		ExplicitPrefix: "OUT",
 		CWD:            deepDir,
 	})
@@ -629,12 +740,12 @@ func testDiscoverForDoctorWalkPrefix(t *testing.T, h Harness) {
 	}
 }
 
-func testDiscoverForDoctorWalkMissing(t *testing.T, h Harness) {
+func testDiscoverForDoctorWalkMissing(t *testing.T, h SplitHarness) {
 	// Given
 	emptyDir := h.MakeDir("empty/sub")
 
 	// When
-	target, unreadable, err := h.Store.DiscoverForDoctor(t.Context(), core.DiscoveryOptions{
+	target, unreadable, err := discoverForDoctorViaInspect(t, h, core.DiscoveryOptions{
 		CWD: emptyDir,
 	})
 	// Then
@@ -649,7 +760,7 @@ func testDiscoverForDoctorWalkMissing(t *testing.T, h Harness) {
 	}
 }
 
-func testAppendOperations(t *testing.T, h Harness) {
+func testAppendOperations(t *testing.T, h SplitHarness) {
 	// Given
 	projDir := h.MakeDir("proj")
 	info := initTestWorkspace(t, h, projDir, "APP", "rep-1")
@@ -728,30 +839,34 @@ func testAppendOperations(t *testing.T, h Harness) {
 	}
 
 	// When
-	err1 := h.Store.Write(t.Context(), info.Path, func(w core.WorkspaceWriter) error {
+	err1 := h.Writer.OpenWrite(t.Context(), core.DiscoveryOptions{ExplicitWorkspace: info.Path}, func(w core.WriteSession) error {
 		return w.AppendOperations([]crdt.Operation{op1, op2}, op2.HLC)
 	})
-	err2 := h.Store.Write(t.Context(), info.Path, func(w core.WorkspaceWriter) error {
+	err2 := h.Writer.OpenWrite(t.Context(), core.DiscoveryOptions{ExplicitWorkspace: info.Path}, func(w core.WriteSession) error {
 		return w.AppendOperations([]crdt.Operation{op3, op4, op5, op6}, op6.HLC)
 	})
 	var gotMeta core.WorkspaceInfo
 	var gotOps []crdt.Operation
 	var gotTicketHits, gotCommentHits []string
-	readErr := h.Store.Read(t.Context(), info.Path, func(r core.WorkspaceReader) error {
+	readErr := h.Reader.OpenRead(t.Context(), core.DiscoveryOptions{ExplicitWorkspace: info.Path}, func(r core.ReadSession) error {
 		gotMeta = r.Metadata()
 		var rErr error
 		gotOps, rErr = r.AllOperations()
 		if rErr != nil {
 			return rErr
 		}
-		gotTicketHits, rErr = r.SearchTickets("Child", false)
+		gotTicketHits, rErr = searchTicketIDs(r, "Child", false)
 		if rErr != nil {
 			return rErr
 		}
-		gotCommentHits, rErr = r.SearchComments("solid")
+		gotCommentHits, rErr = searchCommentIDs(r, "solid")
 		return rErr
 	})
-	integrity, inspectErr := h.Store.InspectIntegrity(t.Context(), info.Path)
+	var integrity core.IntegrityReport
+	inspectErr := h.Inspector.InspectWorkspace(t.Context(), core.DiscoveryOptions{ExplicitWorkspace: info.Path}, func(rep core.IntegrityReport, _ core.ReadSession) error {
+		integrity = rep
+		return nil
+	})
 
 	// Then
 	if err1 != nil || err2 != nil || readErr != nil || inspectErr != nil {
@@ -770,12 +885,12 @@ func testAppendOperations(t *testing.T, h Harness) {
 	if diff := cmp.Diff([]string{"APP-000002-c000001"}, gotCommentHits); diff != "" {
 		t.Fatalf("materialized comment search mismatch (-want +got):\n%s", diff)
 	}
-	if integrity.OpenError != nil || integrity.MetadataFailed || len(integrity.TableFailures) != 0 || integrity.FTSDrifted {
+	if !cmp.Equal(core.IntegrityReport{WorkspacePath: integrity.WorkspacePath}, integrity) {
 		t.Fatalf("expected clean integrity after materialized writes, got %+v", integrity)
 	}
 }
 
-func testAppendOperationsEmpty(t *testing.T, h Harness) {
+func testAppendOperationsEmpty(t *testing.T, h SplitHarness) {
 	// Given
 	projDir := h.MakeDir("proj")
 	info := initTestWorkspace(t, h, projDir, "APP", "rep-1")
@@ -790,19 +905,19 @@ func testAppendOperationsEmpty(t *testing.T, h Harness) {
 		OpType:     crdt.OpTicketCreate,
 		Payload:    crdt.Payload{Title: "Seed", Priority: crdt.PriorityP2, State: crdt.StateOpen},
 	}
-	if err := h.Store.Write(t.Context(), info.Path, func(w core.WorkspaceWriter) error {
+	if err := h.Writer.OpenWrite(t.Context(), core.DiscoveryOptions{ExplicitWorkspace: info.Path}, func(w core.WriteSession) error {
 		return w.AppendOperations([]crdt.Operation{op1}, initialHLC)
 	}); err != nil {
 		t.Fatalf("given Write: %v", err)
 	}
 
 	// When
-	writeErr := h.Store.Write(t.Context(), info.Path, func(w core.WorkspaceWriter) error {
+	writeErr := h.Writer.OpenWrite(t.Context(), core.DiscoveryOptions{ExplicitWorkspace: info.Path}, func(w core.WriteSession) error {
 		return w.AppendOperations(nil, crdt.HLC{PhysicalMS: 9999, LogicalCounter: 9})
 	})
 	var gotMeta core.WorkspaceInfo
 	var gotOps []crdt.Operation
-	readErr := h.Store.Read(t.Context(), info.Path, func(r core.WorkspaceReader) error {
+	readErr := h.Reader.OpenRead(t.Context(), core.DiscoveryOptions{ExplicitWorkspace: info.Path}, func(r core.ReadSession) error {
 		gotMeta = r.Metadata()
 		var rErr error
 		gotOps, rErr = r.AllOperations()
@@ -821,7 +936,451 @@ func testAppendOperationsEmpty(t *testing.T, h Harness) {
 	}
 }
 
-func testReplaceAllOperations(t *testing.T, h Harness) {
+func testAppendStoredOpID(t *testing.T, h SplitHarness) {
+	// Given: one stored operation, and a batch that uses its op_id for another ticket
+	projDir := h.MakeDir("proj")
+	info := initTestWorkspace(t, h, projDir, "APP", "rep-1")
+	stored := crdt.Operation{
+		OpID:       "op-1",
+		ReplicaID:  "rep-1",
+		HLC:        crdt.HLC{PhysicalMS: 1000},
+		WallTimeMS: 1000,
+		Author:     "alice",
+		TicketID:   "APP-000001",
+		OpType:     crdt.OpTicketCreate,
+		Payload:    crdt.Payload{Title: "Stored", Priority: crdt.PriorityP2, State: crdt.StateOpen},
+	}
+	opts := core.DiscoveryOptions{ExplicitWorkspace: info.Path}
+	if err := h.Writer.OpenWrite(t.Context(), opts, func(w core.WriteSession) error {
+		return w.AppendOperations([]crdt.Operation{stored}, stored.HLC)
+	}); err != nil {
+		t.Fatalf("given stored operation: %v", err)
+	}
+	duplicate := stored
+	duplicate.HLC = crdt.HLC{PhysicalMS: 2000}
+	duplicate.TicketID = "APP-000002"
+
+	// When
+	writeErr := h.Writer.OpenWrite(t.Context(), opts, func(w core.WriteSession) error {
+		return w.AppendOperations([]crdt.Operation{duplicate}, duplicate.HLC)
+	})
+	var gotHLC crdt.HLC
+	var gotOps []crdt.Operation
+	readErr := h.Reader.OpenRead(t.Context(), opts, func(r core.ReadSession) error {
+		gotHLC = r.Metadata().HLC
+		var err error
+		gotOps, err = r.AllOperations()
+		return err
+	})
+
+	// Then
+	requireStorageFailureKind(t, writeErr, core.StorageIOError)
+	if readErr != nil {
+		t.Fatalf("OpenRead: %v", readErr)
+	}
+	if gotHLC != stored.HLC {
+		t.Errorf("expected HLC %+v, got %+v", stored.HLC, gotHLC)
+	}
+	if diff := cmp.Diff([]crdt.Operation{stored}, gotOps, cmpopts.EquateEmpty()); diff != "" {
+		t.Errorf("operations mismatch (-want +got):\n%s", diff)
+	}
+}
+
+func testAppendRepeatedOpID(t *testing.T, h SplitHarness) {
+	// Given: a batch whose two operations have the same op_id
+	projDir := h.MakeDir("proj")
+	info := initTestWorkspace(t, h, projDir, "APP", "rep-1")
+	first := crdt.Operation{
+		OpID:       "op-1",
+		ReplicaID:  "rep-1",
+		HLC:        crdt.HLC{PhysicalMS: 1000},
+		WallTimeMS: 1000,
+		Author:     "alice",
+		TicketID:   "APP-000001",
+		OpType:     crdt.OpTicketCreate,
+		Payload:    crdt.Payload{Title: "First", Priority: crdt.PriorityP2, State: crdt.StateOpen},
+	}
+	second := first
+	second.HLC = crdt.HLC{PhysicalMS: 2000}
+	second.TicketID = "APP-000002"
+	opts := core.DiscoveryOptions{ExplicitWorkspace: info.Path}
+
+	// When
+	writeErr := h.Writer.OpenWrite(t.Context(), opts, func(w core.WriteSession) error {
+		return w.AppendOperations([]crdt.Operation{first, second}, second.HLC)
+	})
+	var gotHLC crdt.HLC
+	var gotOps []crdt.Operation
+	readErr := h.Reader.OpenRead(t.Context(), opts, func(r core.ReadSession) error {
+		gotHLC = r.Metadata().HLC
+		var err error
+		gotOps, err = r.AllOperations()
+		return err
+	})
+
+	// Then
+	requireStorageFailureKind(t, writeErr, core.StorageIOError)
+	if readErr != nil {
+		t.Fatalf("OpenRead: %v", readErr)
+	}
+	if gotHLC != (crdt.HLC{}) || len(gotOps) != 0 {
+		t.Errorf("expected an unchanged empty workspace, got HLC %+v and operations %+v", gotHLC, gotOps)
+	}
+}
+
+// operationIDsByRequest appends ops to a new workspace and returns the IDs of the
+// operations that OperationsForTickets selects for each request.
+func operationIDsByRequest(t *testing.T, h SplitHarness, ops []crdt.Operation, requests map[string][]string) map[string][]string {
+	t.Helper()
+	info := initTestWorkspace(t, h, h.MakeDir("proj"), "APP", "rep-1")
+	opts := core.DiscoveryOptions{ExplicitWorkspace: info.Path}
+	if err := h.Writer.OpenWrite(t.Context(), opts, func(w core.WriteSession) error {
+		return w.AppendOperations(ops, crdt.HLC{PhysicalMS: 2000})
+	}); err != nil {
+		t.Fatalf("append operations: %v", err)
+	}
+	got := make(map[string][]string)
+	if err := h.Reader.OpenRead(t.Context(), opts, func(r core.ReadSession) error {
+		for name, ticketIDs := range requests {
+			selected, err := r.OperationsForTickets(ticketIDs)
+			if err != nil {
+				return fmt.Errorf("%s: %w", name, err)
+			}
+			got[name] = []string{}
+			for _, op := range selected {
+				got[name] = append(got[name], op.OpID)
+			}
+		}
+		return nil
+	}); err != nil {
+		t.Fatalf("read operations: %v", err)
+	}
+	return got
+}
+
+func testOperationsForTicketsValidLog(t *testing.T, h SplitHarness) {
+	// Given: two related tickets, and a dismissed update of the first
+	ops := []crdt.Operation{
+		{
+			OpID: "create-1", ReplicaID: "rep-1", HLC: crdt.HLC{PhysicalMS: 1000}, WallTimeMS: 1000,
+			Author: "alice", TicketID: "APP-000001", OpType: crdt.OpTicketCreate,
+			Payload: crdt.Payload{Title: "One", Priority: crdt.PriorityP2, State: crdt.StateOpen},
+		},
+		{
+			OpID: "create-2", ReplicaID: "rep-1", HLC: crdt.HLC{PhysicalMS: 1001}, WallTimeMS: 1001,
+			Author: "alice", TicketID: "APP-000002", OpType: crdt.OpTicketCreate,
+			Payload: crdt.Payload{Title: "Two", Priority: crdt.PriorityP2, State: crdt.StateOpen},
+		},
+		{
+			OpID: "update-1", CausalParent: new("create-1"), ReplicaID: "rep-1", HLC: crdt.HLC{PhysicalMS: 1002}, WallTimeMS: 1002,
+			Author: "alice", TicketID: "APP-000001", OpType: crdt.OpFieldUpdate,
+			Payload: crdt.Payload{Field: crdt.FieldTitle, FieldValue: new("Changed")},
+		},
+		{
+			OpID: "relate", ReplicaID: "rep-1", HLC: crdt.HLC{PhysicalMS: 1003}, WallTimeMS: 1003,
+			Author: "alice", Endpoints: [2]string{"APP-000001", "APP-000002"}, OpType: crdt.OpRelatedSet,
+			Payload: crdt.Payload{RelatedState: crdt.RelatedPresent},
+		},
+		{
+			OpID: "dismiss", CausalParent: new("update-1"), ReplicaID: "rep-1", HLC: crdt.HLC{PhysicalMS: 1004}, WallTimeMS: 1004,
+			Author: "alice", OpType: crdt.OpBranchDismiss,
+		},
+	}
+
+	// When
+	got := operationIDsByRequest(t, h, ops, map[string][]string{
+		"first ticket":              {"APP-000001"},
+		"second ticket":             {"APP-000002"},
+		"empty ID":                  {""},
+		"empty ID beside a ticket":  {"APP-000001", ""},
+		"op ID of a used dismissal": {"dismiss"},
+	})
+
+	// Then
+	want := map[string][]string{
+		"first ticket":              {"create-1", "update-1", "relate", "dismiss"},
+		"second ticket":             {"create-2", "relate"},
+		"empty ID":                  {},
+		"empty ID beside a ticket":  {"create-1", "update-1", "relate", "dismiss"},
+		"op ID of a used dismissal": {},
+	}
+	if diff := cmp.Diff(want, got); diff != "" {
+		t.Fatalf("selected operations mismatch (-want +got):\n%s", diff)
+	}
+}
+
+func testOperationsForTicketsUntargetedDismissal(t *testing.T, h SplitHarness) {
+	// Given: a log that validation rejects, because three dismissals have no operation to dismiss
+	ops := []crdt.Operation{
+		{
+			OpID: "create-1", ReplicaID: "rep-1", HLC: crdt.HLC{PhysicalMS: 1000}, WallTimeMS: 1000,
+			Author: "alice", TicketID: "APP-000001", OpType: crdt.OpTicketCreate,
+			Payload: crdt.Payload{Title: "One", Priority: crdt.PriorityP2, State: crdt.StateOpen},
+		},
+		{
+			OpID: "dismiss", CausalParent: new("create-1"), ReplicaID: "rep-1", HLC: crdt.HLC{PhysicalMS: 1001}, WallTimeMS: 1001,
+			Author: "alice", OpType: crdt.OpBranchDismiss,
+		},
+		{
+			OpID: "dismiss-absent", CausalParent: new("absent"), ReplicaID: "rep-1", HLC: crdt.HLC{PhysicalMS: 1002}, WallTimeMS: 1002,
+			Author: "alice", OpType: crdt.OpBranchDismiss,
+		},
+		{
+			OpID: "dismiss-nothing", ReplicaID: "rep-1", HLC: crdt.HLC{PhysicalMS: 1003}, WallTimeMS: 1003,
+			Author: "alice", OpType: crdt.OpBranchDismiss,
+		},
+		{
+			OpID: "dismiss-dismissal", CausalParent: new("dismiss"), ReplicaID: "rep-1", HLC: crdt.HLC{PhysicalMS: 1004}, WallTimeMS: 1004,
+			Author: "alice", OpType: crdt.OpBranchDismiss,
+		},
+	}
+
+	// When
+	got := operationIDsByRequest(t, h, ops, map[string][]string{
+		"ticket":              {"APP-000001"},
+		"empty ID":            {""},
+		"target is absent":    {"dismiss-absent"},
+		"no causal parent":    {"dismiss-nothing"},
+		"target is dismissal": {"dismiss-dismissal"},
+	})
+
+	// Then
+	want := map[string][]string{
+		"ticket":              {"create-1", "dismiss"},
+		"empty ID":            {},
+		"target is absent":    {"dismiss-absent"},
+		"no causal parent":    {"dismiss-nothing"},
+		"target is dismissal": {"dismiss-dismissal"},
+	}
+	if diff := cmp.Diff(want, got); diff != "" {
+		t.Fatalf("selected operations mismatch (-want +got):\n%s", diff)
+	}
+}
+
+func testOperationsIsolatedFromCallers(t *testing.T, h SplitHarness) {
+	// Given: operations that between them fill every pointer and slice field, and one
+	// workspace for each method that stores operations
+	newOperations := func() []crdt.Operation {
+		return []crdt.Operation{
+			{
+				OpID: "op-1", ReplicaID: "rep-1", HLC: crdt.HLC{PhysicalMS: 1000}, WallTimeMS: 1000, Author: "alice",
+				TicketID: "APP-000001", OpType: crdt.OpTicketCreate,
+				Payload: crdt.Payload{Title: "Parent", Priority: crdt.PriorityP2, State: crdt.StateOpen},
+			},
+			{
+				OpID: "op-2", ReplicaID: "rep-1", HLC: crdt.HLC{PhysicalMS: 2000}, WallTimeMS: 2000, Author: "alice",
+				TicketID: "APP-000002", OpType: crdt.OpTicketCreate,
+				Payload: crdt.Payload{Title: "Child", Priority: crdt.PriorityP2, State: crdt.StateOpen, Parent: new("APP-000001")},
+			},
+			{
+				OpID: "op-3", ReplicaID: "rep-1", HLC: crdt.HLC{PhysicalMS: 3000}, WallTimeMS: 3000, Author: "alice",
+				TicketID: "APP-000002", OpType: crdt.OpFieldUpdate, CausalParent: new("op-2"),
+				Payload: crdt.Payload{Field: crdt.FieldTitle, FieldValue: new("Renamed child")},
+			},
+			{
+				OpID: "op-4", ReplicaID: "rep-1", HLC: crdt.HLC{PhysicalMS: 4000}, WallTimeMS: 4000, Author: "alice",
+				TicketID: "APP-000002", OpType: crdt.OpCommentAdd, CausalParent: new("op-2"),
+				Payload: crdt.Payload{CommentID: "APP-000002-c000001", CommentBody: "Note", ObservedSlotOps: []string{"op-3"}},
+			},
+			{
+				OpID: "op-5", ReplicaID: "rep-1", HLC: crdt.HLC{PhysicalMS: 5000}, WallTimeMS: 5000, Author: "alice",
+				TicketID: "APP-000001", OpType: crdt.OpTicketDelete, CausalParent: new("op-1"),
+				Payload: crdt.Payload{ObservedLeafOps: []string{"op-1"}},
+			},
+		}
+	}
+	overwrite := func(ops []crdt.Operation) {
+		for _, op := range ops {
+			for _, field := range []*string{op.CausalParent, op.Payload.Parent, op.Payload.FieldValue} {
+				if field != nil {
+					*field = "overwritten"
+				}
+			}
+			for _, ids := range [][]string{op.Payload.ObservedLeafOps, op.Payload.ObservedSlotOps} {
+				for i := range ids {
+					ids[i] = "overwritten"
+				}
+			}
+		}
+	}
+	for method, store := range map[string]func(w core.WriteSession, ops []crdt.Operation) error{
+		"AppendOperations": func(w core.WriteSession, ops []crdt.Operation) error {
+			return w.AppendOperations(ops, ops[len(ops)-1].HLC)
+		},
+		"ReplaceAllOperations": func(w core.WriteSession, ops []crdt.Operation) error {
+			return w.ReplaceAllOperations(ops, "rep-1", ops[len(ops)-1].HLC)
+		},
+	} {
+		info := initTestWorkspace(t, h, h.MakeDir(method), "APP", "rep-1")
+		opts := core.DiscoveryOptions{ExplicitWorkspace: info.Path}
+
+		// When: the caller overwrites what it stored and what each session returned
+		writeErr := h.Writer.OpenWrite(t.Context(), opts, func(w core.WriteSession) error {
+			stored := newOperations()
+			if err := store(w, stored); err != nil {
+				return err
+			}
+			overwrite(stored)
+			read, readErr := w.AllOperations()
+			overwrite(read)
+			selected, selectErr := w.OperationsForTickets([]string{"APP-000001", "APP-000002"})
+			overwrite(selected)
+			return errors.Join(readErr, selectErr)
+		})
+		firstReadErr := h.Reader.OpenRead(t.Context(), opts, func(r core.ReadSession) error {
+			read, err := r.AllOperations()
+			overwrite(read)
+			return err
+		})
+		var got []crdt.Operation
+		secondReadErr := h.Reader.OpenRead(t.Context(), opts, func(r core.ReadSession) error {
+			var err error
+			got, err = r.AllOperations()
+			return err
+		})
+
+		// Then
+		if writeErr != nil || firstReadErr != nil || secondReadErr != nil {
+			t.Fatalf("%s: unexpected errors: write=%v firstRead=%v secondRead=%v", method, writeErr, firstReadErr, secondReadErr)
+		}
+		if diff := cmp.Diff(newOperations(), got, cmpopts.EquateEmpty()); diff != "" {
+			t.Fatalf("%s: operations mismatch (-want +got):\n%s", method, diff)
+		}
+	}
+}
+
+func testOpenWriteReadsOwnWrites(t *testing.T, h SplitHarness) {
+	// Given
+	projDir := h.MakeDir("proj")
+	info := initTestWorkspace(t, h, projDir, "APP", "rep-1")
+	created := []crdt.Operation{
+		{
+			OpID: "op-1", ReplicaID: "rep-1", HLC: crdt.HLC{PhysicalMS: 1000}, WallTimeMS: 1000, Author: "alice",
+			TicketID: "APP-000001", OpType: crdt.OpTicketCreate,
+			Payload: crdt.Payload{Title: "Draft", Priority: crdt.PriorityP2, State: crdt.StateOpen},
+		},
+		{
+			OpID: "op-2", ReplicaID: "rep-1", HLC: crdt.HLC{PhysicalMS: 2000}, WallTimeMS: 2000, Author: "alice",
+			TicketID: "APP-000002", OpType: crdt.OpTicketCreate,
+			Payload: crdt.Payload{Title: "Blocked", Priority: crdt.PriorityP2, State: crdt.StateOpen},
+		},
+		{
+			OpID: "op-3", ReplicaID: "rep-1", HLC: crdt.HLC{PhysicalMS: 3000}, WallTimeMS: 3000, Author: "alice",
+			TicketID: "APP-000001", OpType: crdt.OpLabelSet, CausalParent: new("op-1"),
+			Payload: crdt.Payload{LabelKey: "area", LabelValue: "storage"},
+		},
+		{
+			OpID: "op-4", ReplicaID: "rep-1", HLC: crdt.HLC{PhysicalMS: 4000}, WallTimeMS: 4000, Author: "alice",
+			Endpoints: [2]string{"APP-000001", "APP-000002"}, OpType: crdt.OpBlockingSet,
+			Payload: crdt.Payload{BlockingDirection: crdt.BlockingBBlockedByA},
+		},
+		{
+			OpID: "op-5", ReplicaID: "rep-1", HLC: crdt.HLC{PhysicalMS: 5000}, WallTimeMS: 5000, Author: "alice",
+			TicketID: "APP-000001", OpType: crdt.OpCommentAdd, CausalParent: new("op-1"),
+			Payload: crdt.Payload{CommentID: "APP-000001-c000001", CommentBody: "Looks solid"},
+		},
+	}
+	renamed := crdt.Operation{
+		OpID: "op-6", ReplicaID: "rep-1", HLC: crdt.HLC{PhysicalMS: 6000}, WallTimeMS: 6000, Author: "alice",
+		TicketID: "APP-000001", OpType: crdt.OpFieldUpdate, CausalParent: new("op-1"),
+		Payload: crdt.Payload{Field: crdt.FieldTitle, FieldValue: new("Final")},
+	}
+	claim := core.ClaimRecord{
+		TicketID:    "APP-000001",
+		TokenDigest: core.HashClaimToken("APP-000001", "token"),
+		ClaimAuthor: "alice",
+		ClaimedAtMS: 7000,
+	}
+
+	// observation is what one read of the open session returned.
+	type observation struct {
+		HLC       crdt.HLC
+		OpIDs     []string
+		Title     string
+		DraftHits []string
+		FinalHits []string
+		Labels    map[string]string
+		Blocks    []string
+		Comments  int
+		Open      core.StateTally
+		Claims    []core.ClaimRecord
+	}
+	observe := func(r core.ReadSession) (observation, error) {
+		got := observation{HLC: r.Metadata().HLC}
+		ops, opsErr := r.AllOperations()
+		for _, op := range ops {
+			got.OpIDs = append(got.OpIDs, op.OpID)
+		}
+		tickets, ticketsErr := r.GetTickets([]string{"APP-000001"})
+		got.Title = tickets["APP-000001"].Title
+		var draftErr, finalErr, claimsErr error
+		got.DraftHits, draftErr = searchTicketIDs(r, "Draft", false)
+		got.FinalHits, finalErr = searchTicketIDs(r, "Final", false)
+		labels, labelsErr := r.LoadLabels([]string{"APP-000001"})
+		got.Labels = labels["APP-000001"]
+		relationships, relationshipsErr := r.LoadRelationships([]string{"APP-000001"})
+		got.Blocks = relationships["APP-000001"].Blocks
+		comments, commentsErr := r.LoadComments([]string{"APP-000001"})
+		got.Comments = len(comments["APP-000001"])
+		tallies, talliesErr := r.ReadTallies()
+		got.Open = tallies.ByState[crdt.StateOpen]
+		got.Claims, claimsErr = r.ListClaims()
+		return got, errors.Join(opsErr, ticketsErr, draftErr, finalErr, labelsErr, relationshipsErr, commentsErr, talliesErr, claimsErr)
+	}
+
+	// When: one callback reads after creating tickets, and again after a rename and a claim
+	var afterCreate, afterRename observation
+	err := h.Writer.OpenWrite(t.Context(), core.DiscoveryOptions{ExplicitWorkspace: info.Path}, func(w core.WriteSession) error {
+		if err := w.AppendOperations(created, created[len(created)-1].HLC); err != nil {
+			return err
+		}
+		var err error
+		if afterCreate, err = observe(w); err != nil {
+			return err
+		}
+		if err := w.AppendOperations([]crdt.Operation{renamed}, renamed.HLC); err != nil {
+			return err
+		}
+		if err := w.PutClaim(claim); err != nil {
+			return err
+		}
+		afterRename, err = observe(w)
+		return err
+	})
+	// Then
+	if err != nil {
+		t.Fatalf("OpenWrite: %v", err)
+	}
+	wantAfterCreate := observation{
+		HLC:       crdt.HLC{PhysicalMS: 5000},
+		OpIDs:     []string{"op-1", "op-2", "op-3", "op-4", "op-5"},
+		Title:     "Draft",
+		DraftHits: []string{"APP-000001"},
+		Labels:    map[string]string{"area": "storage"},
+		Blocks:    []string{"APP-000002"},
+		Comments:  1,
+		Open:      core.StateTally{Tickets: 2, Comments: 1},
+	}
+	wantAfterRename := observation{
+		HLC:       crdt.HLC{PhysicalMS: 6000},
+		OpIDs:     []string{"op-1", "op-2", "op-3", "op-4", "op-5", "op-6"},
+		Title:     "Final",
+		FinalHits: []string{"APP-000001"},
+		Labels:    map[string]string{"area": "storage"},
+		Blocks:    []string{"APP-000002"},
+		Comments:  1,
+		Open:      core.StateTally{Tickets: 2, Comments: 1},
+		Claims:    []core.ClaimRecord{claim},
+	}
+	if diff := cmp.Diff(wantAfterCreate, afterCreate, cmpopts.EquateEmpty()); diff != "" {
+		t.Errorf("first read mismatch (-want +got):\n%s", diff)
+	}
+	if diff := cmp.Diff(wantAfterRename, afterRename, cmpopts.EquateEmpty()); diff != "" {
+		t.Errorf("second read mismatch (-want +got):\n%s", diff)
+	}
+}
+
+func testReplaceAllOperations(t *testing.T, h SplitHarness) {
 	// Given
 	projDir := h.MakeDir("proj")
 	info := initTestWorkspace(t, h, projDir, "APP", "rep-old")
@@ -835,7 +1394,7 @@ func testReplaceAllOperations(t *testing.T, h Harness) {
 		OpType:     crdt.OpTicketCreate,
 		Payload:    crdt.Payload{Title: "Legacy alpha", Priority: crdt.PriorityP2, State: crdt.StateOpen},
 	}
-	if err := h.Store.Write(t.Context(), info.Path, func(w core.WorkspaceWriter) error {
+	if err := h.Writer.OpenWrite(t.Context(), core.DiscoveryOptions{ExplicitWorkspace: info.Path}, func(w core.WriteSession) error {
 		return w.AppendOperations([]crdt.Operation{oldOp}, oldOp.HLC)
 	}); err != nil {
 		t.Fatalf("given Write: %v", err)
@@ -853,24 +1412,24 @@ func testReplaceAllOperations(t *testing.T, h Harness) {
 	}
 
 	// When
-	writeErr := h.Store.Write(t.Context(), info.Path, func(w core.WorkspaceWriter) error {
+	writeErr := h.Writer.OpenWrite(t.Context(), core.DiscoveryOptions{ExplicitWorkspace: info.Path}, func(w core.WriteSession) error {
 		return w.ReplaceAllOperations([]crdt.Operation{newOp}, "rep-new", newOp.HLC)
 	})
 	var gotMeta core.WorkspaceInfo
 	var gotOps []crdt.Operation
 	var oldHits, newHits []string
-	readErr := h.Store.Read(t.Context(), info.Path, func(r core.WorkspaceReader) error {
+	readErr := h.Reader.OpenRead(t.Context(), core.DiscoveryOptions{ExplicitWorkspace: info.Path}, func(r core.ReadSession) error {
 		gotMeta = r.Metadata()
 		var rErr error
 		gotOps, rErr = r.AllOperations()
 		if rErr != nil {
 			return rErr
 		}
-		oldHits, rErr = r.SearchTickets("Legacy", false)
+		oldHits, rErr = searchTicketIDs(r, "Legacy", false)
 		if rErr != nil {
 			return rErr
 		}
-		newHits, rErr = r.SearchTickets("omega", false)
+		newHits, rErr = searchTicketIDs(r, "omega", false)
 		return rErr
 	})
 
@@ -898,7 +1457,7 @@ func testReplaceAllOperations(t *testing.T, h Harness) {
 	}
 }
 
-func testReplaceAllOperationsEmpty(t *testing.T, h Harness) {
+func testReplaceAllOperationsEmpty(t *testing.T, h SplitHarness) {
 	// Given
 	projDir := h.MakeDir("proj")
 	info := initTestWorkspace(t, h, projDir, "APP", "rep-1")
@@ -912,27 +1471,27 @@ func testReplaceAllOperationsEmpty(t *testing.T, h Harness) {
 		OpType:     crdt.OpTicketCreate,
 		Payload:    crdt.Payload{Title: "Will disappear", Priority: crdt.PriorityP2, State: crdt.StateOpen},
 	}
-	if err := h.Store.Write(t.Context(), info.Path, func(w core.WorkspaceWriter) error {
+	if err := h.Writer.OpenWrite(t.Context(), core.DiscoveryOptions{ExplicitWorkspace: info.Path}, func(w core.WriteSession) error {
 		return w.AppendOperations([]crdt.Operation{op1}, op1.HLC)
 	}); err != nil {
 		t.Fatalf("given Write: %v", err)
 	}
 
 	// When
-	writeErr := h.Store.Write(t.Context(), info.Path, func(w core.WorkspaceWriter) error {
+	writeErr := h.Writer.OpenWrite(t.Context(), core.DiscoveryOptions{ExplicitWorkspace: info.Path}, func(w core.WriteSession) error {
 		return w.ReplaceAllOperations(nil, "rep-empty", crdt.HLC{})
 	})
 	var gotMeta core.WorkspaceInfo
 	var gotOps []crdt.Operation
 	var hits []string
-	readErr := h.Store.Read(t.Context(), info.Path, func(r core.WorkspaceReader) error {
+	readErr := h.Reader.OpenRead(t.Context(), core.DiscoveryOptions{ExplicitWorkspace: info.Path}, func(r core.ReadSession) error {
 		gotMeta = r.Metadata()
 		var rErr error
 		gotOps, rErr = r.AllOperations()
 		if rErr != nil {
 			return rErr
 		}
-		hits, rErr = r.SearchTickets("disappear", false)
+		hits, rErr = searchTicketIDs(r, "disappear", false)
 		return rErr
 	})
 
@@ -948,7 +1507,59 @@ func testReplaceAllOperationsEmpty(t *testing.T, h Harness) {
 	}
 }
 
-func testWriteRollbackOnError(t *testing.T, h Harness) {
+func testReplaceAllRepeatedOpID(t *testing.T, h SplitHarness) {
+	// Given: one stored operation, and a replacement log whose two operations have the same op_id
+	projDir := h.MakeDir("proj")
+	info := initTestWorkspace(t, h, projDir, "APP", "rep-1")
+	stored := crdt.Operation{
+		OpID:       "op-1",
+		ReplicaID:  "rep-1",
+		HLC:        crdt.HLC{PhysicalMS: 1000},
+		WallTimeMS: 1000,
+		Author:     "alice",
+		TicketID:   "APP-000001",
+		OpType:     crdt.OpTicketCreate,
+		Payload:    crdt.Payload{Title: "Stored", Priority: crdt.PriorityP2, State: crdt.StateOpen},
+	}
+	opts := core.DiscoveryOptions{ExplicitWorkspace: info.Path}
+	if err := h.Writer.OpenWrite(t.Context(), opts, func(w core.WriteSession) error {
+		return w.AppendOperations([]crdt.Operation{stored}, stored.HLC)
+	}); err != nil {
+		t.Fatalf("given stored operation: %v", err)
+	}
+	first := stored
+	first.OpID = "op-2"
+	first.TicketID = "APP-000002"
+	second := first
+	second.TicketID = "APP-000003"
+
+	// When
+	writeErr := h.Writer.OpenWrite(t.Context(), opts, func(w core.WriteSession) error {
+		return w.ReplaceAllOperations([]crdt.Operation{first, second}, "rep-2", crdt.HLC{PhysicalMS: 2000})
+	})
+	var gotInfo core.WorkspaceInfo
+	var gotOps []crdt.Operation
+	readErr := h.Reader.OpenRead(t.Context(), opts, func(r core.ReadSession) error {
+		gotInfo = r.Metadata()
+		var err error
+		gotOps, err = r.AllOperations()
+		return err
+	})
+
+	// Then
+	requireStorageFailureKind(t, writeErr, core.StorageIOError)
+	if readErr != nil {
+		t.Fatalf("OpenRead: %v", readErr)
+	}
+	if gotInfo.ReplicaID != "rep-1" || gotInfo.HLC != stored.HLC {
+		t.Errorf("expected replica rep-1 at HLC %+v, got %+v", stored.HLC, gotInfo)
+	}
+	if diff := cmp.Diff([]crdt.Operation{stored}, gotOps, cmpopts.EquateEmpty()); diff != "" {
+		t.Errorf("operations mismatch (-want +got):\n%s", diff)
+	}
+}
+
+func testWriteRollbackOnError(t *testing.T, h SplitHarness) {
 	// Given
 	projDir := h.MakeDir("proj")
 	info := initTestWorkspace(t, h, projDir, "APP", "rep-1")
@@ -968,7 +1579,7 @@ func testWriteRollbackOnError(t *testing.T, h Harness) {
 		ClaimAuthor: "alice",
 		ClaimedAtMS: 1000,
 	}
-	if err := h.Store.Write(t.Context(), info.Path, func(w core.WorkspaceWriter) error {
+	if err := h.Writer.OpenWrite(t.Context(), core.DiscoveryOptions{ExplicitWorkspace: info.Path}, func(w core.WriteSession) error {
 		if err := w.AppendOperations([]crdt.Operation{initialOp}, initialOp.HLC); err != nil {
 			return err
 		}
@@ -990,7 +1601,7 @@ func testWriteRollbackOnError(t *testing.T, h Harness) {
 	abortErr := core.NewError(core.CategoryClaimConflict, "aborted", "Aborted", "intentional rollback")
 
 	// When
-	writeErr := h.Store.Write(t.Context(), info.Path, func(w core.WorkspaceWriter) error {
+	writeErr := h.Writer.OpenWrite(t.Context(), core.DiscoveryOptions{ExplicitWorkspace: info.Path}, func(w core.WriteSession) error {
 		if err := w.AppendOperations([]crdt.Operation{abortedOp}, abortedOp.HLC); err != nil {
 			return err
 		}
@@ -1011,7 +1622,7 @@ func testWriteRollbackOnError(t *testing.T, h Harness) {
 	var gotOps []crdt.Operation
 	var gotClaims []core.ClaimRecord
 	var abortedHits []string
-	readErr := h.Store.Read(t.Context(), info.Path, func(r core.WorkspaceReader) error {
+	readErr := h.Reader.OpenRead(t.Context(), core.DiscoveryOptions{ExplicitWorkspace: info.Path}, func(r core.ReadSession) error {
 		gotMeta = r.Metadata()
 		var rErr error
 		gotOps, rErr = r.AllOperations()
@@ -1022,7 +1633,7 @@ func testWriteRollbackOnError(t *testing.T, h Harness) {
 		if rErr != nil {
 			return rErr
 		}
-		abortedHits, rErr = r.SearchTickets("Aborted", false)
+		abortedHits, rErr = searchTicketIDs(r, "Aborted", false)
 		return rErr
 	})
 
@@ -1047,28 +1658,28 @@ func testWriteRollbackOnError(t *testing.T, h Harness) {
 	}
 }
 
-func testReadMissingWorkspace(t *testing.T, h Harness) {
+func testReadMissingWorkspace(t *testing.T, h SplitHarness) {
 	// Given
 	missingPath := filepath.Join(h.RootDir, "missing", ".np")
 
 	// When
-	err := h.Store.Read(t.Context(), missingPath, func(core.WorkspaceReader) error { return nil })
+	err := h.Reader.OpenRead(t.Context(), core.DiscoveryOptions{ExplicitWorkspace: missingPath}, func(core.ReadSession) error { return nil })
 
 	// Then
-	se, ok := errors.AsType[*core.StorageError](err)
-	if !ok || se.Kind != core.StorageIOError {
-		t.Fatalf("expected StorageIOError, got %v", err)
+	ce, ok := errors.AsType[*core.Error](err)
+	if !ok || ce.Category != core.CategoryNotFound {
+		t.Fatalf("expected CategoryNotFound, got %v", err)
 	}
 }
 
-func testReadCallbackCoreError(t *testing.T, h Harness) {
+func testReadCallbackCoreError(t *testing.T, h SplitHarness) {
 	// Given
 	projDir := h.MakeDir("proj")
 	info := initTestWorkspace(t, h, projDir, "APP", "rep-1")
 	wantErr := core.NewError(core.CategoryNotFound, "ticket_not_found", "Not found", "missing")
 
 	// When
-	err := h.Store.Read(t.Context(), info.Path, func(core.WorkspaceReader) error {
+	err := h.Reader.OpenRead(t.Context(), core.DiscoveryOptions{ExplicitWorkspace: info.Path}, func(core.ReadSession) error {
 		return wantErr
 	})
 
@@ -1078,7 +1689,7 @@ func testReadCallbackCoreError(t *testing.T, h Harness) {
 	}
 }
 
-func testClaimsPutAndListSorted(t *testing.T, h Harness) {
+func testClaimsPutAndListSorted(t *testing.T, h SplitHarness) {
 	// Given
 	projDir := h.MakeDir("proj")
 	info := initTestWorkspace(t, h, projDir, "APP", "rep-1")
@@ -1102,7 +1713,7 @@ func testClaimsPutAndListSorted(t *testing.T, h Harness) {
 	}
 
 	// When
-	writeErr := h.Store.Write(t.Context(), info.Path, func(w core.WorkspaceWriter) error {
+	writeErr := h.Writer.OpenWrite(t.Context(), core.DiscoveryOptions{ExplicitWorkspace: info.Path}, func(w core.WriteSession) error {
 		if err := w.PutClaim(claimZ); err != nil {
 			return err
 		}
@@ -1112,7 +1723,7 @@ func testClaimsPutAndListSorted(t *testing.T, h Harness) {
 		return w.PutClaim(claimM)
 	})
 	var got []core.ClaimRecord
-	readErr := h.Store.Read(t.Context(), info.Path, func(r core.WorkspaceReader) error {
+	readErr := h.Reader.OpenRead(t.Context(), core.DiscoveryOptions{ExplicitWorkspace: info.Path}, func(r core.ReadSession) error {
 		var rErr error
 		got, rErr = r.ListClaims()
 		return rErr
@@ -1128,7 +1739,7 @@ func testClaimsPutAndListSorted(t *testing.T, h Harness) {
 	}
 }
 
-func testClaimsUpsert(t *testing.T, h Harness) {
+func testClaimsUpsert(t *testing.T, h SplitHarness) {
 	// Given
 	projDir := h.MakeDir("proj")
 	info := initTestWorkspace(t, h, projDir, "APP", "rep-1")
@@ -1138,7 +1749,7 @@ func testClaimsUpsert(t *testing.T, h Harness) {
 		ClaimAuthor: "alice",
 		ClaimedAtMS: 1000,
 	}
-	if err := h.Store.Write(t.Context(), info.Path, func(w core.WorkspaceWriter) error {
+	if err := h.Writer.OpenWrite(t.Context(), core.DiscoveryOptions{ExplicitWorkspace: info.Path}, func(w core.WriteSession) error {
 		return w.PutClaim(first)
 	}); err != nil {
 		t.Fatalf("given PutClaim: %v", err)
@@ -1151,11 +1762,11 @@ func testClaimsUpsert(t *testing.T, h Harness) {
 	}
 
 	// When
-	writeErr := h.Store.Write(t.Context(), info.Path, func(w core.WorkspaceWriter) error {
+	writeErr := h.Writer.OpenWrite(t.Context(), core.DiscoveryOptions{ExplicitWorkspace: info.Path}, func(w core.WriteSession) error {
 		return w.PutClaim(replacement)
 	})
 	var got []core.ClaimRecord
-	readErr := h.Store.Read(t.Context(), info.Path, func(r core.WorkspaceReader) error {
+	readErr := h.Reader.OpenRead(t.Context(), core.DiscoveryOptions{ExplicitWorkspace: info.Path}, func(r core.ReadSession) error {
 		var rErr error
 		got, rErr = r.ListClaims()
 		return rErr
@@ -1170,7 +1781,7 @@ func testClaimsUpsert(t *testing.T, h Harness) {
 	}
 }
 
-func testClaimsDeleteExisting(t *testing.T, h Harness) {
+func testClaimsDeleteExisting(t *testing.T, h SplitHarness) {
 	// Given
 	projDir := h.MakeDir("proj")
 	info := initTestWorkspace(t, h, projDir, "APP", "rep-1")
@@ -1186,7 +1797,7 @@ func testClaimsDeleteExisting(t *testing.T, h Harness) {
 		ClaimAuthor: "bob",
 		ClaimedAtMS: 2000,
 	}
-	if err := h.Store.Write(t.Context(), info.Path, func(w core.WorkspaceWriter) error {
+	if err := h.Writer.OpenWrite(t.Context(), core.DiscoveryOptions{ExplicitWorkspace: info.Path}, func(w core.WriteSession) error {
 		if err := w.PutClaim(claim1); err != nil {
 			return err
 		}
@@ -1196,11 +1807,11 @@ func testClaimsDeleteExisting(t *testing.T, h Harness) {
 	}
 
 	// When
-	writeErr := h.Store.Write(t.Context(), info.Path, func(w core.WorkspaceWriter) error {
+	writeErr := h.Writer.OpenWrite(t.Context(), core.DiscoveryOptions{ExplicitWorkspace: info.Path}, func(w core.WriteSession) error {
 		return w.DeleteClaim("APP-000001")
 	})
 	var got []core.ClaimRecord
-	readErr := h.Store.Read(t.Context(), info.Path, func(r core.WorkspaceReader) error {
+	readErr := h.Reader.OpenRead(t.Context(), core.DiscoveryOptions{ExplicitWorkspace: info.Path}, func(r core.ReadSession) error {
 		var rErr error
 		got, rErr = r.ListClaims()
 		return rErr
@@ -1215,17 +1826,17 @@ func testClaimsDeleteExisting(t *testing.T, h Harness) {
 	}
 }
 
-func testClaimsDeleteAbsent(t *testing.T, h Harness) {
+func testClaimsDeleteAbsent(t *testing.T, h SplitHarness) {
 	// Given
 	projDir := h.MakeDir("proj")
 	info := initTestWorkspace(t, h, projDir, "APP", "rep-1")
 
 	// When
-	writeErr := h.Store.Write(t.Context(), info.Path, func(w core.WorkspaceWriter) error {
+	writeErr := h.Writer.OpenWrite(t.Context(), core.DiscoveryOptions{ExplicitWorkspace: info.Path}, func(w core.WriteSession) error {
 		return w.DeleteClaim("APP-999999")
 	})
 	var got []core.ClaimRecord
-	readErr := h.Store.Read(t.Context(), info.Path, func(r core.WorkspaceReader) error {
+	readErr := h.Reader.OpenRead(t.Context(), core.DiscoveryOptions{ExplicitWorkspace: info.Path}, func(r core.ReadSession) error {
 		var rErr error
 		got, rErr = r.ListClaims()
 		return rErr
@@ -1240,11 +1851,11 @@ func testClaimsDeleteAbsent(t *testing.T, h Harness) {
 	}
 }
 
-func testClaimsClearAll(t *testing.T, h Harness) {
+func testClaimsClearAll(t *testing.T, h SplitHarness) {
 	// Given
 	projDir := h.MakeDir("proj")
 	info := initTestWorkspace(t, h, projDir, "APP", "rep-1")
-	if err := h.Store.Write(t.Context(), info.Path, func(w core.WorkspaceWriter) error {
+	if err := h.Writer.OpenWrite(t.Context(), core.DiscoveryOptions{ExplicitWorkspace: info.Path}, func(w core.WriteSession) error {
 		if err := w.PutClaim(core.ClaimRecord{
 			TicketID:    "APP-000001",
 			TokenDigest: core.HashClaimToken("APP-000001", "tok-1"),
@@ -1264,11 +1875,11 @@ func testClaimsClearAll(t *testing.T, h Harness) {
 	}
 
 	// When
-	writeErr := h.Store.Write(t.Context(), info.Path, func(w core.WorkspaceWriter) error {
+	writeErr := h.Writer.OpenWrite(t.Context(), core.DiscoveryOptions{ExplicitWorkspace: info.Path}, func(w core.WriteSession) error {
 		return w.ClearAllClaims()
 	})
 	var got []core.ClaimRecord
-	readErr := h.Store.Read(t.Context(), info.Path, func(r core.WorkspaceReader) error {
+	readErr := h.Reader.OpenRead(t.Context(), core.DiscoveryOptions{ExplicitWorkspace: info.Path}, func(r core.ReadSession) error {
 		var rErr error
 		got, rErr = r.ListClaims()
 		return rErr
@@ -1283,7 +1894,7 @@ func testClaimsClearAll(t *testing.T, h Harness) {
 	}
 }
 
-func testResetWorkspace(t *testing.T, h Harness) {
+func testResetWorkspace(t *testing.T, h SplitHarness) {
 	// Given
 	projDir := h.MakeDir("proj")
 	info := initTestWorkspace(t, h, projDir, "APP", "rep-before")
@@ -1297,7 +1908,7 @@ func testResetWorkspace(t *testing.T, h Harness) {
 		OpType:     crdt.OpTicketCreate,
 		Payload:    crdt.Payload{Title: "Ephemeral needle", Priority: crdt.PriorityP2, State: crdt.StateOpen},
 	}
-	if err := h.Store.Write(t.Context(), info.Path, func(w core.WorkspaceWriter) error {
+	if err := h.Writer.OpenWrite(t.Context(), core.DiscoveryOptions{ExplicitWorkspace: info.Path}, func(w core.WriteSession) error {
 		if err := w.AppendOperations([]crdt.Operation{op}, op.HLC); err != nil {
 			return err
 		}
@@ -1312,14 +1923,14 @@ func testResetWorkspace(t *testing.T, h Harness) {
 	}
 
 	// When
-	resetInfo, resetErr := h.Store.ResetWorkspace(t.Context(), info.Path, "rep-after", randomSalt(t))
+	resetInfo, resetErr := h.Manager.Reset(t.Context(), core.DiscoveryOptions{ExplicitWorkspace: info.Path}, "rep-after", randomSalt(t))
 	var gotMeta core.WorkspaceInfo
 	var gotOps []crdt.Operation
 	var gotClaims []core.ClaimRecord
 	var gotHits []string
 	var readErr error
 	if resetErr == nil {
-		readErr = h.Store.Read(t.Context(), info.Path, func(r core.WorkspaceReader) error {
+		readErr = h.Reader.OpenRead(t.Context(), core.DiscoveryOptions{ExplicitWorkspace: info.Path}, func(r core.ReadSession) error {
 			gotMeta = r.Metadata()
 			var rErr error
 			gotOps, rErr = r.AllOperations()
@@ -1330,7 +1941,7 @@ func testResetWorkspace(t *testing.T, h Harness) {
 			if rErr != nil {
 				return rErr
 			}
-			gotHits, rErr = r.SearchTickets("needle", true)
+			gotHits, rErr = searchTicketIDs(r, "needle", true)
 			return rErr
 		})
 	}
@@ -1356,21 +1967,21 @@ func testResetWorkspace(t *testing.T, h Harness) {
 	}
 }
 
-func testResetMissingWorkspace(t *testing.T, h Harness) {
+func testResetMissingWorkspace(t *testing.T, h SplitHarness) {
 	// Given
 	missingPath := filepath.Join(h.RootDir, "missing", ".np")
 
 	// When
-	_, err := h.Store.ResetWorkspace(t.Context(), missingPath, "rep-2", randomSalt(t))
+	_, err := h.Manager.Reset(t.Context(), core.DiscoveryOptions{ExplicitWorkspace: missingPath}, "rep-2", randomSalt(t))
 
 	// Then
-	se, ok := errors.AsType[*core.StorageError](err)
-	if !ok || se.Kind != core.StorageIOError {
-		t.Fatalf("expected StorageIOError, got %v", err)
+	ce, ok := errors.AsType[*core.Error](err)
+	if !ok || ce.Category != core.CategoryNotFound {
+		t.Fatalf("expected CategoryNotFound, got %v", err)
 	}
 }
 
-func testSearchTicketsAllFields(t *testing.T, h Harness) {
+func testSearchTicketsAllFields(t *testing.T, h SplitHarness) {
 	// Given
 	projDir := h.MakeDir("proj")
 	info := initTestWorkspace(t, h, projDir, "APP", "rep-1")
@@ -1416,7 +2027,7 @@ func testSearchTicketsAllFields(t *testing.T, h Harness) {
 			Payload:    crdt.Payload{Title: "Plain", Priority: crdt.PriorityP2, State: crdt.StateOpen},
 		},
 	}
-	if err := h.Store.Write(t.Context(), info.Path, func(w core.WorkspaceWriter) error {
+	if err := h.Writer.OpenWrite(t.Context(), core.DiscoveryOptions{ExplicitWorkspace: info.Path}, func(w core.WriteSession) error {
 		return w.AppendOperations(ops, ops[len(ops)-1].HLC)
 	}); err != nil {
 		t.Fatalf("given Write: %v", err)
@@ -1424,21 +2035,21 @@ func testSearchTicketsAllFields(t *testing.T, h Harness) {
 
 	// When
 	var byTitle, byDesc, byAC, byAuthor []string
-	err := h.Store.Read(t.Context(), info.Path, func(r core.WorkspaceReader) error {
+	err := h.Reader.OpenRead(t.Context(), core.DiscoveryOptions{ExplicitWorkspace: info.Path}, func(r core.ReadSession) error {
 		var rErr error
-		byTitle, rErr = r.SearchTickets("QUARTZ", false)
+		byTitle, rErr = searchTicketIDs(r, "QUARTZ", false)
 		if rErr != nil {
 			return rErr
 		}
-		byDesc, rErr = r.SearchTickets("obsidian", false)
+		byDesc, rErr = searchTicketIDs(r, "obsidian", false)
 		if rErr != nil {
 			return rErr
 		}
-		byAC, rErr = r.SearchTickets("BASALT", false)
+		byAC, rErr = searchTicketIDs(r, "BASALT", false)
 		if rErr != nil {
 			return rErr
 		}
-		byAuthor, rErr = r.SearchTickets("GRANITEAUTHOR", false)
+		byAuthor, rErr = searchTicketIDs(r, "GRANITEAUTHOR", false)
 		return rErr
 	})
 	// Then
@@ -1459,7 +2070,7 @@ func testSearchTicketsAllFields(t *testing.T, h Harness) {
 	}
 }
 
-func testSearchTicketsExcludeComments(t *testing.T, h Harness) {
+func testSearchTicketsExcludeComments(t *testing.T, h SplitHarness) {
 	// Given
 	projDir := h.MakeDir("proj")
 	info := initTestWorkspace(t, h, projDir, "APP", "rep-1")
@@ -1486,7 +2097,7 @@ func testSearchTicketsExcludeComments(t *testing.T, h Harness) {
 			Payload:      crdt.Payload{CommentID: "APP-000001-c000001", CommentBody: "Sapphire comment"},
 		},
 	}
-	if err := h.Store.Write(t.Context(), info.Path, func(w core.WorkspaceWriter) error {
+	if err := h.Writer.OpenWrite(t.Context(), core.DiscoveryOptions{ExplicitWorkspace: info.Path}, func(w core.WriteSession) error {
 		return w.AppendOperations(ops, ops[len(ops)-1].HLC)
 	}); err != nil {
 		t.Fatalf("given Write: %v", err)
@@ -1494,9 +2105,9 @@ func testSearchTicketsExcludeComments(t *testing.T, h Harness) {
 
 	// When
 	var hits []string
-	err := h.Store.Read(t.Context(), info.Path, func(r core.WorkspaceReader) error {
+	err := h.Reader.OpenRead(t.Context(), core.DiscoveryOptions{ExplicitWorkspace: info.Path}, func(r core.ReadSession) error {
 		var rErr error
-		hits, rErr = r.SearchTickets("Sapphire", false)
+		hits, rErr = searchTicketIDs(r, "Sapphire", false)
 		return rErr
 	})
 	// Then
@@ -1508,7 +2119,7 @@ func testSearchTicketsExcludeComments(t *testing.T, h Harness) {
 	}
 }
 
-func testSearchTicketsIncludeComments(t *testing.T, h Harness) {
+func testSearchTicketsIncludeComments(t *testing.T, h SplitHarness) {
 	// Given
 	projDir := h.MakeDir("proj")
 	info := initTestWorkspace(t, h, projDir, "APP", "rep-1")
@@ -1556,7 +2167,7 @@ func testSearchTicketsIncludeComments(t *testing.T, h Harness) {
 			Payload:      crdt.Payload{CommentID: "APP-000002-c000001", CommentBody: "Plain body"},
 		},
 	}
-	if err := h.Store.Write(t.Context(), info.Path, func(w core.WorkspaceWriter) error {
+	if err := h.Writer.OpenWrite(t.Context(), core.DiscoveryOptions{ExplicitWorkspace: info.Path}, func(w core.WriteSession) error {
 		return w.AppendOperations(ops, ops[len(ops)-1].HLC)
 	}); err != nil {
 		t.Fatalf("given Write: %v", err)
@@ -1564,13 +2175,13 @@ func testSearchTicketsIncludeComments(t *testing.T, h Harness) {
 
 	// When
 	var byBody, byCommentAuthor []string
-	err := h.Store.Read(t.Context(), info.Path, func(r core.WorkspaceReader) error {
+	err := h.Reader.OpenRead(t.Context(), core.DiscoveryOptions{ExplicitWorkspace: info.Path}, func(r core.ReadSession) error {
 		var rErr error
-		byBody, rErr = r.SearchTickets("Sapphire", true)
+		byBody, rErr = searchTicketIDs(r, "Sapphire", true)
 		if rErr != nil {
 			return rErr
 		}
-		byCommentAuthor, rErr = r.SearchTickets("emeraldauthor", true)
+		byCommentAuthor, rErr = searchTicketIDs(r, "emeraldauthor", true)
 		return rErr
 	})
 	// Then
@@ -1585,7 +2196,7 @@ func testSearchTicketsIncludeComments(t *testing.T, h Harness) {
 	}
 }
 
-func testSearchTicketsMultiWord(t *testing.T, h Harness) {
+func testSearchTicketsMultiWord(t *testing.T, h SplitHarness) {
 	// Given
 	projDir := h.MakeDir("proj")
 	info := initTestWorkspace(t, h, projDir, "APP", "rep-1")
@@ -1621,7 +2232,7 @@ func testSearchTicketsMultiWord(t *testing.T, h Harness) {
 			Payload:    crdt.Payload{Title: "alpha alone", Priority: crdt.PriorityP2, State: crdt.StateOpen},
 		},
 	}
-	if err := h.Store.Write(t.Context(), info.Path, func(w core.WorkspaceWriter) error {
+	if err := h.Writer.OpenWrite(t.Context(), core.DiscoveryOptions{ExplicitWorkspace: info.Path}, func(w core.WriteSession) error {
 		return w.AppendOperations(ops, ops[len(ops)-1].HLC)
 	}); err != nil {
 		t.Fatalf("given Write: %v", err)
@@ -1629,9 +2240,9 @@ func testSearchTicketsMultiWord(t *testing.T, h Harness) {
 
 	// When
 	var hits []string
-	err := h.Store.Read(t.Context(), info.Path, func(r core.WorkspaceReader) error {
+	err := h.Reader.OpenRead(t.Context(), core.DiscoveryOptions{ExplicitWorkspace: info.Path}, func(r core.ReadSession) error {
 		var rErr error
-		hits, rErr = r.SearchTickets("alpha beta", false)
+		hits, rErr = searchTicketIDs(r, "alpha beta", false)
 		return rErr
 	})
 	// Then
@@ -1643,7 +2254,7 @@ func testSearchTicketsMultiWord(t *testing.T, h Harness) {
 	}
 }
 
-func testSearchTicketsMultiWordMissingTerm(t *testing.T, h Harness) {
+func testSearchTicketsMultiWordMissingTerm(t *testing.T, h SplitHarness) {
 	// Given
 	projDir := h.MakeDir("proj")
 	info := initTestWorkspace(t, h, projDir, "APP", "rep-1")
@@ -1657,7 +2268,7 @@ func testSearchTicketsMultiWordMissingTerm(t *testing.T, h Harness) {
 		OpType:     crdt.OpTicketCreate,
 		Payload:    crdt.Payload{Title: "alpha beta", Priority: crdt.PriorityP2, State: crdt.StateOpen},
 	}
-	if err := h.Store.Write(t.Context(), info.Path, func(w core.WorkspaceWriter) error {
+	if err := h.Writer.OpenWrite(t.Context(), core.DiscoveryOptions{ExplicitWorkspace: info.Path}, func(w core.WriteSession) error {
 		return w.AppendOperations([]crdt.Operation{op}, op.HLC)
 	}); err != nil {
 		t.Fatalf("given Write: %v", err)
@@ -1665,9 +2276,9 @@ func testSearchTicketsMultiWordMissingTerm(t *testing.T, h Harness) {
 
 	// When
 	var hits []string
-	err := h.Store.Read(t.Context(), info.Path, func(r core.WorkspaceReader) error {
+	err := h.Reader.OpenRead(t.Context(), core.DiscoveryOptions{ExplicitWorkspace: info.Path}, func(r core.ReadSession) error {
 		var rErr error
-		hits, rErr = r.SearchTickets("alpha gamma", false)
+		hits, rErr = searchTicketIDs(r, "alpha gamma", false)
 		return rErr
 	})
 	// Then
@@ -1679,7 +2290,7 @@ func testSearchTicketsMultiWordMissingTerm(t *testing.T, h Harness) {
 	}
 }
 
-func testSearchTicketsHyphenatedPhrase(t *testing.T, h Harness) {
+func testSearchTicketsHyphenatedPhrase(t *testing.T, h SplitHarness) {
 	// Given: multi-token punctuation-joined query "alpha-beta" must match adjacent tokens
 	// in the same field (including at the end of the field), not separated or cross-field tokens.
 	projDir := h.MakeDir("proj")
@@ -1726,7 +2337,7 @@ func testSearchTicketsHyphenatedPhrase(t *testing.T, h Harness) {
 			Payload:    crdt.Payload{Title: "alpha", Description: "beta", Priority: crdt.PriorityP2, State: crdt.StateOpen},
 		},
 	}
-	if err := h.Store.Write(t.Context(), info.Path, func(w core.WorkspaceWriter) error {
+	if err := h.Writer.OpenWrite(t.Context(), core.DiscoveryOptions{ExplicitWorkspace: info.Path}, func(w core.WriteSession) error {
 		return w.AppendOperations(ops, ops[len(ops)-1].HLC)
 	}); err != nil {
 		t.Fatalf("given Write: %v", err)
@@ -1734,9 +2345,9 @@ func testSearchTicketsHyphenatedPhrase(t *testing.T, h Harness) {
 
 	// When
 	var hits []string
-	err := h.Store.Read(t.Context(), info.Path, func(r core.WorkspaceReader) error {
+	err := h.Reader.OpenRead(t.Context(), core.DiscoveryOptions{ExplicitWorkspace: info.Path}, func(r core.ReadSession) error {
 		var rErr error
-		hits, rErr = r.SearchTickets("alpha-beta", false)
+		hits, rErr = searchTicketIDs(r, "alpha-beta", false)
 		return rErr
 	})
 	// Then
@@ -1748,7 +2359,7 @@ func testSearchTicketsHyphenatedPhrase(t *testing.T, h Harness) {
 	}
 }
 
-func testSearchTicketsNoPartialWordMatch(t *testing.T, h Harness) {
+func testSearchTicketsNoPartialWordMatch(t *testing.T, h SplitHarness) {
 	// Given
 	projDir := h.MakeDir("proj")
 	info := initTestWorkspace(t, h, projDir, "APP", "rep-1")
@@ -1762,7 +2373,7 @@ func testSearchTicketsNoPartialWordMatch(t *testing.T, h Harness) {
 		OpType:     crdt.OpTicketCreate,
 		Payload:    crdt.Payload{Title: "alphabet", Priority: crdt.PriorityP2, State: crdt.StateOpen},
 	}
-	if err := h.Store.Write(t.Context(), info.Path, func(w core.WorkspaceWriter) error {
+	if err := h.Writer.OpenWrite(t.Context(), core.DiscoveryOptions{ExplicitWorkspace: info.Path}, func(w core.WriteSession) error {
 		return w.AppendOperations([]crdt.Operation{op}, op.HLC)
 	}); err != nil {
 		t.Fatalf("given Write: %v", err)
@@ -1770,9 +2381,9 @@ func testSearchTicketsNoPartialWordMatch(t *testing.T, h Harness) {
 
 	// When
 	var hits []string
-	err := h.Store.Read(t.Context(), info.Path, func(r core.WorkspaceReader) error {
+	err := h.Reader.OpenRead(t.Context(), core.DiscoveryOptions{ExplicitWorkspace: info.Path}, func(r core.ReadSession) error {
 		var rErr error
-		hits, rErr = r.SearchTickets("phab", false)
+		hits, rErr = searchTicketIDs(r, "phab", false)
 		return rErr
 	})
 	// Then
@@ -1784,7 +2395,7 @@ func testSearchTicketsNoPartialWordMatch(t *testing.T, h Harness) {
 	}
 }
 
-func testSearchTicketsDeletedExcluded(t *testing.T, h Harness) {
+func testSearchTicketsDeletedExcluded(t *testing.T, h SplitHarness) {
 	// Given
 	projDir := h.MakeDir("proj")
 	info := initTestWorkspace(t, h, projDir, "APP", "rep-1")
@@ -1821,7 +2432,7 @@ func testSearchTicketsDeletedExcluded(t *testing.T, h Harness) {
 			CausalParent: new("op-1"),
 		},
 	}
-	if err := h.Store.Write(t.Context(), info.Path, func(w core.WorkspaceWriter) error {
+	if err := h.Writer.OpenWrite(t.Context(), core.DiscoveryOptions{ExplicitWorkspace: info.Path}, func(w core.WriteSession) error {
 		return w.AppendOperations(ops, ops[len(ops)-1].HLC)
 	}); err != nil {
 		t.Fatalf("given Write: %v", err)
@@ -1829,9 +2440,9 @@ func testSearchTicketsDeletedExcluded(t *testing.T, h Harness) {
 
 	// When
 	var hits []string
-	err := h.Store.Read(t.Context(), info.Path, func(r core.WorkspaceReader) error {
+	err := h.Reader.OpenRead(t.Context(), core.DiscoveryOptions{ExplicitWorkspace: info.Path}, func(r core.ReadSession) error {
 		var rErr error
-		hits, rErr = r.SearchTickets("cobalt", true)
+		hits, rErr = searchTicketIDs(r, "cobalt", true)
 		return rErr
 	})
 	// Then
@@ -1843,7 +2454,7 @@ func testSearchTicketsDeletedExcluded(t *testing.T, h Harness) {
 	}
 }
 
-func testSearchTicketsUpdatedTitle(t *testing.T, h Harness) {
+func testSearchTicketsUpdatedTitle(t *testing.T, h SplitHarness) {
 	// Given
 	projDir := h.MakeDir("proj")
 	info := initTestWorkspace(t, h, projDir, "APP", "rep-1")
@@ -1870,7 +2481,7 @@ func testSearchTicketsUpdatedTitle(t *testing.T, h Harness) {
 			Payload:      crdt.Payload{Field: crdt.FieldTitle, FieldValue: new("Newword title")},
 		},
 	}
-	if err := h.Store.Write(t.Context(), info.Path, func(w core.WorkspaceWriter) error {
+	if err := h.Writer.OpenWrite(t.Context(), core.DiscoveryOptions{ExplicitWorkspace: info.Path}, func(w core.WriteSession) error {
 		return w.AppendOperations(ops, ops[len(ops)-1].HLC)
 	}); err != nil {
 		t.Fatalf("given Write: %v", err)
@@ -1878,13 +2489,13 @@ func testSearchTicketsUpdatedTitle(t *testing.T, h Harness) {
 
 	// When
 	var oldHits, newHits []string
-	err := h.Store.Read(t.Context(), info.Path, func(r core.WorkspaceReader) error {
+	err := h.Reader.OpenRead(t.Context(), core.DiscoveryOptions{ExplicitWorkspace: info.Path}, func(r core.ReadSession) error {
 		var rErr error
-		oldHits, rErr = r.SearchTickets("Oldword", false)
+		oldHits, rErr = searchTicketIDs(r, "Oldword", false)
 		if rErr != nil {
 			return rErr
 		}
-		newHits, rErr = r.SearchTickets("Newword", false)
+		newHits, rErr = searchTicketIDs(r, "Newword", false)
 		return rErr
 	})
 	// Then
@@ -1899,7 +2510,7 @@ func testSearchTicketsUpdatedTitle(t *testing.T, h Harness) {
 	}
 }
 
-func testSearchTicketsWhitespaceOnly(t *testing.T, h Harness) {
+func testSearchTicketsWhitespaceOnly(t *testing.T, h SplitHarness) {
 	// Given
 	projDir := h.MakeDir("proj")
 	info := initTestWorkspace(t, h, projDir, "APP", "rep-1")
@@ -1913,7 +2524,7 @@ func testSearchTicketsWhitespaceOnly(t *testing.T, h Harness) {
 		OpType:     crdt.OpTicketCreate,
 		Payload:    crdt.Payload{Title: "Has   spaces", Priority: crdt.PriorityP2, State: crdt.StateOpen},
 	}
-	if err := h.Store.Write(t.Context(), info.Path, func(w core.WorkspaceWriter) error {
+	if err := h.Writer.OpenWrite(t.Context(), core.DiscoveryOptions{ExplicitWorkspace: info.Path}, func(w core.WriteSession) error {
 		return w.AppendOperations([]crdt.Operation{op}, op.HLC)
 	}); err != nil {
 		t.Fatalf("given Write: %v", err)
@@ -1921,13 +2532,13 @@ func testSearchTicketsWhitespaceOnly(t *testing.T, h Harness) {
 
 	// When
 	var emptyHits, spaceHits []string
-	err := h.Store.Read(t.Context(), info.Path, func(r core.WorkspaceReader) error {
+	err := h.Reader.OpenRead(t.Context(), core.DiscoveryOptions{ExplicitWorkspace: info.Path}, func(r core.ReadSession) error {
 		var rErr error
-		emptyHits, rErr = r.SearchTickets("", true)
+		emptyHits, rErr = searchTicketIDs(r, "", true)
 		if rErr != nil {
 			return rErr
 		}
-		spaceHits, rErr = r.SearchTickets("   ", true)
+		spaceHits, rErr = searchTicketIDs(r, "   ", true)
 		return rErr
 	})
 	// Then
@@ -1939,7 +2550,7 @@ func testSearchTicketsWhitespaceOnly(t *testing.T, h Harness) {
 	}
 }
 
-func testSearchTicketsMixedPunctuation(t *testing.T, h Harness) {
+func testSearchTicketsMixedPunctuation(t *testing.T, h SplitHarness) {
 	// Given: include an unrelated second ticket so a wildcard-all bug cannot pass vacuously.
 	projDir := h.MakeDir("proj")
 	info := initTestWorkspace(t, h, projDir, "APP", "rep-1")
@@ -1965,7 +2576,7 @@ func testSearchTicketsMixedPunctuation(t *testing.T, h Harness) {
 			Payload:    crdt.Payload{Title: "gamma delta", Priority: crdt.PriorityP2, State: crdt.StateOpen},
 		},
 	}
-	if err := h.Store.Write(t.Context(), info.Path, func(w core.WorkspaceWriter) error {
+	if err := h.Writer.OpenWrite(t.Context(), core.DiscoveryOptions{ExplicitWorkspace: info.Path}, func(w core.WriteSession) error {
 		return w.AppendOperations(ops, ops[len(ops)-1].HLC)
 	}); err != nil {
 		t.Fatalf("given Write: %v", err)
@@ -1973,13 +2584,13 @@ func testSearchTicketsMixedPunctuation(t *testing.T, h Harness) {
 
 	// When
 	var dashHits, quoteHits []string
-	err := h.Store.Read(t.Context(), info.Path, func(r core.WorkspaceReader) error {
+	err := h.Reader.OpenRead(t.Context(), core.DiscoveryOptions{ExplicitWorkspace: info.Path}, func(r core.ReadSession) error {
 		var rErr error
-		dashHits, rErr = r.SearchTickets("alpha ---", false)
+		dashHits, rErr = searchTicketIDs(r, "alpha ---", false)
 		if rErr != nil {
 			return rErr
 		}
-		quoteHits, rErr = r.SearchTickets(`alpha ""`, false)
+		quoteHits, rErr = searchTicketIDs(r, `alpha ""`, false)
 		return rErr
 	})
 	// Then: empty-token punctuation terms are ignored alongside real terms, matching FTS5.
@@ -1994,7 +2605,7 @@ func testSearchTicketsMixedPunctuation(t *testing.T, h Harness) {
 	}
 }
 
-func testSearchCommentsBodyAndAuthor(t *testing.T, h Harness) {
+func testSearchCommentsBodyAndAuthor(t *testing.T, h SplitHarness) {
 	// Given
 	projDir := h.MakeDir("proj")
 	info := initTestWorkspace(t, h, projDir, "APP", "rep-1")
@@ -2032,7 +2643,7 @@ func testSearchCommentsBodyAndAuthor(t *testing.T, h Harness) {
 			Payload:      crdt.Payload{CommentID: "APP-000001-c000001", CommentBody: "Other body"},
 		},
 	}
-	if err := h.Store.Write(t.Context(), info.Path, func(w core.WorkspaceWriter) error {
+	if err := h.Writer.OpenWrite(t.Context(), core.DiscoveryOptions{ExplicitWorkspace: info.Path}, func(w core.WriteSession) error {
 		return w.AppendOperations(ops, ops[len(ops)-1].HLC)
 	}); err != nil {
 		t.Fatalf("given Write: %v", err)
@@ -2040,13 +2651,13 @@ func testSearchCommentsBodyAndAuthor(t *testing.T, h Harness) {
 
 	// When
 	var byBody, byAuthor []string
-	err := h.Store.Read(t.Context(), info.Path, func(r core.WorkspaceReader) error {
+	err := h.Reader.OpenRead(t.Context(), core.DiscoveryOptions{ExplicitWorkspace: info.Path}, func(r core.ReadSession) error {
 		var rErr error
-		byBody, rErr = r.SearchComments("TOPAZ")
+		byBody, rErr = searchCommentIDs(r, "TOPAZ")
 		if rErr != nil {
 			return rErr
 		}
-		byAuthor, rErr = r.SearchComments("TOPAZAUTHOR")
+		byAuthor, rErr = searchCommentIDs(r, "TOPAZAUTHOR")
 		return rErr
 	})
 	// Then
@@ -2061,7 +2672,7 @@ func testSearchCommentsBodyAndAuthor(t *testing.T, h Harness) {
 	}
 }
 
-func testSearchCommentsMultiWord(t *testing.T, h Harness) {
+func testSearchCommentsMultiWord(t *testing.T, h SplitHarness) {
 	// Given
 	projDir := h.MakeDir("proj")
 	info := initTestWorkspace(t, h, projDir, "APP", "rep-1")
@@ -2110,7 +2721,7 @@ func testSearchCommentsMultiWord(t *testing.T, h Harness) {
 			Payload:      crdt.Payload{CommentID: "APP-000001-c000003", CommentBody: "alpha only"},
 		},
 	}
-	if err := h.Store.Write(t.Context(), info.Path, func(w core.WorkspaceWriter) error {
+	if err := h.Writer.OpenWrite(t.Context(), core.DiscoveryOptions{ExplicitWorkspace: info.Path}, func(w core.WriteSession) error {
 		return w.AppendOperations(ops, ops[len(ops)-1].HLC)
 	}); err != nil {
 		t.Fatalf("given Write: %v", err)
@@ -2118,9 +2729,9 @@ func testSearchCommentsMultiWord(t *testing.T, h Harness) {
 
 	// When
 	var hits []string
-	err := h.Store.Read(t.Context(), info.Path, func(r core.WorkspaceReader) error {
+	err := h.Reader.OpenRead(t.Context(), core.DiscoveryOptions{ExplicitWorkspace: info.Path}, func(r core.ReadSession) error {
 		var rErr error
-		hits, rErr = r.SearchComments("alpha beta")
+		hits, rErr = searchCommentIDs(r, "alpha beta")
 		return rErr
 	})
 	// Then
@@ -2132,7 +2743,7 @@ func testSearchCommentsMultiWord(t *testing.T, h Harness) {
 	}
 }
 
-func testSearchCommentsDeletedExcluded(t *testing.T, h Harness) {
+func testSearchCommentsDeletedExcluded(t *testing.T, h SplitHarness) {
 	// Given
 	projDir := h.MakeDir("proj")
 	info := initTestWorkspace(t, h, projDir, "APP", "rep-1")
@@ -2169,7 +2780,7 @@ func testSearchCommentsDeletedExcluded(t *testing.T, h Harness) {
 			CausalParent: new("op-1"),
 		},
 	}
-	if err := h.Store.Write(t.Context(), info.Path, func(w core.WorkspaceWriter) error {
+	if err := h.Writer.OpenWrite(t.Context(), core.DiscoveryOptions{ExplicitWorkspace: info.Path}, func(w core.WriteSession) error {
 		return w.AppendOperations(ops, ops[len(ops)-1].HLC)
 	}); err != nil {
 		t.Fatalf("given Write: %v", err)
@@ -2177,9 +2788,9 @@ func testSearchCommentsDeletedExcluded(t *testing.T, h Harness) {
 
 	// When
 	var hits []string
-	err := h.Store.Read(t.Context(), info.Path, func(r core.WorkspaceReader) error {
+	err := h.Reader.OpenRead(t.Context(), core.DiscoveryOptions{ExplicitWorkspace: info.Path}, func(r core.ReadSession) error {
 		var rErr error
-		hits, rErr = r.SearchComments("Amber")
+		hits, rErr = searchCommentIDs(r, "Amber")
 		return rErr
 	})
 	// Then
@@ -2191,7 +2802,7 @@ func testSearchCommentsDeletedExcluded(t *testing.T, h Harness) {
 	}
 }
 
-func testSearchCommentsWhitespaceOnly(t *testing.T, h Harness) {
+func testSearchCommentsWhitespaceOnly(t *testing.T, h SplitHarness) {
 	// Given
 	projDir := h.MakeDir("proj")
 	info := initTestWorkspace(t, h, projDir, "APP", "rep-1")
@@ -2218,7 +2829,7 @@ func testSearchCommentsWhitespaceOnly(t *testing.T, h Harness) {
 			Payload:      crdt.Payload{CommentID: "APP-000001-c000001", CommentBody: "Has   spaces"},
 		},
 	}
-	if err := h.Store.Write(t.Context(), info.Path, func(w core.WorkspaceWriter) error {
+	if err := h.Writer.OpenWrite(t.Context(), core.DiscoveryOptions{ExplicitWorkspace: info.Path}, func(w core.WriteSession) error {
 		return w.AppendOperations(ops, ops[len(ops)-1].HLC)
 	}); err != nil {
 		t.Fatalf("given Write: %v", err)
@@ -2226,13 +2837,13 @@ func testSearchCommentsWhitespaceOnly(t *testing.T, h Harness) {
 
 	// When
 	var emptyHits, spaceHits []string
-	err := h.Store.Read(t.Context(), info.Path, func(r core.WorkspaceReader) error {
+	err := h.Reader.OpenRead(t.Context(), core.DiscoveryOptions{ExplicitWorkspace: info.Path}, func(r core.ReadSession) error {
 		var rErr error
-		emptyHits, rErr = r.SearchComments("")
+		emptyHits, rErr = searchCommentIDs(r, "")
 		if rErr != nil {
 			return rErr
 		}
-		spaceHits, rErr = r.SearchComments("   ")
+		spaceHits, rErr = searchCommentIDs(r, "   ")
 		return rErr
 	})
 	// Then
@@ -2244,45 +2855,49 @@ func testSearchCommentsWhitespaceOnly(t *testing.T, h Harness) {
 	}
 }
 
-func testInspectIntegrityClean(t *testing.T, h Harness) {
+func testInspectIntegrityClean(t *testing.T, h SplitHarness) {
 	// Given
 	projDir := h.MakeDir("proj")
 	info := initTestWorkspace(t, h, projDir, "APP", "rep-1")
 
 	// When
-	report, err := h.Store.InspectIntegrity(t.Context(), info.Path)
+	var report core.IntegrityReport
+	err := h.Inspector.InspectWorkspace(t.Context(), core.DiscoveryOptions{ExplicitWorkspace: info.Path}, func(rep core.IntegrityReport, _ core.ReadSession) error {
+		report = rep
+		return nil
+	})
 	// Then
 	if err != nil {
-		t.Fatalf("InspectIntegrity failed: %v", err)
+		t.Fatalf("InspectWorkspace failed: %v", err)
 	}
-	if report.OpenError != nil || report.MetadataFailed || len(report.TableFailures) != 0 || report.FTSDrifted {
+	if !cmp.Equal(core.IntegrityReport{WorkspacePath: report.WorkspacePath}, report) {
 		t.Fatalf("expected clean integrity report, got %+v", report)
 	}
 }
 
-func testRebuildSearchIndexClean(t *testing.T, h Harness) {
+func testRebuildSearchIndexClean(t *testing.T, h SplitHarness) {
 	// Given
 	projDir := h.MakeDir("proj")
 	info := initTestWorkspace(t, h, projDir, "APP", "rep-1")
 
 	// When
-	err := h.Store.RebuildSearchIndex(t.Context(), info.Path)
+	_, err := h.Manager.RepairSearchIndex(t.Context(), core.DiscoveryOptions{ExplicitWorkspace: info.Path}, false)
 	// Then
 	if err != nil {
-		t.Fatalf("RebuildSearchIndex failed: %v", err)
+		t.Fatalf("RepairSearchIndex failed: %v", err)
 	}
 }
 
-func testRebuildSearchIndexMissing(t *testing.T, h Harness) {
+func testRebuildSearchIndexMissing(t *testing.T, h SplitHarness) {
 	// Given
 	missingPath := filepath.Join(h.RootDir, "missing", ".np")
 
 	// When
-	err := h.Store.RebuildSearchIndex(t.Context(), missingPath)
+	_, err := h.Manager.RepairSearchIndex(t.Context(), core.DiscoveryOptions{ExplicitWorkspace: missingPath}, false)
 
 	// Then
-	se, ok := errors.AsType[*core.StorageError](err)
-	if !ok || se.Kind != core.StorageIOError {
-		t.Fatalf("expected StorageIOError, got %v", err)
+	ce, ok := errors.AsType[*core.Error](err)
+	if !ok || ce.Category != core.CategoryNotFound {
+		t.Fatalf("expected CategoryNotFound, got %v", err)
 	}
 }

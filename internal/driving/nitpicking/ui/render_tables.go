@@ -2,9 +2,11 @@ package ui
 
 import (
 	"fmt"
+	"math"
 	"strings"
 	"time"
-	"unicode/utf8"
+
+	"charm.land/lipgloss/v2"
 
 	"github.com/pinkhop/nitpicking/internal/core"
 	"github.com/pinkhop/nitpicking/internal/crdt"
@@ -12,6 +14,7 @@ import (
 
 // RenderReady renders ready tickets (TTY borderless table or piped headerless TSV).
 func RenderReady(tickets []*core.TicketView, orderBy []string, trunc bool, cfg DisplayConfig, theme Theme) string {
+	tickets = sanitizeTickets(tickets)
 	if !cfg.IsTTY {
 		var sb strings.Builder
 		for _, tv := range tickets {
@@ -30,14 +33,14 @@ func RenderReady(tickets []*core.TicketView, orderBy []string, trunc bool, cfg D
 	sb.WriteString(theme.S(theme.Dim, fmt.Sprintf("%s  PRI  TITLE", padRight("ID", idWidth))) + "\n")
 	anyTrunc := false
 	for _, tv := range tickets {
-		title, t := truncateDisplay(tv.Title, titleBudget, trunc)
+		title, t := truncateDisplay(cfg.storedLine(tv.Title), titleBudget, trunc)
 		if t {
 			anyTrunc = true
 		}
-		fmt.Fprintf(&sb, "%s  %s  %s\n",
-			theme.S(theme.CyanBold, padRight(tv.TicketID, idWidth)),
-			theme.Priority(tv.Priority),
-			title)
+		line := new(fieldLine).styled(theme.CyanBold, padRight(tv.TicketID, idWidth)).
+			text("  ").priority(tv.Priority, theme).
+			text("  ").startField().text(title)
+		sb.WriteString(line.render(cfg, theme))
 	}
 	fmt.Fprintf(&sb, "\n%s\n", theme.S(theme.Dim, fmt.Sprintf("%d ready ticket(s)%s", len(tickets), orderByFooterSuffix(orderBy))))
 	if anyTrunc {
@@ -48,6 +51,7 @@ func RenderReady(tickets []*core.TicketView, orderBy []string, trunc bool, cfg D
 
 // RenderQueryList renders query list and query closable (TTY 6-col table or piped TSV).
 func RenderQueryList(tickets []*core.TicketView, orderBy []string, trunc bool, emptyMsg string, cfg DisplayConfig, theme Theme) string {
+	tickets = sanitizeTickets(tickets)
 	if !cfg.IsTTY {
 		var sb strings.Builder
 		for _, tv := range tickets {
@@ -66,31 +70,21 @@ func RenderQueryList(tickets []*core.TicketView, orderBy []string, trunc bool, e
 	sb.WriteString(theme.S(theme.Dim, fmt.Sprintf("%s  PRI  %s  R C  TITLE", padRight("ID", idWidth), padRight("STATE", 8))) + "\n")
 	anyTrunc := false
 	for _, tv := range tickets {
-		title, t := truncateDisplay(tv.Title, titleBudget, trunc)
+		title, t := truncateDisplay(cfg.storedLine(tv.Title), titleBudget, trunc)
 		if t {
 			anyTrunc = true
 		}
-		idStyled := theme.S(theme.CyanBold, padRight(tv.TicketID, idWidth))
-		titleStyled := title
+		idStyle, titleStyle := theme.CyanBold, lipgloss.NewStyle()
 		if tv.State == crdt.StateClosed {
-			idStyled = theme.S(theme.Cyan, padRight(tv.TicketID, idWidth))
-			titleStyled = theme.S(theme.Dim, title)
+			idStyle, titleStyle = theme.Cyan, theme.Dim
 		}
-		rGlyph := theme.S(theme.Dim, "-")
-		if tv.Ready {
-			rGlyph = theme.S(theme.GreenBold, "✓")
-		}
-		cGlyph := theme.S(theme.Dim, "-")
-		if tv.Claimed {
-			cGlyph = theme.S(theme.MagentaBold, "●")
-		}
-		fmt.Fprintf(&sb, "%s  %s  %s  %s %s  %s\n",
-			idStyled,
-			theme.Priority(tv.Priority),
-			theme.StatePadded(tv.State, 8),
-			rGlyph,
-			cGlyph,
-			titleStyled)
+		line := new(fieldLine).styled(idStyle, padRight(tv.TicketID, idWidth)).
+			text("  ").priority(tv.Priority, theme).
+			text("  ").paddedState(tv.State, 8, theme).
+			text("  ").flag(tv.Ready, theme.GreenBold, "✓", theme).
+			text(" ").flag(tv.Claimed, theme.MagentaBold, "●", theme).
+			text("  ").startField().styled(titleStyle, title)
+		sb.WriteString(line.render(cfg, theme))
 	}
 	fmt.Fprintf(&sb, "\n%s\n", theme.S(theme.Dim, fmt.Sprintf("%d ticket(s)  ·  R: ✓ ready, C: ● claimed%s", len(tickets), orderByFooterSuffix(orderBy))))
 	if anyTrunc {
@@ -101,6 +95,7 @@ func RenderQueryList(tickets []*core.TicketView, orderBy []string, trunc bool, e
 
 // RenderClaimList renders active local claims (two-line ledger on TTY, TSV when piped).
 func RenderClaimList(tickets []*core.TicketView, orderBy []string, now time.Time, cfg DisplayConfig, theme Theme) string {
+	tickets = sanitizeTickets(tickets)
 	if !cfg.IsTTY {
 		var sb strings.Builder
 		for _, tv := range tickets {
@@ -119,18 +114,18 @@ func RenderClaimList(tickets []*core.TicketView, orderBy []string, now time.Time
 		if i > 0 {
 			sb.WriteByte('\n')
 		}
-		fmt.Fprintf(&sb, "%s  %s  %s  %s\n",
-			theme.S(theme.CyanBold, padRight(tv.TicketID, idWidth)),
-			theme.Priority(tv.Priority),
-			theme.StatePadded(tv.State, 8),
-			tv.Title)
+		titleLine := new(fieldLine).styled(theme.CyanBold, padRight(tv.TicketID, idWidth)).
+			text("  ").priority(tv.Priority, theme).
+			text("  ").paddedState(tv.State, 8, theme).
+			text("  ").startField().text(cfg.storedLine(tv.Title))
+		sb.WriteString(titleLine.render(cfg, theme))
 		ts := formatUTCSecond(*tv.ClaimedAtMS)
 		age := formatRelativeAge(*tv.ClaimedAtMS, now)
-		fmt.Fprintf(&sb, "  %s %s %s %s\n",
-			theme.S(theme.MagentaBold, "●"),
-			theme.S(theme.Dim, "claimed by"),
-			theme.S(theme.WhiteBold, *tv.ClaimAuthor),
-			theme.S(theme.Dim, fmt.Sprintf("· %s (%s)", ts, age)))
+		claimLine := new(fieldLine).text("  ").styled(theme.MagentaBold, "●").
+			text(" ").styled(theme.Dim, "claimed by").
+			text(" ").startField().styled(theme.WhiteBold, cfg.storedLine(*tv.ClaimAuthor)).
+			text(" ").styled(theme.Dim, fmt.Sprintf("· %s (%s)", ts, age))
+		sb.WriteString(claimLine.render(cfg, theme))
 	}
 	fmt.Fprintf(&sb, "\n%s\n", theme.S(theme.Dim, fmt.Sprintf("%d active local claim(s)  ·  claim tokens redacted%s", len(tickets), orderByFooterSuffix(orderBy))))
 	sb.WriteString(theme.S(theme.Dim, "Hint: To release a stuck claim without its token, run:\n      nitpicking claim break <ticket_id>") + "\n")
@@ -139,6 +134,7 @@ func RenderClaimList(tickets []*core.TicketView, orderBy []string, now time.Time
 
 // RenderQueryBlocked renders query blocked (two-line sub-rows on TTY, TSV when piped).
 func RenderQueryBlocked(tickets []*core.TicketView, orderBy []string, trunc bool, cfg DisplayConfig, theme Theme) string {
+	tickets = sanitizeTickets(tickets)
 	if !cfg.IsTTY {
 		var sb strings.Builder
 		for _, tv := range tickets {
@@ -162,24 +158,22 @@ func RenderQueryBlocked(tickets []*core.TicketView, orderBy []string, trunc bool
 		if i > 0 {
 			sb.WriteByte('\n')
 		}
-		title, t := truncateDisplay(tv.Title, titleBudget, trunc)
+		title, t := truncateDisplay(cfg.storedLine(tv.Title), titleBudget, trunc)
 		if t {
 			anyTrunc = true
 		}
-		cGlyph := theme.S(theme.Dim, "-")
-		if tv.Claimed {
-			cGlyph = theme.S(theme.MagentaBold, "●")
-		}
-		fmt.Fprintf(&sb, "%s  %s  %s  %s\n",
-			theme.S(theme.CyanBold, padRight(tv.TicketID, idWidth)),
-			theme.Priority(tv.Priority),
-			cGlyph,
-			title)
+		titleLine := new(fieldLine).styled(theme.CyanBold, padRight(tv.TicketID, idWidth)).
+			text("  ").priority(tv.Priority, theme).
+			text("  ").flag(tv.Claimed, theme.MagentaBold, "●", theme).
+			text("  ").startField().text(title)
+		sb.WriteString(titleLine.render(cfg, theme))
 		if len(tv.DirectBlockerIDs) > 0 {
-			fmt.Fprintf(&sb, "  %s    %s\n", theme.S(theme.Red, "direct:"), formatCyanIDList(tv.DirectBlockerIDs, theme))
+			direct := new(fieldLine).text("  ").styled(theme.Red, "direct:").text("    ").startField().ids(tv.DirectBlockerIDs, theme)
+			sb.WriteString(direct.render(cfg, theme))
 		}
 		if len(tv.InheritedBlockerIDs) > 0 {
-			fmt.Fprintf(&sb, "  %s %s\n", theme.S(theme.Yellow, "inherited:"), formatCyanIDList(tv.InheritedBlockerIDs, theme))
+			inherited := new(fieldLine).text("  ").styled(theme.Yellow, "inherited:").text(" ").startField().ids(tv.InheritedBlockerIDs, theme)
+			sb.WriteString(inherited.render(cfg, theme))
 		}
 	}
 	fmt.Fprintf(&sb, "\n%s\n", theme.S(theme.Dim, fmt.Sprintf("%d blocked ticket(s)  ·  ● claimed%s", len(tickets), orderByFooterSuffix(orderBy))))
@@ -192,6 +186,7 @@ func RenderQueryBlocked(tickets []*core.TicketView, orderBy []string, trunc bool
 
 // RenderQuerySearch renders query search hits.
 func RenderQuerySearch(hits []core.QuerySearchHit, query string, includeComments bool, cfg DisplayConfig, theme Theme) string {
+	hits = sanitizeSearchHits(hits)
 	if !cfg.IsTTY {
 		var sb strings.Builder
 		for _, h := range hits {
@@ -218,36 +213,31 @@ func RenderQuerySearch(hits []core.QuerySearchHit, query string, includeComments
 			sb.WriteByte('\n')
 		}
 		tv := h.Ticket
-		rGlyph := theme.S(theme.Dim, "-")
-		if tv.Ready {
-			rGlyph = theme.S(theme.GreenBold, "✓")
-		}
-		cGlyph := theme.S(theme.Dim, "-")
-		if tv.Claimed {
-			cGlyph = theme.S(theme.MagentaBold, "●")
-		}
-		fmt.Fprintf(&sb, "%s  %s  %s  %s %s  %s\n",
-			theme.S(theme.CyanBold, padRight(tv.TicketID, idWidth)),
-			theme.Priority(tv.Priority),
-			theme.StatePadded(tv.State, 8),
-			rGlyph, cGlyph,
-			highlightSearchMatch(tv.Title, query, theme))
+		titleLine := new(fieldLine).styled(theme.CyanBold, padRight(tv.TicketID, idWidth)).
+			text("  ").priority(tv.Priority, theme).
+			text("  ").paddedState(tv.State, 8, theme).
+			text("  ").flag(tv.Ready, theme.GreenBold, "✓", theme).
+			text(" ").flag(tv.Claimed, theme.MagentaBold, "●", theme).
+			text("  ").startField().add(highlightedSegments(cfg.storedLine(tv.Title), cfg.storedLine(query), theme)...)
+		sb.WriteString(titleLine.render(cfg, theme))
 		if strings.Contains(strings.ToLower(tv.Description), qFold) {
-			fmt.Fprintf(&sb, "  %s %s\n", theme.S(theme.Dim, "description:"), excerptAroundMatch(tv.Description, query, max(30, cfg.Width-16), theme))
+			fmt.Fprintf(&sb, "  %s %s\n", theme.S(theme.Dim, "description:"), excerptAroundMatch(tv.Description, query, max(30, cfg.Width-15-excerptEllipsisColumns), theme))
 		}
 		if strings.Contains(strings.ToLower(tv.AcceptanceCriteria), qFold) {
-			fmt.Fprintf(&sb, "  %s %s\n", theme.S(theme.Dim, "acceptance_criteria:"), excerptAroundMatch(tv.AcceptanceCriteria, query, max(30, cfg.Width-24), theme))
+			fmt.Fprintf(&sb, "  %s %s\n", theme.S(theme.Dim, "acceptance_criteria:"), excerptAroundMatch(tv.AcceptanceCriteria, query, max(30, cfg.Width-23-excerptEllipsisColumns), theme))
 		}
 		if includeComments {
 			for _, c := range tv.Comments {
 				if strings.Contains(strings.ToLower(c.Body), qFold) {
-					fmt.Fprintf(&sb, "  %s     %s\n", theme.S(theme.Dim, "comment:"), excerptAroundMatch(c.Body, query, max(30, cfg.Width-16), theme))
+					fmt.Fprintf(&sb, "  %s     %s\n", theme.S(theme.Dim, "comment:"), excerptAroundMatch(c.Body, query, max(30, cfg.Width-15-excerptEllipsisColumns), theme))
 					break
 				}
 			}
 		}
 		if h.MatchedAuthor {
-			fmt.Fprintf(&sb, "  %s      %s\n", theme.S(theme.Dim, "author:"), highlightSearchMatch(tv.Author, query, theme))
+			authorLine := new(fieldLine).text("  ").styled(theme.Dim, "author:").
+				text("      ").startField().add(highlightedSegments(cfg.storedLine(tv.Author), cfg.storedLine(query), theme)...)
+			sb.WriteString(authorLine.render(cfg, theme))
 		}
 	}
 	fmt.Fprintf(&sb, "\n%s\n", theme.S(theme.Dim, fmt.Sprintf("%d matching ticket(s)  ·  R: ✓ ready, C: ● claimed", len(hits))))
@@ -256,6 +246,7 @@ func RenderQuerySearch(hits []core.QuerySearchHit, query string, includeComments
 
 // RenderCommentSearch renders comment search hits.
 func RenderCommentSearch(matches []core.CommentMatch, query string, cfg DisplayConfig, theme Theme) string {
+	matches = sanitizeCommentMatches(matches)
 	if !cfg.IsTTY {
 		var sb strings.Builder
 		for _, m := range matches {
@@ -275,26 +266,28 @@ func RenderCommentSearch(matches []core.CommentMatch, query string, cfg DisplayC
 		if i > 0 {
 			sb.WriteByte('\n')
 		}
-		authorOut := theme.S(theme.WhiteBold, m.Comment.Author)
+		author := cfg.storedLine(m.Comment.Author)
+		header := new(fieldLine).styled(theme.CyanBold, m.TicketID).text("  ").startField()
 		if m.MatchedAuthor {
-			authorOut = highlightSearchMatch(m.Comment.Author, query, theme)
+			header.add(highlightedSegments(author, cfg.storedLine(query), theme)...)
+		} else {
+			header.styled(theme.WhiteBold, author)
 		}
 		ts := formatUTCSecond(m.Comment.CreatedAtMS)
 		tail := fmt.Sprintf("· %s · %s", ts, m.Comment.CommentID)
-		headerLen := len(m.TicketID) + 2 + utf8.RuneCountInString(m.Comment.Author) + 1 + utf8.RuneCountInString(tail)
+		headerLen := displayWidth(m.TicketID) + 2 + displayWidth(author) + 1 + displayWidth(tail)
 		if headerLen > cfg.Width {
-			fmt.Fprintf(&sb, "%s  %s %s\n  %s\n",
-				theme.S(theme.CyanBold, m.TicketID), authorOut,
-				theme.S(theme.Dim, fmt.Sprintf("· %s", ts)),
-				theme.S(theme.Dim, fmt.Sprintf("· %s", m.Comment.CommentID)))
+			header.text(" ").styled(theme.Dim, fmt.Sprintf("· %s", ts))
+			sb.WriteString(header.render(cfg, theme))
+			fmt.Fprintf(&sb, "  %s\n", theme.S(theme.Dim, fmt.Sprintf("· %s", m.Comment.CommentID)))
 		} else {
-			fmt.Fprintf(&sb, "%s  %s %s\n",
-				theme.S(theme.CyanBold, m.TicketID), authorOut, theme.S(theme.Dim, tail))
+			header.text(" ").styled(theme.Dim, tail)
+			sb.WriteString(header.render(cfg, theme))
 		}
 		if len(m.Comment.PossiblyDivergedSlots) > 0 {
-			fmt.Fprintf(&sb, "  %s %s\n", theme.S(theme.Yellow, "possibly diverged:"), strings.Join(m.Comment.PossiblyDivergedSlots, ", "))
+			sb.WriteString(divergedSlotsLine("  ", m.Comment.PossiblyDivergedSlots, theme).render(cfg, theme))
 		}
-		fmt.Fprintf(&sb, "  %s\n", excerptAroundMatch(m.Comment.Body, query, max(30, cfg.Width-4), theme))
+		fmt.Fprintf(&sb, "  %s\n", excerptAroundMatch(m.Comment.Body, query, max(30, cfg.Width-2-excerptEllipsisColumns), theme))
 	}
 	fmt.Fprintf(&sb, "\n%s\n", theme.S(theme.Dim, fmt.Sprintf("%d matching comment(s)", len(matches))))
 	sb.WriteString(theme.S(theme.Dim, "Hint: Run nitpicking comment show <id> to read a full comment.") + "\n")
@@ -306,8 +299,9 @@ func RenderLabelList(groups []core.LabelListGroup, trunc bool, cfg DisplayConfig
 	if !cfg.IsTTY {
 		var sb strings.Builder
 		for _, g := range groups {
+			key := sanitizeIdentifier(g.Key)
 			for _, v := range g.Values {
-				fmt.Fprintf(&sb, "%s:%s\t%d\t%d\t%d\t%d\n", g.Key, v.Value, v.Total, v.Open, v.Deferred, v.Closed)
+				fmt.Fprintf(&sb, "%s:%s\t%d\t%d\t%d\t%d\n", key, v.Value, v.Total, v.Open, v.Deferred, v.Closed)
 			}
 		}
 		return sb.String()
@@ -343,11 +337,13 @@ func RenderLabelList(groups []core.LabelListGroup, trunc bool, cfg DisplayConfig
 		}
 		for _, v := range g.Values {
 			totalLabels++
-			kv := g.Key + ":" + v.Value
+			kv := sanitizeIdentifier(g.Key) + ":" + cfg.storedLine(v.Value)
 			disp, t := truncateDisplay(kv, labelColW, trunc)
 			if t {
 				anyTrunc = true
 			}
+			// A label shown in full continues below, inside its own column.
+			labelLines := wrapText(disp, minHangingIndent, labelColW)
 			defStr := fmt.Sprintf("%5d", v.Deferred)
 			if v.Deferred == 0 {
 				defStr = theme.S(theme.Dim, defStr)
@@ -357,7 +353,7 @@ func RenderLabelList(groups []core.LabelListGroup, trunc bool, cfg DisplayConfig
 			if showDist {
 				bar := renderStackedBar20(v.Open, v.Deferred, v.Closed, v.Total, theme)
 				fmt.Fprintf(&sb, "%s  %5d  %s  %s  %s  %s\n",
-					theme.S(theme.Blue, padRight(disp, labelColW)),
+					theme.S(theme.Blue, padRight(labelLines[0], labelColW)),
 					v.Total,
 					theme.S(theme.Green, fmt.Sprintf("%6d", v.Open)),
 					defStr,
@@ -365,11 +361,14 @@ func RenderLabelList(groups []core.LabelListGroup, trunc bool, cfg DisplayConfig
 					bar)
 			} else {
 				fmt.Fprintf(&sb, "%s  %5d  %s  %s  %s\n",
-					theme.S(theme.Blue, padRight(disp, labelColW)),
+					theme.S(theme.Blue, padRight(labelLines[0], labelColW)),
 					v.Total,
 					theme.S(theme.Green, fmt.Sprintf("%6d", v.Open)),
 					defStr,
 					theme.S(theme.Dim, fmt.Sprintf("%6d", v.Closed)))
+			}
+			for _, labelLine := range labelLines[1:] {
+				fmt.Fprintf(&sb, "%s%s\n", strings.Repeat(" ", minHangingIndent), theme.S(theme.Blue, labelLine))
 			}
 		}
 	}
@@ -384,6 +383,14 @@ func RenderLabelList(groups []core.LabelListGroup, trunc bool, cfg DisplayConfig
 
 func renderStackedBar20(open, def, closed, total int, theme Theme) string {
 	const cells = 20
+
+	// Counts from a damaged database can be negative, exceed the total, or be too large to
+	// multiply, and any of these would ask for a negative number of cells.
+	const maxCount = math.MaxInt / (3 * cells)
+	open = min(max(0, open), maxCount)
+	def = min(max(0, def), maxCount)
+	closed = min(max(0, closed), maxCount)
+	total = min(max(total, open+def+closed), 3*maxCount)
 	if total <= 0 {
 		return theme.S(theme.Dim, "["+strings.Repeat("░", cells)+"]")
 	}
@@ -431,10 +438,9 @@ func maxIDWidth(tickets []*core.TicketView) int {
 	return w
 }
 
-func formatCyanIDList(ids []string, theme Theme) string {
-	parts := make([]string, len(ids))
-	for i, id := range ids {
-		parts[i] = theme.S(theme.Cyan, id)
-	}
-	return strings.Join(parts, ", ")
+// divergedSlotsLine returns the line that lists the slots a comment may not have taken into
+// account.
+func divergedSlotsLine(prefix string, slots []string, theme Theme) *fieldLine {
+	return new(fieldLine).text(prefix).styled(theme.Yellow, "possibly diverged:").
+		text(" ").startField().text(strings.Join(slots, ", "))
 }

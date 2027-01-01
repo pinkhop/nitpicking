@@ -1,10 +1,12 @@
 package core_test
 
 import (
+	"context"
 	"reflect"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/pinkhop/nitpicking/internal/core"
 	"github.com/pinkhop/nitpicking/internal/crdt"
@@ -916,7 +918,7 @@ func TestService_ClaimList_CustomOrderBy(t *testing.T) {
 		seedTicket{ID: "APP-bbbbbb", Priority: crdt.PriorityP0},
 		seedTicket{ID: "APP-cccccc", Priority: crdt.PriorityP1},
 	)
-	err := store.Write(t.Context(), workspacePath, func(w core.WorkspaceWriter) error {
+	err := store.OpenWrite(t.Context(), core.DiscoveryOptions{ExplicitWorkspace: workspacePath}, func(w core.WriteSession) error {
 		claims := []core.ClaimRecord{
 			{TicketID: "APP-aaaaaa", TokenDigest: core.HashClaimToken("APP-aaaaaa", "tok-a"), ClaimAuthor: "zoe", ClaimedAtMS: 1_700_000_000_003},
 			{TicketID: "APP-bbbbbb", TokenDigest: core.HashClaimToken("APP-bbbbbb", "tok-b"), ClaimAuthor: "bob", ClaimedAtMS: 1_700_000_000_001},
@@ -1430,4 +1432,63 @@ func claimsByTicketID(claims []core.ClaimRecord) map[string]core.ClaimRecord {
 		out[cl.TicketID] = cl
 	}
 	return out
+}
+
+func TestService_Claim_ClockOutsideTheSupportedRange_IsRefused(t *testing.T) {
+	t.Parallel()
+
+	claims := []struct {
+		name string
+		run  func(ctx context.Context, svc *core.Service) (core.ClaimReceipt, error)
+	}{
+		{"claim acquire", func(ctx context.Context, svc *core.Service) (core.ClaimReceipt, error) {
+			return svc.ClaimAcquire(ctx, core.ClaimAcquireRequest{Shared: human(), TicketID: "APP-aaaaaa"})
+		}},
+		{"claim next", func(ctx context.Context, svc *core.Service) (core.ClaimReceipt, error) {
+			return svc.ClaimNext(ctx, core.ClaimNextRequest{Shared: human()})
+		}},
+	}
+	clocks := []struct {
+		name        string
+		nowMS       int64
+		wantRefusal bool
+	}{
+		{"one millisecond before the epoch", -1, true},
+		{"the epoch", 0, false},
+		{"the last supported millisecond", core.MaxSupportedTimestampMS, false},
+		{"one millisecond past the ceiling", core.MaxSupportedTimestampMS + 1, true},
+	}
+
+	for _, claim := range claims {
+		for _, clock := range clocks {
+			t.Run(claim.name+"/"+clock.name, func(t *testing.T) {
+				t.Parallel()
+
+				// Given
+				_, store := newSeededWorkspace(t, seedTicket{ID: "APP-aaaaaa"})
+				svc := core.NewService(store, store, store, store, store, fixedClock{t: time.UnixMilli(clock.nowMS)}, cryptoRNG{})
+				before := takeSnapshot(t, store)
+
+				// When
+				receipt, err := claim.run(t.Context(), svc)
+
+				// Then
+				after := takeSnapshot(t, store)
+				if clock.wantRefusal {
+					requireRefused(t, err, core.CategoryStorageError, before, after)
+					if refusal := asRefusal(t, err); refusal.Reason != "io_error" {
+						t.Fatalf("expected reason io_error, got %v", refusal)
+					}
+					requireSame(t, "receipt of a refused claim", core.ClaimReceipt{}, receipt)
+					return
+				}
+				if err != nil {
+					t.Fatalf("expected the claim to succeed: %v", err)
+				}
+				if len(after.Claims) != 1 || after.Claims[0].ClaimedAtMS != clock.nowMS || receipt.ClaimedAtMS != clock.nowMS {
+					t.Fatalf("expected claimed_at %d, got receipt=%+v claims=%+v", clock.nowMS, receipt, after.Claims)
+				}
+			})
+		}
+	}
 }

@@ -117,12 +117,12 @@ func newSeededWorkspace(t *testing.T, tickets ...seedTicket) (*core.Service, *me
 	t.Helper()
 	store := memory.NewStore()
 	store.SeedDir(projectDir)
-	if _, err := store.InitWorkspace(t.Context(), projectDir, "APP", "replica-before", []byte("salt")); err != nil {
+	if _, err := store.InitWorkspace(t.Context(), projectDir, "APP", "replica-before", make([]byte, 32)); err != nil {
 		t.Fatalf("precondition failed: init workspace: %v", err)
 	}
 	appendToWorkspace(t, store, seedOperations(tickets...)...)
 
-	err := store.Write(t.Context(), workspacePath, func(w core.WorkspaceWriter) error {
+	err := store.OpenWrite(t.Context(), core.DiscoveryOptions{ExplicitWorkspace: workspacePath}, func(w core.WriteSession) error {
 		for _, ticket := range tickets {
 			if ticket.ClaimToken == "" {
 				continue
@@ -149,7 +149,7 @@ func newSeededWorkspace(t *testing.T, tickets ...seedTicket) (*core.Service, *me
 // the result is not a history that a real workspace could hold.
 func appendToWorkspace(t *testing.T, store *memory.Store, ops ...crdt.Operation) {
 	t.Helper()
-	err := store.Write(t.Context(), workspacePath, func(w core.WorkspaceWriter) error {
+	err := store.OpenWrite(t.Context(), core.DiscoveryOptions{ExplicitWorkspace: workspacePath}, func(w core.WriteSession) error {
 		latest := w.Metadata().HLC
 		for _, op := range ops {
 			if crdt.CompareHLC(op.HLC, latest) > 0 {
@@ -182,7 +182,7 @@ func writeBundleAt(t *testing.T, store *memory.Store, path, prefix string, ops .
 	if err != nil {
 		t.Fatalf("precondition failed: encode bundle: %v", err)
 	}
-	if err := store.WriteFileAtomic(path, raw); err != nil {
+	if err := store.WriteFileAtomic(t.Context(), path, raw); err != nil {
 		t.Fatalf("precondition failed: write bundle file: %v", err)
 	}
 	return path
@@ -191,7 +191,7 @@ func writeBundleAt(t *testing.T, store *memory.Store, path, prefix string, ops .
 func writeFile(t *testing.T, store *memory.Store, raw []byte) string {
 	t.Helper()
 	path := projectDir + "/incoming.npb"
-	if err := store.WriteFileAtomic(path, raw); err != nil {
+	if err := store.WriteFileAtomic(t.Context(), path, raw); err != nil {
 		t.Fatalf("precondition failed: write bundle file: %v", err)
 	}
 	return path
@@ -207,7 +207,7 @@ type workspaceSnapshot struct {
 func takeSnapshot(t *testing.T, store *memory.Store) workspaceSnapshot {
 	t.Helper()
 	var snap workspaceSnapshot
-	err := store.Read(t.Context(), workspacePath, func(r core.WorkspaceReader) error {
+	err := store.OpenRead(t.Context(), core.DiscoveryOptions{ExplicitWorkspace: workspacePath}, func(r core.ReadSession) error {
 		ops, err := r.AllOperations()
 		if err != nil {
 			return err

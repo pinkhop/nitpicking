@@ -1,6 +1,7 @@
 package filesystem
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -17,8 +18,7 @@ func (BundleFiles) ReadFile(path string) ([]byte, error) {
 	data, err := os.ReadFile(path) // #nosec G304 -- caller-supplied CLI bundle path
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
-			return nil, core.NewError(core.CategoryNotFound, "file_not_found", "Bundle file not found",
-				fmt.Sprintf("bundle file %q does not exist", path))
+			return nil, core.NewBundleFileNotFoundError(path)
 		}
 		return nil, &core.StorageError{Kind: core.StorageIOError, Message: fmt.Sprintf("read bundle %q", path), Cause: err}
 	}
@@ -38,7 +38,9 @@ func (BundleFiles) Stat(path string) (core.FileStat, error) {
 }
 
 // WriteFileAtomic writes data to path atomically via a temporary file in the destination directory.
-func (BundleFiles) WriteFileAtomic(path string, data []byte) error {
+// If ctx is done before the file is complete, path stays as it was.
+func (BundleFiles) WriteFileAtomic(ctx context.Context, path string, data []byte) (err error) {
+	defer core.ReplaceErrorIfCanceled(ctx, &err)
 	dir := filepath.Dir(path)
 	tmp, err := os.CreateTemp(dir, ".npb-tmp-*")
 	if err != nil {
@@ -63,6 +65,9 @@ func (BundleFiles) WriteFileAtomic(path string, data []byte) error {
 	}
 	if err := tmp.Close(); err != nil {
 		return &core.StorageError{Kind: core.StorageIOError, Message: fmt.Sprintf("close temp file %q", tmpName), Cause: err}
+	}
+	if err := core.CanceledError(ctx); err != nil {
+		return err
 	}
 	if err := os.Rename(tmpName, path); err != nil {
 		return &core.StorageError{Kind: core.StorageIOError, Message: fmt.Sprintf("rename temp file to %q", path), Cause: err}

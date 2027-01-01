@@ -3,6 +3,7 @@ package core
 import (
 	"context"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 
@@ -141,11 +142,16 @@ func (s *Service) RelAdd(ctx context.Context, req RelMutateRequest) (RelMutateRe
 	}
 
 	var res RelMutateResult
-	err = s.openWrite(ctx, req.Shared, []string{srcPref, tgtPref}, func(info WorkspaceInfo, rm ReadModel, _ map[string]ClaimRecord, w WorkspaceWriter) error {
-		if _, ok := rm.Tickets[srcID]; !ok {
+	err = s.openWrite(ctx, req.Shared, []string{srcPref, tgtPref}, func(w WriteSession) error {
+		info := w.Metadata()
+		tickets, err := w.GetTickets([]string{srcID, tgtID})
+		if err != nil {
+			return err
+		}
+		if _, ok := tickets[srcID]; !ok {
 			return ticketNotFoundErr(srcID)
 		}
-		if _, ok := rm.Tickets[tgtID]; !ok {
+		if _, ok := tickets[tgtID]; !ok {
 			return ticketNotFoundErr(tgtID)
 		}
 		if srcID == tgtID {
@@ -158,11 +164,16 @@ func (s *Service) RelAdd(ctx context.Context, req RelMutateRequest) (RelMutateRe
 			pair[0], pair[1] = pair[1], pair[0]
 		}
 
+		reduced, err := reduceScopedTickets(w, []string{srcID, tgtID}, false)
+		if err != nil {
+			return err
+		}
+
 		nowMS := s.clock.NowUTC().UTC().UnixMilli()
 		emitter := newOpEmitter(info, author, nowMS, s.rng)
 
 		if req.Type == RelRelatedTo {
-			slot := rm.Reduced.RelatedSlots[pair]
+			slot := reduced.RelatedSlots[pair]
 			if slot.WinningEnd != nil && slot.WinningEnd.Payload.RelatedState == crdt.RelatedPresent {
 				res = RelMutateResult{SourceID: srcID, Type: req.Type, TargetID: tgtID, NoOp: true}
 				return nil
@@ -179,7 +190,11 @@ func (s *Service) RelAdd(ctx context.Context, req RelMutateRequest) (RelMutateRe
 			}
 
 			// Ancestor-descendant check (NP-CMD-REL-001).
-			if AreAncestorDescendant(srcID, tgtID, rm.Reduced.Tickets) {
+			ancestorMap, err := w.LoadAncestors([]string{srcID, tgtID})
+			if err != nil {
+				return err
+			}
+			if areStoredAncestorDescendant(srcID, tgtID, ancestorMap) {
 				return NewError(CategoryValidationError, "hierarchy_violation", "Ancestor-descendant blocking forbidden",
 					fmt.Sprintf("cannot add blocking relationship between ancestor/descendant tickets %s and %s", srcID, tgtID))
 			}
@@ -191,7 +206,7 @@ func (s *Service) RelAdd(ctx context.Context, req RelMutateRequest) (RelMutateRe
 				oppositeDir = crdt.BlockingABlockedByB
 			}
 
-			slot := rm.Reduced.BlockingSlots[pair]
+			slot := reduced.BlockingSlots[pair]
 			if slot.WinningEnd != nil {
 				curDir := slot.WinningEnd.Payload.BlockingDirection
 				if curDir == desiredDir {
@@ -204,8 +219,12 @@ func (s *Service) RelAdd(ctx context.Context, req RelMutateRequest) (RelMutateRe
 				}
 			}
 
-			// Local blocking cycle check over non-deleted, non-closed tickets.
-			if wouldCreateBlockingCycle(rm, blockedID, blockerID) {
+			// Local blocking cycle check over non-deleted, non-closed tickets via bounded BFS.
+			cyclic, err := wouldCreateScopedBlockingCycle(w, tickets[blockedID], tickets[blockerID])
+			if err != nil {
+				return err
+			}
+			if cyclic {
 				return NewError(CategoryValidationError, "blocker_cycle", "Blocking cycle",
 					fmt.Sprintf("adding %s blocked_by %s would create a blocking cycle", blockedID, blockerID))
 			}
@@ -226,35 +245,48 @@ func (s *Service) RelAdd(ctx context.Context, req RelMutateRequest) (RelMutateRe
 	return res, err
 }
 
-func wouldCreateBlockingCycle(rm ReadModel, blockedID, blockerID string) bool {
-	blockedT := rm.Tickets[blockedID]
-	blockerT := rm.Tickets[blockerID]
-	if blockedT == nil || blockerT == nil || blockedT.State == crdt.StateClosed || blockerT.State == crdt.StateClosed {
-		return false
+func wouldCreateScopedBlockingCycle(r ReadSession, blockedT, blockerT StoredTicket) (bool, error) {
+	if blockedT.State == crdt.StateClosed || blockerT.State == crdt.StateClosed {
+		return false, nil
 	}
-	// Check if blockedID is reachable from blockerID along existing active blocked_by edges (non-closed).
-	visited := map[string]bool{blockerID: true}
-	queue := []string{blockerID}
-	for len(queue) > 0 {
-		cur := queue[0]
-		queue = queue[1:]
-		tv := rm.Tickets[cur]
-		if tv == nil || tv.State == crdt.StateClosed {
-			continue
+	blockedID := blockedT.TicketID
+	visited := map[string]bool{blockerT.TicketID: true}
+	frontier := []string{blockerT.TicketID}
+
+	for len(frontier) > 0 {
+		rels, err := r.LoadRelationships(frontier)
+		if err != nil {
+			return false, err
 		}
-		for _, nextBlocker := range tv.BlockedBy {
-			if nextBlocker == blockedID {
-				return true
-			}
-			if !visited[nextBlocker] {
-				if nb := rm.Tickets[nextBlocker]; nb != nil && nb.State != crdt.StateClosed {
-					visited[nextBlocker] = true
-					queue = append(queue, nextBlocker)
+		var nextUnseen []string
+		unseenSet := make(map[string]bool)
+		for _, cur := range frontier {
+			for _, nextBlocker := range rels[cur].BlockedBy {
+				if nextBlocker == blockedID {
+					return true, nil
+				}
+				if !visited[nextBlocker] && !unseenSet[nextBlocker] {
+					unseenSet[nextBlocker] = true
+					nextUnseen = append(nextUnseen, nextBlocker)
 				}
 			}
 		}
+		if len(nextUnseen) == 0 {
+			break
+		}
+		nextTickets, err := r.GetTickets(nextUnseen)
+		if err != nil {
+			return false, err
+		}
+		frontier = frontier[:0]
+		for _, id := range nextUnseen {
+			visited[id] = true
+			if st, ok := nextTickets[id]; ok && st.State != crdt.StateClosed {
+				frontier = append(frontier, id)
+			}
+		}
 	}
-	return false
+	return false, nil
 }
 
 // RelRemove removes an active relationship (NP-CMD-REL-002).
@@ -283,11 +315,16 @@ func (s *Service) RelRemove(ctx context.Context, req RelMutateRequest) (RelMutat
 	}
 
 	var res RelMutateResult
-	err = s.openWrite(ctx, req.Shared, []string{srcPref, tgtPref}, func(info WorkspaceInfo, rm ReadModel, _ map[string]ClaimRecord, w WorkspaceWriter) error {
-		if _, ok := rm.Tickets[srcID]; !ok {
+	err = s.openWrite(ctx, req.Shared, []string{srcPref, tgtPref}, func(w WriteSession) error {
+		info := w.Metadata()
+		tickets, err := w.GetTickets([]string{srcID, tgtID})
+		if err != nil {
+			return err
+		}
+		if _, ok := tickets[srcID]; !ok {
 			return ticketNotFoundErr(srcID)
 		}
-		if _, ok := rm.Tickets[tgtID]; !ok {
+		if _, ok := tickets[tgtID]; !ok {
 			return ticketNotFoundErr(tgtID)
 		}
 
@@ -296,11 +333,16 @@ func (s *Service) RelRemove(ctx context.Context, req RelMutateRequest) (RelMutat
 			pair[0], pair[1] = pair[1], pair[0]
 		}
 
+		reduced, err := reduceScopedTickets(w, []string{srcID, tgtID}, false)
+		if err != nil {
+			return err
+		}
+
 		nowMS := s.clock.NowUTC().UTC().UnixMilli()
 		emitter := newOpEmitter(info, author, nowMS, s.rng)
 
 		if req.Type == RelRelatedTo {
-			slot := rm.Reduced.RelatedSlots[pair]
+			slot := reduced.RelatedSlots[pair]
 			if slot.WinningEnd == nil || slot.WinningEnd.Payload.RelatedState == crdt.RelatedAbsent {
 				res = RelMutateResult{SourceID: srcID, Type: req.Type, TargetID: tgtID, NoOp: true}
 				return nil
@@ -319,7 +361,7 @@ func (s *Service) RelRemove(ctx context.Context, req RelMutateRequest) (RelMutat
 			if blockedID == pair[1] {
 				desiredDir = crdt.BlockingBBlockedByA
 			}
-			slot := rm.Reduced.BlockingSlots[pair]
+			slot := reduced.BlockingSlots[pair]
 			if slot.WinningEnd == nil || slot.WinningEnd.Payload.BlockingDirection != desiredDir {
 				res = RelMutateResult{SourceID: srcID, Type: req.Type, TargetID: tgtID, NoOp: true}
 				return nil
@@ -340,25 +382,165 @@ func (s *Service) RelRemove(ctx context.Context, req RelMutateRequest) (RelMutat
 	return res, err
 }
 
+// loadRelationshipGraph loads the tickets and relationships that a view of the workspace's
+// graph needs. With includeClosed, that is every ticket. Otherwise, it is every open and
+// deferred ticket, the relationships of those tickets, and the closed tickets that they name
+// as a parent or in a relationship, so that closed history stays unread.
+func loadRelationshipGraph(r ReadSession, includeClosed bool) (ActiveGraph, error) {
+	if includeClosed {
+		return r.LoadActiveGraph()
+	}
+
+	unclosed, err := r.QueryTickets(TicketQuery{States: []crdt.State{crdt.StateOpen, crdt.StateDeferred}})
+	if err != nil {
+		return ActiveGraph{}, err
+	}
+	graph := ActiveGraph{Tickets: make(map[string]StoredTicket, len(unclosed))}
+	unclosedIDs := make([]string, 0, len(unclosed))
+	for _, st := range unclosed {
+		graph.Tickets[st.TicketID] = st
+		unclosedIDs = append(unclosedIDs, st.TicketID)
+	}
+	relationships, err := r.LoadRelationships(unclosedIDs)
+	if err != nil {
+		return ActiveGraph{}, err
+	}
+
+	named := make(map[string]bool)
+	blockedBy := make(map[[2]string]bool)
+	related := make(map[[2]string]bool)
+	for _, st := range unclosed {
+		if st.Parent != nil {
+			named[*st.Parent] = true
+		}
+		for _, blockerID := range relationships[st.TicketID].BlockedBy {
+			named[blockerID] = true
+			blockedBy[[2]string{st.TicketID, blockerID}] = true
+		}
+		for _, blockedID := range relationships[st.TicketID].Blocks {
+			named[blockedID] = true
+			blockedBy[[2]string{blockedID, st.TicketID}] = true
+		}
+		for _, peerID := range relationships[st.TicketID].RelatedTo {
+			named[peerID] = true
+			related[[2]string{min(st.TicketID, peerID), max(st.TicketID, peerID)}] = true
+		}
+	}
+	graph.BlockedBy = sortedEdges(blockedBy)
+	graph.Related = sortedEdges(related)
+
+	for id := range graph.Tickets {
+		delete(named, id)
+	}
+	namedTickets, err := r.GetTickets(sortedKeys(named))
+	if err != nil {
+		return ActiveGraph{}, err
+	}
+	maps.Copy(graph.Tickets, namedTickets)
+	return graph, nil
+}
+
+// relationshipsByTicket returns the relationships of graph grouped by ticket, with sorted peers.
+func relationshipsByTicket(graph ActiveGraph) map[string]TicketRelationships {
+	byTicket := make(map[string]TicketRelationships)
+	for _, edge := range graph.BlockedBy {
+		blockedID, blockerID := edge[0], edge[1]
+
+		ofBlocked := byTicket[blockedID]
+		ofBlocked.BlockedBy = append(ofBlocked.BlockedBy, blockerID)
+		byTicket[blockedID] = ofBlocked
+
+		ofBlocker := byTicket[blockerID]
+		ofBlocker.Blocks = append(ofBlocker.Blocks, blockedID)
+		byTicket[blockerID] = ofBlocker
+	}
+	for _, pair := range graph.Related {
+		firstID, secondID := pair[0], pair[1]
+
+		ofFirst := byTicket[firstID]
+		ofFirst.RelatedTo = append(ofFirst.RelatedTo, secondID)
+		byTicket[firstID] = ofFirst
+
+		ofSecond := byTicket[secondID]
+		ofSecond.RelatedTo = append(ofSecond.RelatedTo, firstID)
+		byTicket[secondID] = ofSecond
+	}
+	for _, peers := range byTicket {
+		slices.Sort(peers.BlockedBy)
+		slices.Sort(peers.Blocks)
+		slices.Sort(peers.RelatedTo)
+	}
+	return byTicket
+}
+
+func sortedEdges(edges map[[2]string]bool) [][2]string {
+	return slices.SortedFunc(maps.Keys(edges), func(a, b [2]string) int {
+		return slices.Compare(a[:], b[:])
+	})
+}
+
+// addDescendants adds the descendants that the children and readiness of the graph's open
+// and deferred tickets depend on: all of them for an open ticket, and direct children for a
+// deferred one.
+func addDescendants(r ReadSession, graph ActiveGraph) error {
+	var openIDs, deferredIDs []string
+	for id, st := range graph.Tickets {
+		switch st.State {
+		case crdt.StateOpen:
+			openIDs = append(openIDs, id)
+		case crdt.StateDeferred:
+			deferredIDs = append(deferredIDs, id)
+		case crdt.StateClosed:
+		}
+	}
+	descendants, err := r.LoadSubtrees(openIDs, 0)
+	if err != nil {
+		return err
+	}
+	children, err := r.LoadSubtrees(deferredIDs, 1)
+	if err != nil {
+		return err
+	}
+	maps.Copy(graph.Tickets, descendants)
+	maps.Copy(graph.Tickets, children)
+	return nil
+}
+
 // RelSummary computes grouped hierarchies, blocking chains, and related clusters (NP-CMD-REL-003).
 func (s *Service) RelSummary(ctx context.Context, shared SharedOptions, includeClosed bool) (RelSummaryResult, error) {
-	var res RelSummaryResult
-	res.IncludeClosed = includeClosed
-	err := s.openRead(ctx, shared, nil, func(_ WorkspaceInfo, rm ReadModel, _ WorkspaceReader) error {
-		included := make(map[string]*TicketView)
-		for _, tid := range rm.OrderedIDs {
-			tv := rm.Tickets[tid]
+	res := RelSummaryResult{IncludeClosed: includeClosed}
+	err := s.openRead(ctx, shared, nil, func(r ReadSession) error {
+		graph, err := loadRelationshipGraph(r, includeClosed)
+		if err != nil {
+			return err
+		}
+		all := make(map[string]*TicketView, len(graph.Tickets))
+		included := make(map[string]*TicketView, len(graph.Tickets))
+		for tid, st := range graph.Tickets {
+			var parentCopy *string
+			if st.Parent != nil {
+				parentCopy = new(*st.Parent)
+			}
+			tv := &TicketView{
+				TicketID: st.TicketID,
+				State:    st.State,
+				Parent:   parentCopy,
+			}
+			all[tid] = tv
 			if includeClosed || tv.State != crdt.StateClosed {
 				included[tid] = tv
 			}
 		}
 
-		res.Hierarchies = buildHierarchyComponents(included, rm.Tickets)
-		res.BlockingChains = buildBlockingChainComponents(included, rm.ActiveBlockedBy)
-		res.RelatedClusters = buildRelatedClusters(included, rm.ActiveRelated)
+		res.Hierarchies = buildHierarchyComponents(included, all)
+		res.BlockingChains = buildBlockingChainComponents(included, graph.BlockedBy)
+		res.RelatedClusters = buildRelatedClusters(included, graph.Related)
 		return nil
 	})
-	return res, err
+	if err != nil {
+		return RelSummaryResult{}, err
+	}
+	return res, nil
 }
 
 func buildHierarchyComponents(included, all map[string]*TicketView) []HierarchyComponent {
@@ -635,16 +817,48 @@ func buildRelatedClusters(included map[string]*TicketView, activeRelated [][2]st
 
 // RelGraph returns the active relationship graph (NP-CMD-REL-004).
 func (s *Service) RelGraph(ctx context.Context, shared SharedOptions, includeClosed bool) (RelGraphResult, error) {
-	var res RelGraphResult
-	res.IncludeClosed = includeClosed
-	err := s.openRead(ctx, shared, nil, func(_ WorkspaceInfo, rm ReadModel, _ WorkspaceReader) error {
-		included := make(map[string]*TicketView)
-		for _, tid := range rm.OrderedIDs {
-			tv := rm.Tickets[tid]
-			if includeClosed || tv.State != crdt.StateClosed {
-				included[tid] = tv
-				res.Nodes = append(res.Nodes, tv)
+	res := RelGraphResult{IncludeClosed: includeClosed}
+	err := s.openRead(ctx, shared, nil, func(r ReadSession) error {
+		graph, err := loadRelationshipGraph(r, includeClosed)
+		if err != nil {
+			return err
+		}
+		if !includeClosed {
+			if err := addDescendants(r, graph); err != nil {
+				return err
 			}
+		}
+		claims, err := r.ListClaims()
+		if err != nil {
+			return err
+		}
+		claimMap := make(map[string]ClaimRecord, len(claims))
+		for _, cl := range claims {
+			claimMap[cl.TicketID] = cl
+		}
+
+		rows := &storedRows{
+			tickets:       graph.Tickets,
+			relationships: relationshipsByTicket(graph),
+			claims:        claimMap,
+		}
+		childrenByParent := rows.childrenByParent()
+		viewOptions := hydrateOptions{
+			includeRelationships: true,
+			includeChildren:      true,
+			includeClaims:        true,
+			includeReadiness:     true,
+		}
+		orderedIDs := slices.Sorted(maps.Keys(graph.Tickets))
+		included := make(map[string]*TicketView, len(graph.Tickets))
+		for _, tid := range orderedIDs {
+			st := graph.Tickets[tid]
+			if !includeClosed && st.State == crdt.StateClosed {
+				continue
+			}
+			tv := rows.view(st, childrenByParent, viewOptions)
+			included[tid] = tv
+			res.Nodes = append(res.Nodes, tv)
 		}
 
 		for _, tv := range res.Nodes {
@@ -654,16 +868,16 @@ func (s *Service) RelGraph(ctx context.Context, shared SharedOptions, includeClo
 			pid := *tv.Parent
 			if _, ok := included[pid]; ok {
 				res.Edges = append(res.Edges, GraphEdge{EdgeType: "parent", SourceID: tv.TicketID, TargetID: pid, Dangling: false})
-			} else if _, exists := rm.Tickets[pid]; !exists {
+			} else if _, exists := graph.Tickets[pid]; !exists {
 				res.Edges = append(res.Edges, GraphEdge{EdgeType: "parent", SourceID: tv.TicketID, TargetID: pid, Dangling: true})
 			}
 		}
-		for _, e := range rm.ActiveBlockedBy {
+		for _, e := range graph.BlockedBy {
 			if included[e[0]] != nil && included[e[1]] != nil {
 				res.Edges = append(res.Edges, GraphEdge{EdgeType: "blocked_by", SourceID: e[0], TargetID: e[1], Dangling: false})
 			}
 		}
-		for _, pair := range rm.ActiveRelated {
+		for _, pair := range graph.Related {
 			if included[pair[0]] != nil && included[pair[1]] != nil {
 				res.Edges = append(res.Edges, GraphEdge{EdgeType: "related_to", SourceID: pair[0], TargetID: pair[1], Dangling: false})
 			}
@@ -680,7 +894,10 @@ func (s *Service) RelGraph(ctx context.Context, shared SharedOptions, includeClo
 		})
 		return nil
 	})
-	return res, err
+	if err != nil {
+		return RelGraphResult{}, err
+	}
+	return res, nil
 }
 
 // RelTree constructs the cycle-safe focused hierarchy tree around ticketID (NP-CMD-REL-005..008).
@@ -700,8 +917,12 @@ func (s *Service) RelTree(ctx context.Context, shared SharedOptions, rawTicketID
 	}
 
 	var res RelTreeResult
-	err = s.openRead(ctx, shared, []string{pref}, func(_ WorkspaceInfo, rm ReadModel, _ WorkspaceReader) error {
-		if _, ok := rm.Tickets[tid]; !ok {
+	err = s.openRead(ctx, shared, []string{pref}, func(r ReadSession) error {
+		ancestors, err := r.LoadAncestors([]string{tid})
+		if err != nil {
+			return err
+		}
+		if _, ok := ancestors[tid]; !ok {
 			return ticketNotFoundErr(tid)
 		}
 
@@ -716,17 +937,17 @@ func (s *Service) RelTree(ctx context.Context, shared SharedOptions, rawTicketID
 		for {
 			seen[curID] = true
 			pathRev = append(pathRev, curID)
-			curTV := rm.Tickets[curID]
-			if curTV.Parent == nil {
+			curST := ancestors[curID]
+			if curST.Parent == nil {
 				break
 			}
-			pid := *curTV.Parent
+			pid := *curST.Parent
 			if seen[pid] {
 				cycleDetected = true
 				cycleParentID = pid
 				break
 			}
-			if _, ok := rm.Tickets[pid]; !ok {
+			if _, ok := ancestors[pid]; !ok {
 				danglingParent = new(pid)
 				break
 			}
@@ -745,9 +966,72 @@ func (s *Service) RelTree(ctx context.Context, shared SharedOptions, rawTicketID
 			focusedParentID = path[len(path)-2]
 		}
 
+		treeTickets := make(map[string]StoredTicket, len(ancestors))
+		for id, st := range ancestors {
+			treeTickets[id] = st
+		}
+
+		switch expand {
+		case ExpandAll:
+			sub, err := r.LoadSubtrees([]string{path[0]}, 0)
+			if err != nil {
+				return err
+			}
+			for id, st := range sub {
+				treeTickets[id] = st
+			}
+		case ExpandSiblings:
+			expandedRoots := []string{tid}
+			if focusedParentID != "" {
+				expandedRoots = []string{focusedParentID}
+			}
+			sub, err := r.LoadSubtrees(expandedRoots, 0)
+			if err != nil {
+				return err
+			}
+			for id, st := range sub {
+				treeTickets[id] = st
+			}
+			pathKids, err := r.LoadSubtrees(path, 1)
+			if err != nil {
+				return err
+			}
+			for id, st := range pathKids {
+				treeTickets[id] = st
+			}
+		case ExpandTarget:
+			sub, err := r.LoadSubtrees([]string{tid}, 0)
+			if err != nil {
+				return err
+			}
+			for id, st := range sub {
+				treeTickets[id] = st
+			}
+			pathKids, err := r.LoadSubtrees(path, 1)
+			if err != nil {
+				return err
+			}
+			for id, st := range pathKids {
+				treeTickets[id] = st
+			}
+		}
+
+		ticketList := make([]StoredTicket, 0, len(treeTickets))
+		for _, st := range treeTickets {
+			ticketList = append(ticketList, st)
+		}
+		views, err := hydrateTicketViews(r, ticketList, hydrateOptions{
+			includeChildren:  true,
+			includeClaims:    true,
+			includeReadiness: true,
+		})
+		if err != nil {
+			return err
+		}
+
 		var buildNode func(nodeID string, expandChildren bool, branchSeen map[string]bool) *TreeNode
 		buildNode = func(nodeID string, expandChildren bool, branchSeen map[string]bool) *TreeNode {
-			tv := rm.Tickets[nodeID]
+			tv := views[nodeID]
 			node := &TreeNode{
 				TicketID:   tv.TicketID,
 				Title:      tv.Title,
@@ -772,7 +1056,9 @@ func (s *Service) RelTree(ctx context.Context, shared SharedOptions, rawTicketID
 				if branchSeen[cid] {
 					continue
 				}
-				childTVs = append(childTVs, rm.Tickets[cid])
+				if ctv, ok := views[cid]; ok {
+					childTVs = append(childTVs, ctv)
+				}
 			}
 			SortTickets(childTVs, nil) // Default ticket order (NP-ORDERING-001).
 

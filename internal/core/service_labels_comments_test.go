@@ -894,7 +894,7 @@ func TestService_CommentSearch_ScopesFiltersSubstringAndOrdersDeterministically(
 				ReplicaID:    "replica-before",
 				HLC:          crdt.HLC{PhysicalMS: seedStartMS + 150},
 				WallTimeMS:   seedStartMS + 150,
-				Author:       "TimeoutBot",
+				Author:       "Timeout-Bot",
 				TicketID:     childB,
 				OpType:       crdt.OpCommentAdd,
 				Payload:      crdt.Payload{CommentID: "APP-cccccc-c111111", CommentBody: "Unrelated body"},
@@ -966,17 +966,18 @@ func TestService_CommentSearch_ScopesFiltersSubstringAndOrdersDeterministically(
 			},
 		},
 		{
-			name: "substring_fallback_matches_partial_token",
+			name: "partial_word_substring_does_not_match_under_unicode61",
 			req: func() core.CommentSearchRequest {
 				return core.CommentSearchRequest{Shared: human(), Query: "meou"}
 			},
-			wantIDs: []string{
-				"APP-aaaaaa-c111111",
-				"APP-cccccc-c111111",
-				"APP-bbbbbb-c111111",
-				"APP-dddddd-c111111",
-				"APP-eeeeee-c111111",
+			wantIDs: []string{},
+		},
+		{
+			name: "punctuation_only_query_returns_empty_without_error",
+			req: func() core.CommentSearchRequest {
+				return core.CommentSearchRequest{Shared: human(), Query: "---"}
 			},
+			wantIDs: []string{},
 		},
 		{
 			name: "tree_and_comment_author_case_insensitive",
@@ -1096,5 +1097,52 @@ func TestService_CommentSearch_RejectsInvalidInputsAndMissingScopeTickets(t *tes
 				t.Fatalf("expected %s, got %v", tc.wantCat, refusal)
 			}
 		})
+	}
+}
+
+func TestService_CommentSearch_ReadinessEmptyRelatedAndCrossColumnAuthor(t *testing.T) {
+	t.Parallel()
+
+	// Given: an open parent (not ready: descendants_open), a ready open leaf, a closed leaf, and an unrelated ticket.
+	svc, _ := newSeededWorkspace(t,
+		seedTicket{ID: "APP-aaaaaa"},
+		seedTicket{ID: "APP-bbbbbb", Parent: "APP-aaaaaa"},
+		seedTicket{ID: "APP-cccccc", State: crdt.StateClosed},
+	)
+	cParent, err := svc.CommentAdd(t.Context(), core.SharedOptions{Mode: core.ModeNitpicking, Author: "alice-dev", CWD: projectDir}, "APP-aaaaaa", "Investigating cache-timeout")
+	if err != nil {
+		t.Fatalf("given parent comment: %v", err)
+	}
+	cLeaf, err := svc.CommentAdd(t.Context(), core.SharedOptions{Mode: core.ModeNitpicking, Author: "bob", CWD: projectDir}, "APP-bbbbbb", "Leaf cache-timeout fix")
+	if err != nil {
+		t.Fatalf("given leaf comment: %v", err)
+	}
+	cClosed, err := svc.CommentAdd(t.Context(), core.SharedOptions{Mode: core.ModeNitpicking, Author: "carol", CWD: projectDir}, "APP-cccccc", "Closed cache-timeout note")
+	if err != nil {
+		t.Fatalf("given closed comment: %v", err)
+	}
+
+	// When
+	readyHits, readyErr := svc.CommentSearch(t.Context(), core.CommentSearchRequest{Shared: human(), Query: "cache-timeout", Ready: true})
+	notReadyHits, notReadyErr := svc.CommentSearch(t.Context(), core.CommentSearchRequest{Shared: human(), Query: "cache-timeout", NotReady: true})
+	emptyRelHits, emptyRelErr := svc.CommentSearch(t.Context(), core.CommentSearchRequest{Shared: human(), Query: "cache-timeout", RelatedTo: "APP-aaaaaa"})
+	crossHits, crossErr := svc.CommentSearch(t.Context(), core.CommentSearchRequest{Shared: human(), Query: "alice timeout"})
+	_, missPunctErr := svc.CommentSearch(t.Context(), core.CommentSearchRequest{Shared: human(), Query: "---", TicketID: "APP-zzzzzz"})
+
+	// Then
+	if readyErr != nil || len(readyHits) != 1 || readyHits[0].Comment.CommentID != cLeaf.CommentID {
+		t.Fatalf("expected only ready leaf comment %s, got %+v err=%v", cLeaf.CommentID, readyHits, readyErr)
+	}
+	if notReadyErr != nil || len(notReadyHits) != 2 || notReadyHits[0].Comment.CommentID != cParent.CommentID || notReadyHits[1].Comment.CommentID != cClosed.CommentID {
+		t.Fatalf("expected parent+closed comments under --not-ready, got %+v err=%v", notReadyHits, notReadyErr)
+	}
+	if emptyRelErr != nil || len(emptyRelHits) != 0 {
+		t.Fatalf("expected empty hits for existing ticket with no related_to neighbors, got %+v err=%v", emptyRelHits, emptyRelErr)
+	}
+	if crossErr != nil || len(crossHits) != 1 || crossHits[0].Comment.CommentID != cParent.CommentID || !crossHits[0].MatchedAuthor {
+		t.Fatalf("expected cross-column comment hit with MatchedAuthor=true, got %+v err=%v", crossHits, crossErr)
+	}
+	if ref := asRefusal(t, missPunctErr); ref.Category != core.CategoryNotFound {
+		t.Fatalf("expected not_found for missing --ticket with punctuation-only query, got %v", ref)
 	}
 }

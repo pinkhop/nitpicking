@@ -132,94 +132,6 @@ func AncestorChain(tid string, tickets map[string]*crdt.MaterializedTicket) []st
 	return chain
 }
 
-// AreAncestorDescendant reports whether a is an ancestor of b or b is an ancestor of a
-// in the non-deleted parent graph (NP-HIERARCHY-001..002).
-func AreAncestorDescendant(a, b string, tickets map[string]*crdt.MaterializedTicket) bool {
-	if a == b {
-		return false
-	}
-	return slices.Contains(AncestorChain(a, tickets), b) || slices.Contains(AncestorChain(b, tickets), a)
-}
-
-// ValidateParentChange enforces all six local mutation preconditions of NP-HIERARCHY-004
-// when setting childID's parent to newParentID (pass childID == "" for ticket create).
-func ValidateParentChange(tickets map[string]*crdt.MaterializedTicket, activeBlockedBy [][2]string, childID, newParentID string) error {
-	// 1. Parent must exist and be non-deleted.
-	parent, ok := tickets[newParentID]
-	if !ok {
-		err := NewError(CategoryNotFound, "ticket_not_found", "Parent ticket not found",
-			fmt.Sprintf("parent ticket %s does not exist", newParentID))
-		err.Context = &ErrorContext{TicketID: newParentID}
-		return err
-	}
-
-	// 2. Parent must have defined hierarchy depth.
-	depths := ComputeDepths(tickets)
-	parentDepth := depths[newParentID]
-	if parentDepth == 0 {
-		return NewError(CategoryValidationError, "hierarchy_violation", "Invalid parent hierarchy",
-			fmt.Sprintf("parent ticket %s has an undefined hierarchy depth (dangling or cyclic ancestor)", newParentID))
-	}
-
-	// 3. No self-parent or descendant cycle.
-	if childID != "" && newParentID == childID {
-		return NewError(CategoryValidationError, "hierarchy_violation", "Invalid parent hierarchy",
-			fmt.Sprintf("ticket %s cannot be its own parent", childID))
-	}
-	children := ComputeChildrenMap(tickets)
-	var subtree []string
-	subtreeHeight := 1
-	if childID != "" {
-		desc := CollectDescendants(childID, children)
-		if slices.Contains(desc, newParentID) {
-			return NewError(CategoryValidationError, "hierarchy_violation", "Parent cycle",
-				fmt.Sprintf("setting parent of %s to descendant %s would create a parent cycle", childID, newParentID))
-		}
-		subtree = append([]string{childID}, desc...)
-		subtreeHeight = SubtreeHeight(childID, children)
-	}
-
-	// 4. Max depth <= 5.
-	if parentDepth+subtreeHeight > MaxHierarchyDepth {
-		return NewError(CategoryValidationError, "hierarchy_violation", "Maximum hierarchy depth exceeded",
-			fmt.Sprintf("reparenting under %s (depth %d) with subtree height %d exceeds maximum depth %d",
-				newParentID, parentDepth, subtreeHeight, MaxHierarchyDepth))
-	}
-
-	// 5. Parent must not be closed and must have no closed ancestor.
-	ancestors := append([]string{newParentID}, AncestorChain(newParentID, tickets)...)
-	if parent.State == crdt.StateClosed {
-		return NewError(CategoryValidationError, "hierarchy_violation", "Closed parent",
-			fmt.Sprintf("cannot attach under closed parent %s", newParentID))
-	}
-	for _, ancestorID := range ancestors[1:] {
-		if ancestor := tickets[ancestorID]; ancestor != nil && ancestor.State == crdt.StateClosed {
-			return NewError(CategoryValidationError, "hierarchy_violation", "Closed ancestor",
-				fmt.Sprintf("cannot attach under %s because ancestor %s is closed", newParentID, ancestorID))
-		}
-	}
-
-	// 6. No active blocked_by edge in either direction between moved subtree and parent's ancestor chain.
-	if len(subtree) > 0 {
-		subtreeSet := make(map[string]bool, len(subtree))
-		for _, id := range subtree {
-			subtreeSet[id] = true
-		}
-		ancestorSet := make(map[string]bool, len(ancestors))
-		for _, id := range ancestors {
-			ancestorSet[id] = true
-		}
-		for _, edge := range activeBlockedBy {
-			if (subtreeSet[edge[0]] && ancestorSet[edge[1]]) || (ancestorSet[edge[0]] && subtreeSet[edge[1]]) {
-				return NewError(CategoryValidationError, "hierarchy_violation", "Ancestor-descendant blocking conflict",
-					fmt.Sprintf("active blocking relationship between %s and %s prevents parent link", edge[0], edge[1]))
-			}
-		}
-	}
-
-	return nil
-}
-
 // HierarchyPresence is the closed-enum filter value for --ancestors and --descendants
 // (NP-FLAGS-008, NP-CMD-QUERY-001, NP-CMD-LABEL-004).
 type HierarchyPresence string
@@ -263,35 +175,152 @@ func ParseHierarchyPresence(flagName string, values []string) (HierarchyPresence
 	}
 }
 
-// MatchesHierarchyPresence reports whether tv satisfies the supplied --ancestors
-// and --descendants filters against rm (NP-CMD-QUERY-001, NP-CMD-LABEL-004).
-func MatchesHierarchyPresence(tv *TicketView, rm ReadModel, ancestors, descendants HierarchyPresence) bool {
-	switch ancestors {
-	case HierarchyPresenceUnset:
-	case HierarchyPresenceNone:
-		if tv.Parent != nil {
-			return false
+func computeStoredChildrenMap(tickets map[string]StoredTicket) map[string][]string {
+	children := make(map[string][]string)
+	for tid, st := range tickets {
+		if st.Parent != nil {
+			if _, ok := tickets[*st.Parent]; ok {
+				children[*st.Parent] = append(children[*st.Parent], tid)
+			}
 		}
-	case HierarchyPresenceSome:
-		if tv.Parent == nil {
-			return false
+	}
+	for p := range children {
+		slices.Sort(children[p])
+	}
+	return children
+}
+
+func storedAncestorChain(tid string, tickets map[string]StoredTicket) []string {
+	seen := map[string]bool{tid: true}
+	var chain []string
+	cur, ok := tickets[tid]
+	for ok && cur.Parent != nil {
+		pid := *cur.Parent
+		if seen[pid] {
+			break
 		}
-		if _, ok := rm.Tickets[*tv.Parent]; !ok {
-			return false
+		p, pOK := tickets[pid]
+		if !pOK {
+			break
+		}
+		seen[pid] = true
+		chain = append(chain, pid)
+		cur = p
+	}
+	return chain
+}
+
+func areStoredAncestorDescendant(a, b string, ancestors map[string]StoredTicket) bool {
+	if a == b {
+		return false
+	}
+	return slices.Contains(storedAncestorChain(a, ancestors), b) || slices.Contains(storedAncestorChain(b, ancestors), a)
+}
+
+// validateScopedParentChange enforces all six local mutation preconditions of NP-HIERARCHY-004
+// using strictly scoped ReadSession loaders (pass childID == "" for ticket create).
+func validateScopedParentChange(r ReadSession, childID, newParentID string) error {
+	// 1. Parent must exist and be non-deleted.
+	ancestors, err := r.LoadAncestors([]string{newParentID})
+	if err != nil {
+		return err
+	}
+	parent, ok := ancestors[newParentID]
+	if !ok {
+		err := NewError(CategoryNotFound, "ticket_not_found", "Parent ticket not found",
+			fmt.Sprintf("parent ticket %s does not exist", newParentID))
+		err.Context = &ErrorContext{TicketID: newParentID}
+		return err
+	}
+
+	// 2. Parent must have defined hierarchy depth (no dangling or cyclic ancestor).
+	seen := map[string]bool{newParentID: true}
+	ancestorChain := []string{newParentID}
+	cur := parent
+	for cur.Parent != nil {
+		pid := *cur.Parent
+		if seen[pid] {
+			return NewError(CategoryValidationError, "hierarchy_violation", "Invalid parent hierarchy",
+				fmt.Sprintf("parent ticket %s has an undefined hierarchy depth (dangling or cyclic ancestor)", newParentID))
+		}
+		p, pOK := ancestors[pid]
+		if !pOK {
+			return NewError(CategoryValidationError, "hierarchy_violation", "Invalid parent hierarchy",
+				fmt.Sprintf("parent ticket %s has an undefined hierarchy depth (dangling or cyclic ancestor)", newParentID))
+		}
+		seen[pid] = true
+		ancestorChain = append(ancestorChain, pid)
+		cur = p
+	}
+	parentDepth := len(ancestorChain)
+
+	// 3. No self-parent or descendant cycle.
+	if childID != "" && newParentID == childID {
+		return NewError(CategoryValidationError, "hierarchy_violation", "Invalid parent hierarchy",
+			fmt.Sprintf("ticket %s cannot be its own parent", childID))
+	}
+	var subtree []string
+	subtreeHeight := 1
+	if childID != "" {
+		childSubtree, err := r.LoadSubtrees([]string{childID}, 0)
+		if err != nil {
+			return err
+		}
+		children := computeStoredChildrenMap(childSubtree)
+		desc := CollectDescendants(childID, children)
+		if slices.Contains(desc, newParentID) {
+			return NewError(CategoryValidationError, "hierarchy_violation", "Parent cycle",
+				fmt.Sprintf("setting parent of %s to descendant %s would create a parent cycle", childID, newParentID))
+		}
+		subtree = append([]string{childID}, desc...)
+		subtreeHeight = SubtreeHeight(childID, children)
+	}
+
+	// 4. Max depth <= 5.
+	if parentDepth+subtreeHeight > MaxHierarchyDepth {
+		return NewError(CategoryValidationError, "hierarchy_violation", "Maximum hierarchy depth exceeded",
+			fmt.Sprintf("reparenting under %s (depth %d) with subtree height %d exceeds maximum depth %d",
+				newParentID, parentDepth, subtreeHeight, MaxHierarchyDepth))
+	}
+
+	// 5. Parent must not be closed and must have no closed ancestor.
+	if parent.State == crdt.StateClosed {
+		return NewError(CategoryValidationError, "hierarchy_violation", "Closed parent",
+			fmt.Sprintf("cannot attach under closed parent %s", newParentID))
+	}
+	for _, ancestorID := range ancestorChain[1:] {
+		if ancestor, ancestorOK := ancestors[ancestorID]; ancestorOK && ancestor.State == crdt.StateClosed {
+			return NewError(CategoryValidationError, "hierarchy_violation", "Closed ancestor",
+				fmt.Sprintf("cannot attach under %s because ancestor %s is closed", newParentID, ancestorID))
 		}
 	}
 
-	switch descendants {
-	case HierarchyPresenceUnset:
-	case HierarchyPresenceNone:
-		if tv.ChildCount > 0 {
-			return false
+	// 6. No active blocked_by edge in either direction between moved subtree and parent's ancestor chain.
+	if len(subtree) > 0 {
+		subtreeSet := make(map[string]bool, len(subtree))
+		for _, id := range subtree {
+			subtreeSet[id] = true
 		}
-	case HierarchyPresenceSome:
-		if tv.ChildCount == 0 {
-			return false
+		rels, err := r.LoadRelationships(ancestorChain)
+		if err != nil {
+			return err
+		}
+		for _, ancestorID := range ancestorChain {
+			tr := rels[ancestorID]
+			for _, blockerID := range tr.BlockedBy {
+				if subtreeSet[blockerID] {
+					return NewError(CategoryValidationError, "hierarchy_violation", "Ancestor-descendant blocking conflict",
+						fmt.Sprintf("active blocking relationship between %s and %s prevents parent link", ancestorID, blockerID))
+				}
+			}
+			for _, blockedID := range tr.Blocks {
+				if subtreeSet[blockedID] {
+					return NewError(CategoryValidationError, "hierarchy_violation", "Ancestor-descendant blocking conflict",
+						fmt.Sprintf("active blocking relationship between %s and %s prevents parent link", blockedID, ancestorID))
+				}
+			}
 		}
 	}
 
-	return true
+	return nil
 }

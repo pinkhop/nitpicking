@@ -7,6 +7,7 @@ import (
 	"github.com/urfave/cli/v3"
 
 	"github.com/pinkhop/nitpicking/internal/core"
+	"github.com/pinkhop/nitpicking/internal/driving/interrupt"
 	"github.com/pinkhop/nitpicking/internal/driving/shared"
 )
 
@@ -25,6 +26,9 @@ func Run(
 		return shared.WriteStdoutOrReport(streams.Stdout, streams.Stderr, []byte(bareOrientationMarkdown), "", formatErrorJSON)
 	}
 
+	// Commands refuse to read a terminal, so this does not need to be a terminal reader.
+	streams.Stdin = interrupt.NewReader(ctx, streams.Stdin)
+
 	var outBytes []byte
 	var committedTicketID string
 
@@ -34,6 +38,10 @@ func Run(
 		ce, ok := errors.AsType[*core.Error](err)
 		if !ok {
 			ce = core.NewError(core.CategoryValidationError, "invalid_cli_syntax", "Invalid command syntax", err.Error())
+		}
+		// A signal canceled the command, and the process is about to end by that signal.
+		if ctx.Err() != nil {
+			return ce.Category.ExitCode()
 		}
 		if streams.Stderr != nil {
 			// Best-effort write of JSON error envelope before exiting with non-zero code.

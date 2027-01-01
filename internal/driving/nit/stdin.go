@@ -22,7 +22,7 @@ func readStdinJSONBytes(streams shared.IOStreams, hint string) ([]byte, error) {
 	}
 	raw, err := io.ReadAll(streams.Stdin)
 	if err != nil {
-		return nil, core.TranslateStorageError(&core.StorageError{Kind: core.StorageIOError, Message: "read stdin", Cause: err})
+		return nil, core.NewIOError("read stdin", err)
 	}
 	if !utf8.Valid(raw) {
 		return nil, core.NewError(core.CategoryValidationError, "invalid_stdin_json", "Invalid UTF-8 on stdin",

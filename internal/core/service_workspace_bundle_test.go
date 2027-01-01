@@ -3,10 +3,15 @@ package core_test
 import (
 	"context"
 	"encoding/hex"
+	"errors"
+	"fmt"
 	"math"
 	"slices"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/google/go-cmp/cmp"
 
 	"github.com/pinkhop/nitpicking/internal/adapters/driven/memory"
 	"github.com/pinkhop/nitpicking/internal/core"
@@ -717,7 +722,7 @@ func TestService_PrivilegedOperation_FromNit_IsRefused(t *testing.T) {
 			if statErr != nil || output.Exists {
 				t.Fatalf("expected no output file, got %+v (error %v)", output, statErr)
 			}
-			_, discoverErr := store.DiscoverWorkspace(t.Context(), core.DiscoveryOptions{ExplicitWorkspace: "/empty"})
+			discoverErr := store.OpenRead(t.Context(), core.DiscoveryOptions{ExplicitWorkspace: "/empty"}, func(core.ReadSession) error { return nil })
 			if discoverErr == nil {
 				t.Fatal("expected no new workspace in /empty")
 			}
@@ -801,10 +806,10 @@ func TestService_BundleCompare_WorkspaceVsBundle_DoesNotInferPrefixFromBundle(t 
 	store := memory.NewStore()
 	store.SeedDir("/outer")
 	store.SeedDir("/outer/inner")
-	if _, err := store.InitWorkspace(t.Context(), "/outer", "OTHER", "rep-outer", []byte("salt-o")); err != nil {
+	if _, err := store.InitWorkspace(t.Context(), "/outer", "OTHER", "rep-outer", make([]byte, 32)); err != nil {
 		t.Fatalf("precondition failed: init outer: %v", err)
 	}
-	if _, err := store.InitWorkspace(t.Context(), "/outer/inner", "APP", "rep-inner", []byte("salt-i")); err != nil {
+	if _, err := store.InitWorkspace(t.Context(), "/outer/inner", "APP", "rep-inner", make([]byte, 32)); err != nil {
 		t.Fatalf("precondition failed: init inner: %v", err)
 	}
 	writeBundleAt(t, store, "/outer/inner/other.npb", "OTHER", seedOperations(seedTicket{ID: "OTHER-aaaaaa"})...)
@@ -1115,11 +1120,18 @@ type integrityStubStore struct {
 	inspectIntegrity func(context.Context, string) (core.IntegrityReport, error)
 }
 
-func (s *integrityStubStore) InspectIntegrity(ctx context.Context, wsPath string) (core.IntegrityReport, error) {
+func (s *integrityStubStore) InspectWorkspace(ctx context.Context, opts core.DiscoveryOptions, fn func(core.IntegrityReport, core.ReadSession) error) error {
 	if s.inspectIntegrity != nil {
-		return s.inspectIntegrity(ctx, wsPath)
+		rep, err := s.inspectIntegrity(ctx, workspacePath)
+		if err != nil {
+			return err
+		}
+		if rep.WorkspacePath == "" {
+			rep.WorkspacePath = workspacePath
+		}
+		return fn(rep, nil)
 	}
-	return s.Store.InspectIntegrity(ctx, wsPath)
+	return s.Store.InspectWorkspace(ctx, opts, fn)
 }
 
 func TestService_WorkspaceDoctor_IntegrityFindings_ModeSpecificRemediation(t *testing.T) {
@@ -1148,7 +1160,7 @@ func TestService_WorkspaceDoctor_IntegrityFindings_ModeSpecificRemediation(t *te
 				store.MarkCorrupt(workspacePath, &core.StorageError{Kind: core.StorageWorkspaceCorrupt, Message: "corrupt replica"})
 				return newTestService(store)
 			},
-			wantHumanTerms: []string{"bundle"},
+			wantHumanTerms: []string{"bundle create", "move /", "workspace init", "bundle restore", "--workspace /", "will be lost"},
 		},
 		{
 			name: "inspect open error",
@@ -1163,9 +1175,9 @@ func TestService_WorkspaceDoctor_IntegrityFindings_ModeSpecificRemediation(t *te
 						}, nil
 					},
 				}
-				return core.NewService(stub, store, fixedClock{}, cryptoRNG{})
+				return core.NewService(stub, stub, stub, stub, store, fixedClock{}, cryptoRNG{})
 			},
-			wantHumanTerms: []string{"bundle", "re-initialize"},
+			wantHumanTerms: []string{"bundle create", "move /", "workspace init", "bundle restore", "--workspace /", "will be lost"},
 		},
 		{
 			name: "inspect table failures",
@@ -1184,9 +1196,9 @@ func TestService_WorkspaceDoctor_IntegrityFindings_ModeSpecificRemediation(t *te
 						}, nil
 					},
 				}
-				return core.NewService(stub, store, fixedClock{}, cryptoRNG{})
+				return core.NewService(stub, stub, stub, stub, store, fixedClock{}, cryptoRNG{})
 			},
-			wantHumanTerms: []string{"bundle"},
+			wantHumanTerms: []string{"bundle create", "move /", "workspace init", "bundle restore", "--workspace /", "will be lost"},
 		},
 	}
 
@@ -1264,5 +1276,895 @@ func TestService_WorkspaceDoctor_IntegrityFindings_ModeSpecificRemediation(t *te
 				}
 			})
 		})
+	}
+}
+
+func TestService_WorkspaceReset_DamagedWorkspace_HintNamesRecoverySteps(t *testing.T) {
+	t.Parallel()
+
+	// Given
+	svc, store := newSeededWorkspace(t, seedTicket{ID: "APP-aaaaaa"})
+	store.MarkCorrupt(workspacePath, &core.StorageError{Kind: core.StorageWorkspaceCorrupt, Message: "corrupt replica"})
+
+	// When
+	_, err := svc.WorkspaceReset(t.Context(), core.SharedOptions{Mode: core.ModeNitpicking, CWD: projectDir})
+
+	// Then
+	coreErr, ok := errors.AsType[*core.Error](err)
+	if !ok || coreErr.Reason != "workspace_corrupt" {
+		t.Fatalf("expected workspace_corrupt, got %v", err)
+	}
+	wantHint := "nitpicking bundle restore <bundle> --workspace " + projectDir
+	if !strings.Contains(coreErr.Hint, wantHint) {
+		t.Errorf("hint: got %q, want it to contain %q", coreErr.Hint, wantHint)
+	}
+}
+
+func TestService_WorkspaceDoctor_PathWithShellCharacters_IsQuotedInAdvice(t *testing.T) {
+	t.Parallel()
+
+	// Given
+	_, store := newSeededWorkspace(t, seedTicket{ID: "APP-aaaaaa"})
+	stub := &integrityStubStore{
+		Store: store,
+		inspectIntegrity: func(context.Context, string) (core.IntegrityReport, error) {
+			return core.IntegrityReport{WorkspacePath: "/it's $HOME/.np", MetadataFailed: true}, nil
+		},
+	}
+	svc := core.NewService(stub, stub, stub, stub, store, fixedClock{}, cryptoRNG{})
+
+	// When
+	report, err := svc.WorkspaceDoctor(t.Context(), human())
+	// Then
+	if err != nil || len(report.Findings) != 1 {
+		t.Fatalf("expected one finding, got %+v err=%v", report, err)
+	}
+	for _, want := range []string{`Move '/it'\''s $HOME/.np' out`, `--workspace '/it'\''s $HOME' `} {
+		if !strings.Contains(report.Findings[0].Remediation, want) {
+			t.Errorf("remediation %q does not contain %q", report.Findings[0].Remediation, want)
+		}
+	}
+}
+
+func TestService_WorkspaceDoctor_MaterializedDrift_OneFindingPerTable(t *testing.T) {
+	t.Parallel()
+
+	for _, mode := range []core.ClientMode{core.ModeNit, core.ModeNitpicking} {
+		t.Run(fmt.Sprintf("mode %d", mode), func(t *testing.T) {
+			t.Parallel()
+
+			// Given: two verified tables that disagree with the operations, beside a table that fails verification.
+			_, store := newSeededWorkspace(t, seedTicket{ID: "APP-aaaaaa"})
+			stub := &integrityStubStore{
+				Store: store,
+				inspectIntegrity: func(context.Context, string) (core.IntegrityReport, error) {
+					return core.IntegrityReport{
+						TableFailures: []core.IntegrityTableFailure{{TableName: "local_claims", FailingRows: 1, FailingBuckets: 1}},
+						MaterializedDrift: []core.MaterializedTableDrift{
+							{TableName: "ticket_labels", MissingRows: 2, TicketIDs: []string{"APP-aaaaaa"}},
+							{TableName: "tickets", ExtraRows: 1, ChangedRows: 6, TicketIDs: []string{
+								"APP-aaaaaa", "APP-aaaaab", "APP-aaaaac", "APP-aaaaad", "APP-aaaaae", "APP-aaaaaf", "APP-aaaaag",
+							}},
+						},
+					}, nil
+				},
+			}
+			svc := core.NewService(stub, stub, stub, stub, store, fixedClock{}, cryptoRNG{})
+
+			// When
+			rep, err := svc.WorkspaceDoctor(t.Context(), core.SharedOptions{Mode: mode, CWD: projectDir})
+			// Then
+			if err != nil {
+				t.Fatalf("WorkspaceDoctor: %v", err)
+			}
+			if rep.Healthy {
+				t.Errorf("expected an unhealthy report")
+			}
+			var messages []string
+			for _, f := range rep.Findings {
+				messages = append(messages, f.Message)
+				if f.CheckID != "workspace_integrity" || f.Category != "integrity" || f.Severity != "error" || f.Fixable || len(f.TicketIDs) != 0 {
+					t.Errorf("unexpected finding metadata: %+v", f)
+				}
+				if f.WhyItMatters == "" || f.Remediation == "" {
+					t.Errorf("expected an impact and a remediation: %+v", f)
+				}
+				if text := f.Message + f.WhyItMatters + f.Remediation; mode == core.ModeNit && strings.Contains(strings.ToLower(text), "nitpicking") {
+					t.Errorf("nit finding names nitpicking: %+v", f)
+				}
+			}
+			want := []string{
+				"table local_claims failed integrity verification (1 failing row(s), 1 failing bucket(s))",
+				"table ticket_labels disagrees with the operations log (2 missing row(s), 0 extra row(s), 0 changed row(s)) for APP-aaaaaa",
+				"table tickets disagrees with the operations log (0 missing row(s), 1 extra row(s), 6 changed row(s)) for APP-aaaaaa, APP-aaaaab, APP-aaaaac, APP-aaaaad, APP-aaaaae, and 2 more ticket(s)",
+			}
+			if diff := cmp.Diff(want, messages); diff != "" {
+				t.Errorf("messages (-want +got):\n%s", diff)
+			}
+		})
+	}
+}
+
+func TestService_WorkspaceDoctor_TallyDrift_OneFindingWithStoredAndActualCounts(t *testing.T) {
+	t.Parallel()
+
+	for _, mode := range []core.ClientMode{core.ModeNit, core.ModeNitpicking} {
+		t.Run(fmt.Sprintf("mode %d", mode), func(t *testing.T) {
+			t.Parallel()
+
+			// Given: tallies that differ for three states and name two unknown ones, beside a table that fails verification.
+			_, store := newSeededWorkspace(t, seedTicket{ID: "APP-aaaaaa"})
+			stub := &integrityStubStore{
+				Store: store,
+				inspectIntegrity: func(context.Context, string) (core.IntegrityReport, error) {
+					return core.IntegrityReport{
+						TableFailures: []core.IntegrityTableFailure{{TableName: "local_claims", FailingRows: 1, FailingBuckets: 1}},
+						TallyDrift: []core.StateTallyDrift{
+							{State: "open", Stored: &core.StateTally{Tickets: 99, Comments: 4}, Actual: &core.StateTally{Tickets: 1, Comments: 4}},
+							{State: "deferred", Stored: &core.StateTally{Tickets: 2, Comments: 3}, Actual: &core.StateTally{Tickets: 2, Comments: 5}},
+							{State: "closed", Actual: &core.StateTally{}},
+							{State: "bogus", Stored: &core.StateTally{Tickets: 6, Comments: 7}},
+							{State: "\x1b[2J", Stored: &core.StateTally{}},
+						},
+					}, nil
+				},
+			}
+			svc := core.NewService(stub, stub, stub, stub, store, fixedClock{}, cryptoRNG{})
+
+			// When
+			rep, err := svc.WorkspaceDoctor(t.Context(), core.SharedOptions{Mode: mode, CWD: projectDir})
+			// Then
+			if err != nil {
+				t.Fatalf("WorkspaceDoctor: %v", err)
+			}
+			if rep.Healthy {
+				t.Errorf("expected an unhealthy report")
+			}
+			var messages []string
+			for _, f := range rep.Findings {
+				messages = append(messages, f.Message)
+				if f.CheckID != "workspace_integrity" || f.Category != "integrity" || f.Severity != "error" || f.Fixable || f.TicketIDs == nil || len(f.TicketIDs) != 0 {
+					t.Errorf("unexpected finding metadata: %+v", f)
+				}
+				if f.WhyItMatters == "" || f.Remediation == "" {
+					t.Errorf("expected an impact and a remediation: %+v", f)
+				}
+				if text := f.Message + f.WhyItMatters + f.Remediation; mode == core.ModeNit && strings.Contains(strings.ToLower(text), "nitpicking") {
+					t.Errorf("nit finding names nitpicking: %+v", f)
+				}
+			}
+			want := []string{
+				"table local_claims failed integrity verification (1 failing row(s), 1 failing bucket(s))",
+				"table workspace_tallies disagrees with the tickets and ticket_comments tables: " +
+					"open (stored: 99 ticket(s), 4 comment(s); actual: 1 ticket(s), 4 comment(s)), " +
+					"deferred (stored: 2 ticket(s), 3 comment(s); actual: 2 ticket(s), 5 comment(s)), " +
+					"closed (stored: no row; actual: 0 ticket(s), 0 comment(s)), " +
+					"2 row(s) for unknown states",
+			}
+			if diff := cmp.Diff(want, messages); diff != "" {
+				t.Errorf("messages (-want +got):\n%s", diff)
+			}
+		})
+	}
+}
+
+type noAllOpsReadSession struct {
+	core.ReadSession
+	onAllOps          func()
+	onLoadActiveGraph func()
+	onQueryTickets    func(core.TicketQuery)
+}
+
+func (s *noAllOpsReadSession) LoadActiveGraph() (core.ActiveGraph, error) {
+	if s.onLoadActiveGraph != nil {
+		s.onLoadActiveGraph()
+	}
+	return s.ReadSession.LoadActiveGraph()
+}
+
+func (s *noAllOpsReadSession) AllOperations() ([]crdt.Operation, error) {
+	if s.onAllOps != nil {
+		s.onAllOps()
+	}
+	return s.ReadSession.AllOperations()
+}
+
+func (s *noAllOpsReadSession) QueryTickets(q core.TicketQuery) ([]core.StoredTicket, error) {
+	if s.onQueryTickets != nil {
+		s.onQueryTickets(q)
+	}
+	return s.ReadSession.QueryTickets(q)
+}
+
+type noAllOpsWriteSession struct {
+	core.WriteSession
+	onAllOps func()
+}
+
+func (s *noAllOpsWriteSession) AllOperations() ([]crdt.Operation, error) {
+	if s.onAllOps != nil {
+		s.onAllOps()
+	}
+	return s.WriteSession.AllOperations()
+}
+
+type spySplitStore struct {
+	*memory.Store
+	allOpsCalls      int
+	activeGraphCalls int
+	openReadCalls    int
+	writeCalls       int
+	queryTicketsReqs []core.TicketQuery
+	repairDry        []bool
+	allOpsErr        error
+	listClaimsErr    error
+}
+
+func (s *spySplitStore) OpenRead(ctx context.Context, opts core.DiscoveryOptions, fn func(core.ReadSession) error) error {
+	s.openReadCalls++
+	return s.Store.OpenRead(ctx, opts, func(r core.ReadSession) error {
+		return fn(&noAllOpsReadSession{
+			ReadSession:       r,
+			onAllOps:          func() { s.allOpsCalls++ },
+			onLoadActiveGraph: func() { s.activeGraphCalls++ },
+			onQueryTickets: func(q core.TicketQuery) {
+				s.queryTicketsReqs = append(s.queryTicketsReqs, q)
+			},
+		})
+	})
+}
+
+func (s *spySplitStore) OpenWrite(ctx context.Context, opts core.DiscoveryOptions, fn func(core.WriteSession) error) error {
+	s.writeCalls++
+	return s.Store.OpenWrite(ctx, opts, func(w core.WriteSession) error {
+		return fn(&noAllOpsWriteSession{WriteSession: w, onAllOps: func() { s.allOpsCalls++ }})
+	})
+}
+
+func (s *spySplitStore) RepairSearchIndex(ctx context.Context, opts core.DiscoveryOptions, dryRun bool) (core.WorkspaceInfo, error) {
+	s.repairDry = append(s.repairDry, dryRun)
+	return s.Store.RepairSearchIndex(ctx, opts, dryRun)
+}
+
+func (s *spySplitStore) InspectWorkspace(ctx context.Context, opts core.DiscoveryOptions, fn func(core.IntegrityReport, core.ReadSession) error) error {
+	return s.Store.InspectWorkspace(ctx, opts, func(rep core.IntegrityReport, r core.ReadSession) error {
+		if (s.allOpsErr != nil || s.listClaimsErr != nil) && r != nil {
+			return fn(rep, &errDoctorReadSession{ReadSession: r, allOpsErr: s.allOpsErr, listClaimsErr: s.listClaimsErr})
+		}
+		return fn(rep, r)
+	})
+}
+
+type errDoctorReadSession struct {
+	core.ReadSession
+	allOpsErr     error
+	listClaimsErr error
+}
+
+func (s *errDoctorReadSession) AllOperations() ([]crdt.Operation, error) {
+	if s.allOpsErr != nil {
+		return nil, s.allOpsErr
+	}
+	return s.ReadSession.AllOperations()
+}
+
+func (s *errDoctorReadSession) ListClaims() ([]core.ClaimRecord, error) {
+	if s.listClaimsErr != nil {
+		return nil, s.listClaimsErr
+	}
+	return s.ReadSession.ListClaims()
+}
+
+func TestService_WorkspaceUpgrade_LifecycleAndDoctorIsolation(t *testing.T) {
+	t.Parallel()
+
+	// Given: a Schema v1 workspace with 2 active claims and no --author supplied.
+	_, store := newSeededWorkspace(t,
+		seedTicket{ID: "APP-aaaaaa", ClaimToken: "tok-a"},
+		seedTicket{ID: "APP-bbbbbb", ClaimToken: "tok-b"},
+	)
+	store.SetSchemaVersion(workspacePath, 1)
+	svc := newTestService(store)
+
+	noAuthorHuman := core.SharedOptions{Mode: core.ModeNitpicking, CWD: projectDir}
+	noAuthorNit := core.SharedOptions{Mode: core.ModeNit, CWD: projectDir}
+
+	// When: inspect doctor in both modes, plan upgrade, execute upgrade, then re-plan & re-upgrade.
+	nitDoc, nitDocErr := svc.WorkspaceDoctor(t.Context(), noAuthorNit)
+	humanDoc, humanDocErr := svc.WorkspaceDoctor(t.Context(), noAuthorHuman)
+	nitPlanErr := func() error { _, err := svc.PlanWorkspaceUpgrade(t.Context(), noAuthorNit); return err }()
+	plan1, plan1Err := svc.PlanWorkspaceUpgrade(t.Context(), noAuthorHuman)
+	upg1, upg1Err := svc.WorkspaceUpgrade(t.Context(), noAuthorHuman)
+	plan2, plan2Err := svc.PlanWorkspaceUpgrade(t.Context(), noAuthorHuman)
+	upg2, upg2Err := svc.WorkspaceUpgrade(t.Context(), noAuthorHuman)
+
+	// Then: doctor emits mode-appropriate upgrade remediation (NP-NIT-011 in nit); upgrade succeeds without --author and is idempotent.
+	if nitDocErr != nil || nitDoc.Healthy || len(nitDoc.Findings) != 1 || nitDoc.Findings[0].CheckID != "workspace_integrity" || nitDoc.Findings[0].Fixable {
+		t.Fatalf("unexpected nit v1 doctor: rep=%+v err=%v", nitDoc, nitDocErr)
+	}
+	nitRem := strings.ToLower(nitDoc.Findings[0].Remediation)
+	if strings.Contains(nitRem, "nitpicking") || strings.Contains(nitRem, "workspace upgrade") {
+		t.Fatalf("nit v1 doctor remediation leaked forbidden terms: %q", nitDoc.Findings[0].Remediation)
+	}
+	if humanDocErr != nil || humanDoc.Healthy || len(humanDoc.Findings) != 1 || !strings.Contains(humanDoc.Findings[0].Remediation, "nitpicking workspace upgrade") {
+		t.Fatalf("unexpected nitpicking v1 doctor: rep=%+v err=%v", humanDoc, humanDocErr)
+	}
+	if refusal := asRefusal(t, nitPlanErr); refusal.Category != core.CategoryValidationError {
+		t.Fatalf("expected nit PlanWorkspaceUpgrade refused with validation_error, got %v", nitPlanErr)
+	}
+	if plan1Err != nil || plan1.AlreadyCurrent || plan1.FromVersion != 1 || plan1.ActiveClaims != 2 {
+		t.Fatalf("unexpected plan1=%+v err=%v", plan1, plan1Err)
+	}
+	if upg1Err != nil || upg1.AlreadyCurrent || upg1.BrokenClaims != 2 || upg1.Info.ReplicaID == "replica-before" {
+		t.Fatalf("unexpected upg1=%+v err=%v", upg1, upg1Err)
+	}
+	if plan2Err != nil || !plan2.AlreadyCurrent {
+		t.Fatalf("expected idempotent plan2 AlreadyCurrent=true, got %+v err=%v", plan2, plan2Err)
+	}
+	if upg2Err != nil || !upg2.AlreadyCurrent || upg2.Info.ReplicaID != upg1.Info.ReplicaID {
+		t.Fatalf("expected idempotent upg2 without replica rotation, got %+v err=%v", upg2, upg2Err)
+	}
+}
+
+func TestService_WorkspaceUpgrade_ModeOtherThanNitpicking_IsRefused(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name string
+		mode core.ClientMode
+	}{
+		{"unspecified", core.ModeUnspecified},
+		{"nit", core.ModeNit},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			// Given
+			svc, store := newSeededWorkspace(t, seedTicket{ID: "APP-aaaaaa", ClaimToken: "tok-a"})
+			before := takeSnapshot(t, store)
+			store.SetSchemaVersion(workspacePath, 1)
+			shared := core.SharedOptions{Mode: tc.mode, CWD: projectDir}
+
+			// When
+			_, planErr := svc.PlanWorkspaceUpgrade(t.Context(), shared)
+			_, upgradeErr := svc.WorkspaceUpgrade(t.Context(), shared)
+
+			// Then: with the version restored, a snapshot shows whether the upgrade ran.
+			store.SetSchemaVersion(workspacePath, 2)
+			after := takeSnapshot(t, store)
+			for _, err := range []error{planErr, upgradeErr} {
+				requireRefused(t, err, core.CategoryValidationError, before, after)
+				if refusal := asRefusal(t, err); refusal.Reason != "unsupported_command" {
+					t.Fatalf("expected reason unsupported_command, got %v", refusal)
+				}
+			}
+		})
+	}
+}
+
+func TestService_WorkspaceUpgrade_ClockBounds(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name        string
+		nowMS       int64
+		wantRefusal bool
+	}{
+		{"one millisecond before the epoch", -1, true},
+		{"the epoch", 0, false},
+		{"the last supported millisecond", core.MaxSupportedTimestampMS, false},
+		{"one millisecond past the ceiling", core.MaxSupportedTimestampMS + 1, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			// Given
+			_, store := newSeededWorkspace(t, seedTicket{ID: "APP-aaaaaa", ClaimToken: "tok-a"})
+			before := takeSnapshot(t, store)
+			store.SetSchemaVersion(workspacePath, 1)
+			svc := core.NewService(store, store, store, store, store, fixedClock{t: time.UnixMilli(tc.nowMS)}, cryptoRNG{})
+
+			// When
+			_, err := svc.WorkspaceUpgrade(t.Context(), human())
+
+			// Then: with the version restored, a snapshot shows whether the upgrade ran.
+			store.SetSchemaVersion(workspacePath, 2)
+			after := takeSnapshot(t, store)
+			if tc.wantRefusal {
+				requireRefused(t, err, core.CategoryStorageError, before, after)
+				if refusal := asRefusal(t, err); refusal.Reason != "io_error" {
+					t.Fatalf("expected reason io_error, got %v", refusal)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("WorkspaceUpgrade: %v", err)
+			}
+			want := max(before.Info.HLC.PhysicalMS, uint64(tc.nowMS))
+			if got := after.Info.HLC.PhysicalMS; got != want {
+				t.Fatalf("expected HLC physical_ms %d, got %d", want, got)
+			}
+		})
+	}
+}
+
+func TestService_WorkspaceDoctor_PostOpenStorageErrorBecomesIntegrityFinding(t *testing.T) {
+	t.Parallel()
+
+	// Given: a workspace whose ReadSession.AllOperations fails with a non-lock_timeout StorageError.
+	_, mem := newSeededWorkspace(t, seedTicket{ID: "APP-aaaaaa"})
+	corruptSpy := &spySplitStore{
+		Store:     mem,
+		allOpsErr: &core.StorageError{Kind: core.StorageWorkspaceCorrupt, Message: "corrupt op blob"},
+	}
+	corruptSvc := core.NewService(corruptSpy, corruptSpy, corruptSpy, corruptSpy, mem, fixedClock{}, cryptoRNG{})
+
+	busySpy := &spySplitStore{
+		Store:     mem,
+		allOpsErr: &core.StorageError{Kind: core.StorageLockTimeout, Message: "db locked"},
+	}
+	busySvc := core.NewService(busySpy, busySpy, busySpy, busySpy, mem, fixedClock{}, cryptoRNG{})
+
+	claimsErrSpy := &spySplitStore{
+		Store:         mem,
+		listClaimsErr: &core.StorageError{Kind: core.StorageWorkspaceTampered, Message: "claims tampered"},
+	}
+	claimsErrSvc := core.NewService(claimsErrSpy, claimsErrSpy, claimsErrSpy, claimsErrSpy, mem, fixedClock{}, cryptoRNG{})
+
+	// When: WorkspaceDoctor runs against all three.
+	rep, repErr := corruptSvc.WorkspaceDoctor(t.Context(), human())
+	_, busyErr := busySvc.WorkspaceDoctor(t.Context(), human())
+	claimsRep, claimsRepErr := claimsErrSvc.WorkspaceDoctor(t.Context(), human())
+
+	// Then: non-lock_timeout becomes an exit-0 workspace_integrity finding; lock_timeout fails with storage_error.
+	if repErr != nil || rep.Healthy || len(rep.Findings) != 1 || rep.Findings[0].CheckID != "workspace_integrity" {
+		t.Fatalf("expected workspace_integrity finding for post-open corrupt error, got rep=%+v err=%v", rep, repErr)
+	}
+	if refusal := asRefusal(t, busyErr); refusal.Category != core.CategoryStorageError || refusal.Reason != "lock_timeout" {
+		t.Fatalf("expected lock_timeout storage_error, got %v", busyErr)
+	}
+	if claimsRepErr != nil || claimsRep.Healthy || len(claimsRep.Findings) != 1 || claimsRep.Findings[0].CheckID != "workspace_integrity" {
+		t.Fatalf("expected workspace_integrity finding for post-open ListClaims error, got rep=%+v err=%v", claimsRep, claimsRepErr)
+	}
+}
+
+func TestService_WorkspaceFix_DryRunUsesReadSessionOnly(t *testing.T) {
+	t.Parallel()
+
+	// Given: a workspace with a dangling parent wrapped in spySplitStore.
+	_, mem := newSeededWorkspace(t, seedTicket{ID: "APP-aaaaaa", Parent: "APP-zzzzzz"})
+	spy := &spySplitStore{Store: mem}
+	svc := core.NewService(spy, spy, spy, spy, mem, fixedClock{}, cryptoRNG{})
+
+	// When: WorkspaceFix runs with dryRun=true for dangling_parent and search_index.
+	fixRes, fixErr := svc.WorkspaceFix(t.Context(), human(), "dangling_parent", true)
+	idxRes, idxErr := svc.WorkspaceFix(t.Context(), human(), "search_index", true)
+
+	// Then: zero write transactions opened; RepairSearchIndex called with dryRun=true.
+	if fixErr != nil || !fixRes.DryRun || len(fixRes.ModifiedTickets) != 1 {
+		t.Fatalf("unexpected dangling_parent dry-run: res=%+v err=%v", fixRes, fixErr)
+	}
+	if idxErr != nil || !idxRes.DryRun || !idxRes.IndexRebuilt {
+		t.Fatalf("unexpected search_index dry-run: res=%+v err=%v", idxRes, idxErr)
+	}
+	if spy.writeCalls != 0 {
+		t.Fatalf("expected 0 OpenWrite calls on dry-run fixes, got %d", spy.writeCalls)
+	}
+	if len(spy.repairDry) != 1 || !spy.repairDry[0] {
+		t.Fatalf("expected RepairSearchIndex called once with dryRun=true, got %v", spy.repairDry)
+	}
+}
+
+func TestService_ScopedCommands_NeverCallAllOperations(t *testing.T) {
+	t.Parallel()
+
+	// Given: a workspace with parent/child tickets, a comment, and claims wrapped in spySplitStore.
+	baseSvc, mem := newSeededWorkspace(t,
+		seedTicket{ID: "APP-aaaaaa", ClaimToken: "tok-a"},
+		seedTicket{ID: "APP-bbbbbb", Parent: "APP-aaaaaa", ClaimToken: "tok-b"},
+	)
+	cmt, err := baseSvc.CommentAdd(t.Context(), human(), "APP-aaaaaa", "scoped comment")
+	if err != nil {
+		t.Fatalf("given CommentAdd: %v", err)
+	}
+	spy := &spySplitStore{Store: mem}
+	svc := core.NewService(spy, spy, spy, spy, mem, fixedClock{}, cryptoRNG{})
+
+	// When: invoke all 9 migrated scoped commands.
+	if _, err := svc.WorkspaceInfo(t.Context(), human()); err != nil {
+		t.Fatalf("WorkspaceInfo: %v", err)
+	}
+	if _, err := svc.ClaimList(t.Context(), core.ClaimListRequest{Shared: human()}); err != nil {
+		t.Fatalf("ClaimList: %v", err)
+	}
+	if _, err := svc.TicketShow(t.Context(), human(), "APP-aaaaaa"); err != nil {
+		t.Fatalf("TicketShow: %v", err)
+	}
+	if _, err := svc.TicketProgress(t.Context(), human(), "APP-aaaaaa"); err != nil {
+		t.Fatalf("TicketProgress: %v", err)
+	}
+	if _, err := svc.TicketHistory(t.Context(), human(), "APP-aaaaaa"); err != nil {
+		t.Fatalf("TicketHistory: %v", err)
+	}
+	if _, err := svc.CommentShow(t.Context(), human(), cmt.CommentID); err != nil {
+		t.Fatalf("CommentShow: %v", err)
+	}
+	for _, exp := range []core.ExpandMode{core.ExpandTarget, core.ExpandSiblings, core.ExpandAll} {
+		if _, err := svc.RelTree(t.Context(), human(), "APP-bbbbbb", exp); err != nil {
+			t.Fatalf("RelTree(%s): %v", exp, err)
+		}
+	}
+	if _, err := svc.ClaimRelease(t.Context(), human(), "APP-aaaaaa", tokenOf("tok-a")); err != nil {
+		t.Fatalf("ClaimRelease: %v", err)
+	}
+	if _, err := svc.ClaimBreak(t.Context(), human(), "APP-bbbbbb"); err != nil {
+		t.Fatalf("ClaimBreak: %v", err)
+	}
+
+	// Then: AllOperations was never called by any of the 9 scoped commands.
+	if spy.allOpsCalls != 0 {
+		t.Fatalf("expected 0 AllOperations() calls across scoped commands, got %d", spy.allOpsCalls)
+	}
+}
+
+func TestService_QuerySearchTallyLabelsAndGraph_NeverLoadWholeWorkspace(t *testing.T) {
+	t.Parallel()
+
+	// Given: a workspace with open, deferred, closed, claimed, labeled, related, and commented tickets.
+	baseSvc, mem := newSeededWorkspace(t,
+		seedTicket{ID: "APP-aaaaaa", Labels: map[string]string{"env": "prod"}, ClaimToken: "tok-a"},
+		seedTicket{ID: "APP-bbbbbb", Parent: "APP-aaaaaa", State: crdt.StateClosed, Labels: map[string]string{"env": "prod"}},
+		seedTicket{ID: "APP-cccccc", State: crdt.StateOpen, Labels: map[string]string{"env": "dev"}},
+		seedTicket{ID: "APP-dddddd", State: crdt.StateDeferred},
+	)
+	if _, err := baseSvc.CommentAdd(t.Context(), human(), "APP-cccccc", "needle token comment"); err != nil {
+		t.Fatalf("given CommentAdd: %v", err)
+	}
+	if _, err := baseSvc.RelAdd(t.Context(), core.RelMutateRequest{
+		Shared: human(), Source: "APP-cccccc", Type: core.RelBlockedBy, Target: "APP-dddddd",
+	}); err != nil {
+		t.Fatalf("given RelAdd blocked_by: %v", err)
+	}
+	if _, err := baseSvc.RelAdd(t.Context(), core.RelMutateRequest{
+		Shared: human(), Source: "APP-aaaaaa", Type: core.RelRelatedTo, Target: "APP-cccccc",
+	}); err != nil {
+		t.Fatalf("given RelAdd related_to: %v", err)
+	}
+
+	spy := &spySplitStore{Store: mem}
+	svc := core.NewService(spy, spy, spy, spy, mem, fixedClock{}, cryptoRNG{})
+
+	// When: invoke all 10 query, search, tally, label, and graph commands.
+	if _, err := svc.Ready(t.Context(), core.ReadyRequest{Shared: human()}); err != nil {
+		t.Fatalf("Ready: %v", err)
+	}
+	if _, err := svc.QueryList(t.Context(), core.QueryListRequest{Shared: human()}); err != nil {
+		t.Fatalf("QueryList: %v", err)
+	}
+	if _, err := svc.QueryBlocked(t.Context(), core.QueryBlockedRequest{Shared: human()}); err != nil {
+		t.Fatalf("QueryBlocked: %v", err)
+	}
+	if _, err := svc.QueryClosable(t.Context(), core.QueryClosableRequest{Shared: human()}); err != nil {
+		t.Fatalf("QueryClosable: %v", err)
+	}
+	if _, err := svc.QuerySearch(t.Context(), core.QuerySearchRequest{Shared: human(), Query: "needle", IncludeComments: true}); err != nil {
+		t.Fatalf("QuerySearch: %v", err)
+	}
+	if _, err := svc.CommentSearch(t.Context(), core.CommentSearchRequest{Shared: human(), Query: "needle", Ready: true}); err != nil {
+		t.Fatalf("CommentSearch: %v", err)
+	}
+	if _, err := svc.QueryTally(t.Context(), human()); err != nil {
+		t.Fatalf("QueryTally: %v", err)
+	}
+	if _, err := svc.LabelList(t.Context(), core.LabelListRequest{Shared: human()}); err != nil {
+		t.Fatalf("LabelList: %v", err)
+	}
+	if _, err := svc.RelSummary(t.Context(), human(), false); err != nil {
+		t.Fatalf("RelSummary: %v", err)
+	}
+	if _, err := svc.RelGraph(t.Context(), human(), false); err != nil {
+		t.Fatalf("RelGraph: %v", err)
+	}
+
+	// Then: all 10 commands used OpenRead, and none loaded every operation or every ticket.
+	if spy.openReadCalls != 10 {
+		t.Fatalf("expected 10 OpenRead calls across the 10 commands, got %d", spy.openReadCalls)
+	}
+	if spy.allOpsCalls != 0 {
+		t.Fatalf("expected 0 AllOperations() calls across all 10 query/search/tally/label/graph commands, got %d", spy.allOpsCalls)
+	}
+	if spy.activeGraphCalls != 0 {
+		t.Errorf("expected 0 LoadActiveGraph() calls across all 10 query/search/tally/label/graph commands, got %d", spy.activeGraphCalls)
+	}
+}
+
+func TestService_RelSummaryAndGraph_IncludeClosed_NeverCallAllOperations(t *testing.T) {
+	t.Parallel()
+
+	// Given
+	_, mem := newSeededWorkspace(t, seedTicket{ID: "APP-aaaaaa", State: crdt.StateClosed})
+	spy := &spySplitStore{Store: mem}
+	svc := core.NewService(spy, spy, spy, spy, mem, fixedClock{}, cryptoRNG{})
+
+	// When
+	_, summaryErr := svc.RelSummary(t.Context(), human(), true)
+	_, graphErr := svc.RelGraph(t.Context(), human(), true)
+
+	// Then
+	if summaryErr != nil || graphErr != nil {
+		t.Fatalf("expected success, got RelSummary: %v; RelGraph: %v", summaryErr, graphErr)
+	}
+	if spy.allOpsCalls != 0 {
+		t.Errorf("expected 0 AllOperations() calls, got %d", spy.allOpsCalls)
+	}
+}
+
+func TestService_RelSummaryAndGraph_QueryTicketsOnlyByUnclosedState(t *testing.T) {
+	t.Parallel()
+
+	commands := map[string]func(*core.Service) error{
+		"rel summary": func(svc *core.Service) error {
+			_, err := svc.RelSummary(t.Context(), human(), false)
+			return err
+		},
+		"rel graph": func(svc *core.Service) error {
+			_, err := svc.RelGraph(t.Context(), human(), false)
+			return err
+		},
+	}
+	for name, run := range commands {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			// Given
+			_, mem := newSeededWorkspace(t,
+				seedTicket{ID: "APP-aaaaaa"},
+				seedTicket{ID: "APP-bbbbbb", Parent: "APP-aaaaaa", State: crdt.StateClosed},
+			)
+			spy := &spySplitStore{Store: mem}
+
+			// When
+			err := run(core.NewService(spy, spy, spy, spy, mem, fixedClock{}, cryptoRNG{}))
+			// Then
+			if err != nil {
+				t.Fatalf("expected success, got %v", err)
+			}
+			want := []core.TicketQuery{{States: []crdt.State{crdt.StateOpen, crdt.StateDeferred}}}
+			if diff := cmp.Diff(want, spy.queryTicketsReqs); diff != "" {
+				t.Errorf("ticket queries (-want +got):\n%s", diff)
+			}
+		})
+	}
+}
+
+func TestService_QueryTally_OpenOnlyInvariantAndZeroOpenClaims(t *testing.T) {
+	t.Parallel()
+
+	// Given: a workspace with only closed and deferred tickets (one claimed) and zero open tickets.
+	baseSvc, mem := newSeededWorkspace(t,
+		seedTicket{ID: "APP-aaaaaa", State: crdt.StateClosed, ClaimToken: "tok-c"},
+		seedTicket{ID: "APP-bbbbbb", State: crdt.StateDeferred},
+	)
+	spy := &spySplitStore{Store: mem}
+	svc := core.NewService(spy, spy, spy, spy, mem, fixedClock{}, cryptoRNG{})
+
+	// When: QueryTally runs with zero open tickets.
+	tally, err := svc.QueryTally(t.Context(), human())
+	// Then: zero QueryTickets calls made, live claim on closed ticket still counted.
+	if err != nil {
+		t.Fatalf("QueryTally(zero open): %v", err)
+	}
+	if tally.Total != 2 || tally.Open != 0 || tally.Closed != 1 || tally.Deferred != 1 || tally.Claimed != 1 {
+		t.Fatalf("unexpected tally with zero open tickets: %+v", tally)
+	}
+	if len(spy.queryTicketsReqs) != 0 || spy.allOpsCalls != 0 {
+		t.Fatalf("expected 0 QueryTickets and 0 AllOperations when Open==0, got qt=%d allOps=%d", len(spy.queryTicketsReqs), spy.allOpsCalls)
+	}
+
+	// Given: now add an open ticket and run QueryTally again.
+	if _, err := baseSvc.TicketCreate(t.Context(), core.TicketCreateRequest{Shared: human(), Title: "Open item"}); err != nil {
+		t.Fatalf("TicketCreate: %v", err)
+	}
+	spy.queryTicketsReqs = nil
+	tally2, err2 := svc.QueryTally(t.Context(), human())
+	if err2 != nil {
+		t.Fatalf("QueryTally(with open): %v", err2)
+	}
+	if tally2.Open != 1 || tally2.Ready != 1 || tally2.Claimed != 1 {
+		t.Fatalf("unexpected tally with open ticket: %+v", tally2)
+	}
+	if len(spy.queryTicketsReqs) != 1 || len(spy.queryTicketsReqs[0].States) != 1 || spy.queryTicketsReqs[0].States[0] != crdt.StateOpen {
+		t.Fatalf("expected QueryTally to query strictly States=[open], got %+v", spy.queryTicketsReqs)
+	}
+}
+
+func TestService_QueryTally_ExcludesOrphanedPostMergeClaim(t *testing.T) {
+	t.Parallel()
+
+	// Given: a locally claimed open ticket that is deleted via BundleMerge, leaving an orphaned claim record.
+	base := []seedTicket{
+		{ID: "APP-aaaaaa", ClaimToken: "tok-a"},
+		{ID: "APP-bbbbbb"},
+	}
+	svc, store := newSeededWorkspace(t, base...)
+	delOp := remoteOperation("APP-aaaaaa", "op-del-a", 10, crdt.OpTicketDelete, crdt.Payload{
+		ObservedLeafOps: []string{opID("create", "APP-aaaaaa")},
+	})
+	delOp.CausalParent = new(opID("create", "APP-aaaaaa"))
+	bundlePath := writeBundle(t, store, append(seedOperations(base...), delOp)...)
+	if _, err := svc.BundleMerge(t.Context(), human(), bundlePath, false, 60); err != nil {
+		t.Fatalf("BundleMerge: %v", err)
+	}
+
+	// When: QueryTally runs.
+	tally, err := svc.QueryTally(t.Context(), human())
+	// Then: orphaned claim on the deleted ticket is not counted in Claimed.
+	if err != nil {
+		t.Fatalf("QueryTally: %v", err)
+	}
+	if tally.Total != 1 || tally.Open != 1 || tally.Ready != 1 || tally.Claimed != 0 {
+		t.Fatalf("unexpected tally after orphaned claim: %+v", tally)
+	}
+}
+
+func TestService_ScopedWriteCommands_NeverCallAllOperations(t *testing.T) {
+	t.Parallel()
+
+	// Given: an initialized workspace wrapped in spySplitStore.
+	_, mem := newSeededWorkspace(t)
+	spy := &spySplitStore{Store: mem}
+	svc := core.NewService(spy, spy, spy, spy, mem, fixedClock{t: time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)}, cryptoRNG{})
+
+	// When: exercise all 15 local mutating commands (+ StateCloseCompleted dry-run).
+	parent, err := svc.TicketCreate(t.Context(), core.TicketCreateRequest{Shared: human(), Title: "Parent"})
+	if err != nil {
+		t.Fatalf("TicketCreate(parent): %v", err)
+	}
+	child, err := svc.TicketCreate(t.Context(), core.TicketCreateRequest{Shared: human(), Title: "Child", Parent: new(parent.TicketID)})
+	if err != nil {
+		t.Fatalf("TicketCreate(child): %v", err)
+	}
+	peer, err := svc.TicketCreate(t.Context(), core.TicketCreateRequest{Shared: human(), Title: "Peer"})
+	if err != nil {
+		t.Fatalf("TicketCreate(peer): %v", err)
+	}
+	extra, err := svc.TicketCreate(t.Context(), core.TicketCreateRequest{Shared: human(), Title: "Extra"})
+	if err != nil {
+		t.Fatalf("TicketCreate(extra): %v", err)
+	}
+
+	if _, err := svc.TicketUpdate(t.Context(), core.TicketUpdateRequest{Shared: human(), TicketID: child.TicketID, Title: new("Child Updated")}); err != nil {
+		t.Fatalf("TicketUpdate: %v", err)
+	}
+	if _, _, _, err := svc.LabelSet(t.Context(), human(), "env:prod", parent.TicketID); err != nil {
+		t.Fatalf("LabelSet: %v", err)
+	}
+	if _, err := svc.LabelPropagate(t.Context(), human(), "env", parent.TicketID); err != nil {
+		t.Fatalf("LabelPropagate: %v", err)
+	}
+	if _, _, err := svc.LabelRemove(t.Context(), human(), "env", child.TicketID); err != nil {
+		t.Fatalf("LabelRemove: %v", err)
+	}
+	if _, err := svc.CommentAdd(t.Context(), human(), child.TicketID, "scoped write comment"); err != nil {
+		t.Fatalf("CommentAdd: %v", err)
+	}
+	if _, err := svc.RelAdd(t.Context(), core.RelMutateRequest{Shared: human(), Source: child.TicketID, Type: core.RelBlockedBy, Target: peer.TicketID}); err != nil {
+		t.Fatalf("RelAdd: %v", err)
+	}
+	if _, err := svc.RelRemove(t.Context(), core.RelMutateRequest{Shared: human(), Source: child.TicketID, Type: core.RelBlockedBy, Target: peer.TicketID}); err != nil {
+		t.Fatalf("RelRemove: %v", err)
+	}
+
+	acq, err := svc.ClaimAcquire(t.Context(), core.ClaimAcquireRequest{Shared: human(), TicketID: child.TicketID, Ready: true})
+	if err != nil {
+		t.Fatalf("ClaimAcquire: %v", err)
+	}
+	nextCl, err := svc.ClaimNext(t.Context(), core.ClaimNextRequest{Shared: human()})
+	if err != nil {
+		t.Fatalf("ClaimNext: %v", err)
+	}
+
+	if _, err := svc.StateDefer(t.Context(), core.StateDeferRequest{Shared: human(), TicketID: child.TicketID, Token: tokenOf(acq.ClaimToken)}); err != nil {
+		t.Fatalf("StateDefer: %v", err)
+	}
+	if _, err := svc.StateUndefer(t.Context(), core.StateUndeferRequest{Shared: human(), TicketID: child.TicketID, TicketIDSet: true}); err != nil {
+		t.Fatalf("StateUndefer(single): %v", err)
+	}
+	if _, err := svc.StateDefer(t.Context(), core.StateDeferRequest{Shared: human(), TicketID: child.TicketID}); err != nil {
+		t.Fatalf("StateDefer(second): %v", err)
+	}
+	if _, err := svc.StateUndefer(t.Context(), core.StateUndeferRequest{Shared: human(), Parent: parent.TicketID, ParentSet: true}); err != nil {
+		t.Fatalf("StateUndefer(batch): %v", err)
+	}
+
+	if _, err := svc.StateClose(t.Context(), core.StateCloseRequest{Shared: human(), TicketID: child.TicketID, ClosingReason: "done"}); err != nil {
+		t.Fatalf("StateClose: %v", err)
+	}
+	if _, err := svc.StateCloseCompleted(t.Context(), core.StateCloseCompletedRequest{Shared: human(), DryRun: true}); err != nil {
+		t.Fatalf("StateCloseCompleted(dry-run): %v", err)
+	}
+	if _, err := svc.StateCloseCompleted(t.Context(), core.StateCloseCompletedRequest{Shared: human()}); err != nil {
+		t.Fatalf("StateCloseCompleted(live): %v", err)
+	}
+
+	// Delete the claimed ticket from ClaimNext with its token, plus the extra ticket.
+	if _, err := svc.TicketDelete(t.Context(), core.TicketDeleteRequest{Shared: human(), TicketID: nextCl.TicketID, Token: tokenOf(nextCl.ClaimToken)}); err != nil {
+		t.Fatalf("TicketDelete(claimed): %v", err)
+	}
+	delTarget := extra.TicketID
+	if nextCl.TicketID == extra.TicketID {
+		delTarget = peer.TicketID
+	}
+	if _, err := svc.TicketDelete(t.Context(), core.TicketDeleteRequest{Shared: human(), TicketID: delTarget}); err != nil {
+		t.Fatalf("TicketDelete(unclaimed): %v", err)
+	}
+
+	// Then: zero AllOperations() calls occurred across all 15 write commands.
+	if spy.allOpsCalls != 0 {
+		t.Fatalf("expected 0 AllOperations() calls across all 15 write commands, got %d", spy.allOpsCalls)
+	}
+}
+
+func TestService_CommentAndClose_WithDeletedRelationshipPeer_ExcludesDeletedPeerSlotFromObservedOps(t *testing.T) {
+	t.Parallel()
+
+	// Given: ticket A related to live peer B and deleted peer C.
+	svc, store := newSeededWorkspace(t,
+		seedTicket{ID: "APP-aaaaaa"},
+		seedTicket{ID: "APP-bbbbbb"},
+		seedTicket{ID: "APP-cccccc"},
+	)
+	if _, err := svc.RelAdd(t.Context(), core.RelMutateRequest{Shared: human(), Source: "APP-aaaaaa", Type: core.RelRelatedTo, Target: "APP-bbbbbb"}); err != nil {
+		t.Fatalf("given RelAdd B: %v", err)
+	}
+	if _, err := svc.RelAdd(t.Context(), core.RelMutateRequest{Shared: human(), Source: "APP-aaaaaa", Type: core.RelBlockedBy, Target: "APP-cccccc"}); err != nil {
+		t.Fatalf("given RelAdd C: %v", err)
+	}
+	if _, err := svc.TicketDelete(t.Context(), core.TicketDeleteRequest{Shared: human(), TicketID: "APP-cccccc"}); err != nil {
+		t.Fatalf("given TicketDelete C: %v", err)
+	}
+
+	// Identify the winning op IDs for (A, B) and (A, C) from the operation log.
+	before := takeSnapshot(t, store)
+	var opAB, opAC string
+	for _, op := range before.Operations {
+		if op.OpType == crdt.OpRelatedSet && op.Endpoints == [2]string{"APP-aaaaaa", "APP-bbbbbb"} {
+			opAB = op.OpID
+		}
+		if op.OpType == crdt.OpBlockingSet && op.Endpoints == [2]string{"APP-aaaaaa", "APP-cccccc"} {
+			opAC = op.OpID
+		}
+	}
+	if opAB == "" || opAC == "" {
+		t.Fatalf("expected relationship op IDs, got opAB=%q opAC=%q", opAB, opAC)
+	}
+
+	// When: add a comment and close ticket A.
+	if _, err := svc.CommentAdd(t.Context(), human(), "APP-aaaaaa", "after peer C deleted"); err != nil {
+		t.Fatalf("CommentAdd: %v", err)
+	}
+	if _, err := svc.StateClose(t.Context(), core.StateCloseRequest{Shared: human(), TicketID: "APP-aaaaaa", ClosingReason: "closed"}); err != nil {
+		t.Fatalf("StateClose: %v", err)
+	}
+
+	// Then: both emitted OpCommentAdd operations include live peer opAB and exclude deleted peer opAC.
+	after := takeSnapshot(t, store)
+	requireValidHistory(t, after)
+	var commentOps []crdt.Operation
+	for _, op := range after.operationsSince(before) {
+		if op.OpType == crdt.OpCommentAdd {
+			commentOps = append(commentOps, op)
+		}
+	}
+	if len(commentOps) != 2 {
+		t.Fatalf("expected 2 comment_add ops, got %d", len(commentOps))
+	}
+	for _, op := range commentOps {
+		if !slices.Contains(op.Payload.ObservedSlotOps, opAB) {
+			t.Fatalf("expected %s to include live peer op %s in ObservedSlotOps=%v", op.OpID, opAB, op.Payload.ObservedSlotOps)
+		}
+		if slices.Contains(op.Payload.ObservedSlotOps, opAC) {
+			t.Fatalf("expected %s to exclude deleted peer op %s from ObservedSlotOps=%v", op.OpID, opAC, op.Payload.ObservedSlotOps)
+		}
 	}
 }

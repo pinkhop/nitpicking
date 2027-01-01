@@ -275,7 +275,7 @@ func tokenizeStyledSpans(spans []mdSpan, fallbackSpaceStyle mdInlineStyle) []mdW
 				if start >= 0 {
 					seg := sp.text[start:i]
 					cur = append(cur, mdSpan{text: seg, style: sp.style})
-					curW += lipgloss.Width(seg)
+					curW += displayWidth(seg)
 					start = -1
 				}
 				flushWord()
@@ -287,14 +287,14 @@ func tokenizeStyledSpans(spans []mdSpan, fallbackSpaceStyle mdInlineStyle) []mdW
 		if start >= 0 {
 			seg := sp.text[start:]
 			cur = append(cur, mdSpan{text: seg, style: sp.style})
-			curW += lipgloss.Width(seg)
+			curW += displayWidth(seg)
 		}
 	}
 	flushWord()
 	return words
 }
 
-// splitWordByWidth breaks a single overlong word cleanly on rune display-cell boundaries.
+// splitWordByWidth breaks a single overlong word on grapheme cluster boundaries.
 func splitWordByWidth(w mdWord, firstLimit, contLimit int) []mdWord {
 	var out []mdWord
 	var cur []mdSpan
@@ -313,17 +313,16 @@ func splitWordByWidth(w mdWord, firstLimit, contLimit int) []mdWord {
 
 	for _, piece := range w.pieces {
 		var seg strings.Builder
-		for _, r := range piece.text {
-			rw := lipgloss.Width(string(r))
-			if curW > 0 && curW+rw > limit {
+		for _, cluster := range splitGraphemeClusters(piece.text) {
+			if curW > 0 && curW+cluster.columns > limit {
 				if seg.Len() > 0 {
 					cur = append(cur, mdSpan{text: seg.String(), style: piece.style})
 					seg.Reset()
 				}
 				flush()
 			}
-			seg.WriteRune(r)
-			curW += rw
+			seg.WriteString(cluster.text)
+			curW += cluster.columns
 		}
 		if seg.Len() > 0 {
 			cur = append(cur, mdSpan{text: seg.String(), style: piece.style})

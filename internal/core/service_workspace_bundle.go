@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"slices"
+	"strings"
 
 	"github.com/pinkhop/nitpicking/internal/bundle"
 	"github.com/pinkhop/nitpicking/internal/crdt"
@@ -53,7 +54,7 @@ type BundleCompareResult struct {
 
 // WorkspaceInit initializes a new .np/ workspace (NP-CMD-WORKSPACE-001).
 func (s *Service) WorkspaceInit(ctx context.Context, shared SharedOptions, posPrefix string) (WorkspaceInfo, error) {
-	if shared.Mode == ModeNit {
+	if shared.Mode != ModeNitpicking {
 		return WorkspaceInfo{}, NewError(CategoryValidationError, "unsupported_command", "Unsupported command",
 			"workspace init is not available in nit")
 	}
@@ -94,7 +95,7 @@ func (s *Service) WorkspaceInit(ctx context.Context, shared SharedOptions, posPr
 		return WorkspaceInfo{}, err
 	}
 
-	info, err := s.workspaces.InitWorkspace(ctx, rootDir, prefix, replicaID, salt)
+	info, err := s.workspaceManager.InitWorkspace(ctx, rootDir, prefix, replicaID, salt)
 	if err != nil {
 		return WorkspaceInfo{}, s.translateErr(shared.Mode, err)
 	}
@@ -104,183 +105,324 @@ func (s *Service) WorkspaceInit(ctx context.Context, shared SharedOptions, posPr
 // WorkspaceInfo returns resolved workspace path, prefix, and replica ID (NP-CMD-WORKSPACE-002).
 func (s *Service) WorkspaceInfo(ctx context.Context, shared SharedOptions) (WorkspaceInfo, error) {
 	var out WorkspaceInfo
-	err := s.openRead(ctx, shared, nil, func(info WorkspaceInfo, _ ReadModel, _ WorkspaceReader) error {
-		out = info
+	err := s.openRead(ctx, shared, nil, func(r ReadSession) error {
+		out = r.Metadata()
 		return nil
 	})
 	return out, err
 }
 
-// WorkspaceDoctor runs read-only workspace health diagnostics (NP-CMD-WORKSPACE-003..004, NP-DIAGNOSTICS-001..002).
+// PlanWorkspaceUpgrade performs a read-only pre-flight schema upgrade inspection
+// for nitpicking workspace upgrade (skipping --author per NP-FLAGS-002 item 2).
+func (s *Service) PlanWorkspaceUpgrade(ctx context.Context, shared SharedOptions) (WorkspaceUpgradePlan, error) {
+	if shared.Mode != ModeNitpicking {
+		return WorkspaceUpgradePlan{}, NewError(CategoryValidationError, "unsupported_command", "Unsupported command",
+			"workspace upgrade is not available in nit")
+	}
+	opts, err := buildDiscoveryOptions(shared)
+	if err != nil {
+		return WorkspaceUpgradePlan{}, err
+	}
+	plan, err := s.workspaceManager.PlanWorkspaceUpgrade(ctx, opts)
+	if err != nil {
+		return WorkspaceUpgradePlan{}, s.translateRecoveryErr(ctx, shared.Mode, opts, err)
+	}
+	return plan, nil
+}
+
+// WorkspaceUpgrade atomically upgrades a prior-schema workspace to the current schema,
+// rotating salt and replica_id, preserving the monotonic HLC ceiling, and clearing active claims.
+func (s *Service) WorkspaceUpgrade(ctx context.Context, shared SharedOptions) (WorkspaceUpgradeResult, error) {
+	if shared.Mode != ModeNitpicking {
+		return WorkspaceUpgradeResult{}, NewError(CategoryValidationError, "unsupported_command", "Unsupported command",
+			"workspace upgrade is not available in nit")
+	}
+	opts, err := buildDiscoveryOptions(shared)
+	if err != nil {
+		return WorkspaceUpgradeResult{}, err
+	}
+	newReplicaID, err := GenerateReplicaID(s.rng)
+	if err != nil {
+		return WorkspaceUpgradeResult{}, err
+	}
+	newSalt, err := GenerateSalt(s.rng)
+	if err != nil {
+		return WorkspaceUpgradeResult{}, err
+	}
+	// An HLC past the supported ceiling would make every later write to the workspace fail, so
+	// a clock outside the supported range stops the upgrade before it starts.
+	minHLC, err := AdvanceLocal(crdt.HLC{}, s.clock.NowUTC().UTC().UnixMilli())
+	if err != nil {
+		return WorkspaceUpgradeResult{}, err
+	}
+	res, err := s.workspaceManager.Upgrade(ctx, opts, newReplicaID, newSalt, minHLC.PhysicalMS)
+	if err != nil {
+		return WorkspaceUpgradeResult{}, s.translateRecoveryErr(ctx, shared.Mode, opts, err)
+	}
+	return res, nil
+}
+
+func doctorOpenErrorRemediation(kind StorageFailureKind, npPath string, mode ClientMode) string {
+	switch kind {
+	case StorageWorkspaceUpgradeRequired:
+		if mode == ModeNitpicking {
+			return upgradeWorkspaceAdvice(npPath)
+		}
+		return "Ask the person who initialized or administers this workspace to upgrade its storage schema."
+	case StorageWorkspaceIncompatible:
+		if mode == ModeNitpicking {
+			return "Upgrade nitpicking to a version that supports this workspace schema."
+		}
+		return "Upgrade nit to a version that supports this workspace schema."
+	case StorageWorkspaceTampered, StorageWorkspaceCorrupt:
+		if mode == ModeNitpicking {
+			return replaceWorkspaceAdvice(npPath)
+		}
+		return "Workspace storage cannot be opened or repaired via nit; escalate to a human operator."
+	case StorageFailureUnknown, StorageLockTimeout, StorageIOError:
+	default:
+	}
+	if mode == ModeNitpicking {
+		return inaccessibleWorkspaceAdvice(npPath)
+	}
+	return "Workspace storage cannot be opened or repaired via nit; escalate to a human operator."
+}
+
+// maxTicketsInDriftMessage limits how many tickets one drift finding names.
+const maxTicketsInDriftMessage = 5
+
+// materializedDriftMessage names the affected tickets in the message, because the
+// finding's own ticket_ids must be empty (NP-DIAGNOSTICS-002).
+func materializedDriftMessage(drift MaterializedTableDrift) string {
+	named := strings.Join(drift.TicketIDs[:min(len(drift.TicketIDs), maxTicketsInDriftMessage)], ", ")
+	if unnamed := len(drift.TicketIDs) - maxTicketsInDriftMessage; unnamed > 0 {
+		named += fmt.Sprintf(", and %d more ticket(s)", unnamed)
+	}
+	return fmt.Sprintf("table %s disagrees with the operations log (%d missing row(s), %d extra row(s), %d changed row(s)) for %s",
+		drift.TableName, drift.MissingRows, drift.ExtraRows, drift.ChangedRows, named)
+}
+
+// tallyDriftMessage counts the rows for unknown states without naming them, because their
+// names are arbitrary text from the database and the message may be printed to a terminal.
+func tallyDriftMessage(drift []StateTallyDrift) string {
+	differences := make([]string, 0, len(drift))
+	unknownStates := 0
+	for _, d := range drift {
+		if d.Actual == nil {
+			unknownStates++
+			continue
+		}
+		stored := "no row"
+		if d.Stored != nil {
+			stored = fmt.Sprintf("%d ticket(s), %d comment(s)", d.Stored.Tickets, d.Stored.Comments)
+		}
+		differences = append(differences, fmt.Sprintf("%s (stored: %s; actual: %d ticket(s), %d comment(s))",
+			d.State, stored, d.Actual.Tickets, d.Actual.Comments))
+	}
+	if unknownStates > 0 {
+		differences = append(differences, fmt.Sprintf("%d row(s) for unknown states", unknownStates))
+	}
+	return "table workspace_tallies disagrees with the tickets and ticket_comments tables: " + strings.Join(differences, ", ")
+}
+
+// WorkspaceDoctor runs read-only workspace health diagnostics in a single read transaction
+// (NP-CMD-WORKSPACE-003..004, NP-DIAGNOSTICS-001..002).
 func (s *Service) WorkspaceDoctor(ctx context.Context, shared SharedOptions) (DoctorReport, error) {
-	expPrefix, err := validateSharedPrefixAndWorkspace(shared)
+	opts, err := buildDiscoveryOptions(shared)
 	if err != nil {
 		return DoctorReport{}, err
 	}
 
-	targetPath, unreadableErr, dErr := s.workspaces.DiscoverForDoctor(ctx, DiscoveryOptions{
-		ExplicitWorkspace: shared.ExplicitWorkspace,
-		ExplicitPrefix:    expPrefix,
-		CWD:               shared.CWD,
-	})
-	if dErr != nil {
-		return DoctorReport{}, s.translateErr(shared.Mode, dErr)
-	}
-	if unreadableErr != nil {
-		if unreadableErr.Kind == StorageLockTimeout {
-			return DoctorReport{}, TranslateStorageErrorForMode(unreadableErr, shared.Mode)
+	var report DoctorReport
+	iErr := s.inspector.InspectWorkspace(ctx, opts, func(integrity IntegrityReport, r ReadSession) error {
+		targetPath := integrity.WorkspacePath
+		if integrity.OpenError != nil {
+			if integrity.OpenError.Kind == StorageLockTimeout {
+				return TranslateStorageErrorForMode(integrity.OpenError, shared.Mode)
+			}
+			remediation := doctorOpenErrorRemediation(integrity.OpenError.Kind, targetPath, shared.Mode)
+			if integrity.WorkspaceMissing && shared.Mode == ModeNitpicking {
+				remediation = missingWorkspaceAdvice(targetPath)
+			}
+			report = DoctorReport{
+				WorkspacePath: targetPath,
+				Healthy:       false,
+				Findings: []DoctorFinding{{
+					CheckID:      "workspace_integrity",
+					Category:     "integrity",
+					Severity:     "error",
+					TicketIDs:    []string{},
+					Message:      integrity.OpenError.Error(),
+					WhyItMatters: "Workspace storage cannot be opened or verified.",
+					Remediation:  remediation,
+					Fixable:      false,
+				}},
+			}
+			return nil
 		}
-		remediation := "Workspace storage cannot be opened or repaired via nit; ensure a valid .np/ workspace exists or escalate to a human operator."
-		if shared.Mode == ModeNitpicking {
-			remediation = "Ensure a valid .np/ workspace exists or restore from a known good bundle."
-		}
-		return DoctorReport{
-			WorkspacePath: targetPath,
-			Healthy:       false,
-			Findings: []DoctorFinding{{
-				CheckID:      "workspace_integrity",
-				Category:     "integrity",
-				Severity:     "error",
-				TicketIDs:    []string{},
-				Message:      unreadableErr.Error(),
-				WhyItMatters: "Workspace storage cannot be opened or verified.",
-				Remediation:  remediation,
-				Fixable:      false,
-			}},
-		}, nil
-	}
 
-	integrity, iErr := s.workspaces.InspectIntegrity(ctx, targetPath)
-	if iErr != nil {
-		return DoctorReport{}, s.translateErr(shared.Mode, iErr)
-	}
-	if integrity.OpenError != nil {
-		if integrity.OpenError.Kind == StorageLockTimeout {
-			return DoctorReport{}, TranslateStorageErrorForMode(integrity.OpenError, shared.Mode)
-		}
-		remediation := "Workspace storage cannot be opened or repaired via nit; escalate to a human operator."
-		if shared.Mode == ModeNitpicking {
-			remediation = "Restore from a valid bundle or re-initialize the workspace."
-		}
-		return DoctorReport{
-			WorkspacePath: targetPath,
-			Healthy:       false,
-			Findings: []DoctorFinding{{
-				CheckID:      "workspace_integrity",
-				Category:     "integrity",
-				Severity:     "error",
-				TicketIDs:    []string{},
-				Message:      integrity.OpenError.Error(),
-				WhyItMatters: "Workspace storage cannot be opened or verified.",
-				Remediation:  remediation,
-				Fixable:      false,
-			}},
-		}, nil
-	}
-
-	if integrity.MetadataFailed {
-		remediation := "Workspace metadata cannot be repaired via nit; escalate to a human operator to restore the workspace."
-		if shared.Mode == ModeNitpicking {
-			remediation = "Restore from a known good bundle with nitpicking bundle restore."
-		}
-		return DoctorReport{
-			WorkspacePath: targetPath,
-			Healthy:       false,
-			Findings: []DoctorFinding{{
-				CheckID:      "workspace_integrity",
-				Category:     "integrity",
-				Severity:     "error",
-				TicketIDs:    []string{},
-				Message:      "workspace_meta table failed integrity verification",
-				WhyItMatters: "Workspace metadata cannot be trusted, so ticket data cannot be verified.",
-				Remediation:  remediation,
-				Fixable:      false,
-			}},
-		}, nil
-	}
-
-	var findings []DoctorFinding
-	for _, tf := range integrity.TableFailures {
-		remediation := "Workspace storage integrity cannot be repaired via nit; escalate to a human operator."
-		if shared.Mode == ModeNitpicking {
-			remediation = "Restore from a known good bundle or inspect storage integrity."
-		}
-		findings = append(findings, DoctorFinding{
-			CheckID:      "workspace_integrity",
-			Category:     "integrity",
-			Severity:     "error",
-			TicketIDs:    []string{},
-			Message:      fmt.Sprintf("table %s failed integrity verification (%d failing row(s), %d failing bucket(s))", tf.TableName, tf.FailingRows, tf.FailingBuckets),
-			WhyItMatters: "Out-of-band modification or corruption was detected in workspace storage.",
-			Remediation:  remediation,
-			Fixable:      false,
-		})
-	}
-
-	if len(integrity.TableFailures) == 0 {
-		if integrity.FTSDrifted {
-			remediation := "The search index cannot be rebuilt via nit; escalate to a human operator to rebuild it."
+		if integrity.MetadataFailed {
+			remediation := "Workspace metadata cannot be repaired via nit; escalate to a human operator to restore the workspace."
 			if shared.Mode == ModeNitpicking {
-				remediation = "Run nitpicking workspace fix search_index to rebuild the FTS5 search index."
+				remediation = damagedWorkspaceAdvice(integrity)
+			}
+			report = DoctorReport{
+				WorkspacePath: targetPath,
+				Healthy:       false,
+				Findings: []DoctorFinding{{
+					CheckID:      "workspace_integrity",
+					Category:     "integrity",
+					Severity:     "error",
+					TicketIDs:    []string{},
+					Message:      "workspace_meta table failed integrity verification",
+					WhyItMatters: "Workspace metadata cannot be trusted, so ticket data cannot be verified.",
+					Remediation:  remediation,
+					Fixable:      false,
+				}},
+			}
+			return nil
+		}
+
+		var findings []DoctorFinding
+		for _, tf := range integrity.TableFailures {
+			remediation := "Workspace storage integrity cannot be repaired via nit; escalate to a human operator."
+			if shared.Mode == ModeNitpicking {
+				remediation = damagedWorkspaceAdvice(integrity)
 			}
 			findings = append(findings, DoctorFinding{
-				CheckID:      "search_index",
+				CheckID:      "workspace_integrity",
 				Category:     "integrity",
 				Severity:     "error",
 				TicketIDs:    []string{},
-				Message:      "FTS5 search index has drifted from materialized ticket and comment records",
-				WhyItMatters: "Search queries may miss matching tickets or comments until the index is rebuilt.",
+				Message:      fmt.Sprintf("table %s failed integrity verification (%d failing row(s), %d failing bucket(s))", tf.TableName, tf.FailingRows, tf.FailingBuckets),
+				WhyItMatters: "Out-of-band modification or corruption was detected in workspace storage.",
 				Remediation:  remediation,
-				Fixable:      shared.Mode == ModeNitpicking,
+				Fixable:      false,
 			})
 		}
 
-		// Read verified operations and claims to run domain checks.
-		rErr := s.workspaces.Read(ctx, targetPath, func(r WorkspaceReader) error {
-			info := r.Metadata()
-			if expPrefix != "" && info.Prefix != expPrefix {
-				pErr := NewError(CategoryPrefixMismatch, "workspace_prefix_mismatch", "Prefix mismatch",
-					fmt.Sprintf("workspace prefix %q does not match expected prefix %q", info.Prefix, expPrefix))
-				pErr.Context = &ErrorContext{ExpectedPrefix: expPrefix, ActualPrefix: info.Prefix}
-				return pErr
+		for _, drift := range integrity.MaterializedDrift {
+			remediation := "Workspace storage integrity cannot be repaired via nit; escalate to a human operator."
+			if shared.Mode == ModeNitpicking {
+				remediation = damagedWorkspaceAdvice(integrity)
 			}
-			ops, err := r.AllOperations()
-			if err != nil {
-				return err
-			}
-			claims, err := r.ListClaims()
-			if err != nil {
-				return err
-			}
-			claimMap := make(map[string]ClaimRecord, len(claims))
-			for _, cl := range claims {
-				claimMap[cl.TicketID] = cl
-			}
-			rm := BuildReadModel(crdt.Reduce(ops), claimMap)
-			findings = append(findings, EvaluateDiagnostics(rm, shared.Mode)...)
-			return nil
-		})
-		if rErr != nil {
-			return DoctorReport{}, s.translateErr(shared.Mode, rErr)
+			findings = append(findings, DoctorFinding{
+				CheckID:      "workspace_integrity",
+				Category:     "integrity",
+				Severity:     "error",
+				TicketIDs:    []string{},
+				Message:      materializedDriftMessage(drift),
+				WhyItMatters: "Commands may show values that do not match the recorded history, and writes to these tickets fail.",
+				Remediation:  remediation,
+				Fixable:      false,
+			})
 		}
-	}
 
-	SortFindings(findings)
-	if findings == nil {
-		findings = []DoctorFinding{}
-	}
-	healthy := true
-	for _, f := range findings {
-		if f.Severity == "error" {
-			healthy = false
-			break
+		if len(integrity.TallyDrift) > 0 {
+			remediation := "Workspace storage integrity cannot be repaired via nit; escalate to a human operator."
+			if shared.Mode == ModeNitpicking {
+				remediation = damagedWorkspaceAdvice(integrity)
+			}
+			findings = append(findings, DoctorFinding{
+				CheckID:      "workspace_integrity",
+				Category:     "integrity",
+				Severity:     "error",
+				TicketIDs:    []string{},
+				Message:      tallyDriftMessage(integrity.TallyDrift),
+				WhyItMatters: "Commands that report ticket and comment totals may show wrong numbers.",
+				Remediation:  remediation,
+				Fixable:      false,
+			})
 		}
+
+		if len(integrity.TableFailures) == 0 && r != nil {
+			if integrity.SearchIndexDrifted {
+				remediation := "The search index cannot be rebuilt via nit; escalate to a human operator to rebuild it."
+				if shared.Mode == ModeNitpicking {
+					remediation = rebuildSearchIndexAdvice(targetPath)
+				}
+				findings = append(findings, DoctorFinding{
+					CheckID:      "search_index",
+					Category:     "integrity",
+					Severity:     "error",
+					TicketIDs:    []string{},
+					Message:      "FTS5 search index is missing, damaged, or out of date",
+					WhyItMatters: "Searches may fail or miss matching tickets or comments until the index is rebuilt.",
+					Remediation:  remediation,
+					Fixable:      shared.Mode == ModeNitpicking,
+				})
+			}
+
+			ops, opsErr := r.AllOperations()
+			if opsErr != nil {
+				if se, ok := errors.AsType[*StorageError](opsErr); ok && se.Kind != StorageLockTimeout {
+					findings = append(findings, DoctorFinding{
+						CheckID:      "workspace_integrity",
+						Category:     "integrity",
+						Severity:     "error",
+						TicketIDs:    []string{},
+						Message:      se.Error(),
+						WhyItMatters: "Workspace operations could not be read or verified.",
+						Remediation:  doctorOpenErrorRemediation(se.Kind, targetPath, shared.Mode),
+						Fixable:      false,
+					})
+				} else {
+					return opsErr
+				}
+			} else {
+				claims, claimsErr := r.ListClaims()
+				if claimsErr != nil {
+					if se, ok := errors.AsType[*StorageError](claimsErr); ok && se.Kind != StorageLockTimeout {
+						findings = append(findings, DoctorFinding{
+							CheckID:      "workspace_integrity",
+							Category:     "integrity",
+							Severity:     "error",
+							TicketIDs:    []string{},
+							Message:      se.Error(),
+							WhyItMatters: "Workspace local claims could not be read or verified.",
+							Remediation:  doctorOpenErrorRemediation(se.Kind, targetPath, shared.Mode),
+							Fixable:      false,
+						})
+					} else {
+						return claimsErr
+					}
+				} else {
+					claimMap := make(map[string]ClaimRecord, len(claims))
+					for _, cl := range claims {
+						claimMap[cl.TicketID] = cl
+					}
+					rm := BuildReadModel(crdt.Reduce(ops), claimMap)
+					findings = append(findings, EvaluateDiagnostics(rm, shared.Mode)...)
+				}
+			}
+		}
+
+		SortFindings(findings)
+		if findings == nil {
+			findings = []DoctorFinding{}
+		}
+		healthy := true
+		for _, f := range findings {
+			if f.Severity == "error" {
+				healthy = false
+				break
+			}
+		}
+		report = DoctorReport{
+			WorkspacePath: targetPath,
+			Healthy:       healthy,
+			Findings:      findings,
+		}
+		return nil
+	})
+	// Cancellation can make any part of the inspection fail, which looks like damage.
+	if err := CanceledError(ctx); err != nil {
+		return DoctorReport{}, s.translateErr(shared.Mode, err)
 	}
-	return DoctorReport{
-		WorkspacePath: targetPath,
-		Healthy:       healthy,
-		Findings:      findings,
-	}, nil
+	if iErr != nil {
+		return DoctorReport{}, s.translateErr(shared.Mode, iErr)
+	}
+	return report, nil
 }
 
 // WorkspaceFix previews or applies one named structural fix (NP-CMD-WORKSPACE-005, NP-DIAGNOSTICS-003).
@@ -293,18 +435,16 @@ func (s *Service) WorkspaceFix(ctx context.Context, shared SharedOptions, checkI
 	switch checkID {
 	case "dangling_parent", "parent_cycle", "depth_exceeded":
 	case "search_index":
-		if shared.Mode == ModeNit {
+		if shared.Mode != ModeNitpicking {
 			return FixResult{}, NewError(CategoryValidationError, "disallowed_fix_check", "Disallowed fix check",
 				fmt.Sprintf("check %q is not in nit's allowlist", checkID))
 		}
-		loc, err := s.discoverWorkspace(ctx, shared)
+		opts, err := buildDiscoveryOptions(shared)
 		if err != nil {
 			return FixResult{}, err
 		}
-		if !dryRun {
-			if err := s.workspaces.RebuildSearchIndex(ctx, loc.Path); err != nil {
-				return FixResult{}, s.translateErr(shared.Mode, err)
-			}
+		if _, err := s.workspaceManager.RepairSearchIndex(ctx, opts, dryRun); err != nil {
+			return FixResult{}, s.translateRecoveryErr(ctx, shared.Mode, opts, err)
 		}
 		return FixResult{
 			CheckID:         checkID,
@@ -317,17 +457,45 @@ func (s *Service) WorkspaceFix(ctx context.Context, shared SharedOptions, checkI
 			fmt.Sprintf("check %q cannot be fixed automatically", checkID))
 	}
 
-	var res FixResult
-	res.CheckID = checkID
-	res.DryRun = dryRun
+	res := FixResult{
+		CheckID: checkID,
+		DryRun:  dryRun,
+	}
 
-	err = s.openWrite(ctx, shared, nil, func(info WorkspaceInfo, rm ReadModel, _ map[string]ClaimRecord, w WorkspaceWriter) error {
-		repairs := planParentFix(checkID, rm.Reduced.Tickets)
+	if dryRun {
+		err = s.openRead(ctx, shared, nil, func(r ReadSession) error {
+			ops, err := r.AllOperations()
+			if err != nil {
+				return err
+			}
+			reduced := crdt.Reduce(ops)
+			repairs := planParentFix(checkID, reduced.Tickets)
+			if repairs == nil {
+				repairs = []ModifiedTicket{}
+			}
+			res.ModifiedTickets = repairs
+			res.AppliedCount = 0
+			return nil
+		})
+		if err != nil {
+			return FixResult{}, err
+		}
+		return res, nil
+	}
+
+	err = s.openWrite(ctx, shared, nil, func(w WriteSession) error {
+		info := w.Metadata()
+		ops, err := w.AllOperations()
+		if err != nil {
+			return err
+		}
+		reduced := crdt.Reduce(ops)
+		repairs := planParentFix(checkID, reduced.Tickets)
 		if repairs == nil {
 			repairs = []ModifiedTicket{}
 		}
 		res.ModifiedTickets = repairs
-		if dryRun || len(repairs) == 0 {
+		if len(repairs) == 0 {
 			res.AppliedCount = 0
 			return nil
 		}
@@ -336,7 +504,7 @@ func (s *Service) WorkspaceFix(ctx context.Context, shared SharedOptions, checkI
 		emitter := newOpEmitter(info, author, nowMS, s.rng)
 
 		for _, rep := range repairs {
-			mt := rm.Reduced.Tickets[rep.TicketID]
+			mt := reduced.Tickets[rep.TicketID]
 			fieldOp, err := emitter.emitTicketOp(rep.TicketID, slotWinningParent(mt.FieldSlots[crdt.FieldParent], mt.CreateOpID), crdt.OpFieldUpdate, crdt.Payload{
 				Field: crdt.FieldParent, FieldValue: nil,
 			})
@@ -356,7 +524,7 @@ func (s *Service) WorkspaceFix(ctx context.Context, shared SharedOptions, checkI
 			if slot := mt.FieldSlots[crdt.FieldParent]; slot.WinningEnd != nil {
 				priorParentOp = slot.WinningEnd.OpID
 			}
-			obsSlotOps := observedSlotOpsWithOverride(rep.TicketID, mt, rm.Reduced, priorParentOp, fieldOp.OpID)
+			obsSlotOps := observedSlotOpsWithOverride(rep.TicketID, mt, reduced, priorParentOp, fieldOp.OpID)
 
 			body := fmt.Sprintf("Automated fix (%s): cleared parent %s.", checkID, rep.ClearedParentID)
 			if _, err := emitter.emitTicketOp(rep.TicketID, &mt.CreateOpID, crdt.OpCommentAdd, crdt.Payload{
@@ -374,7 +542,10 @@ func (s *Service) WorkspaceFix(ctx context.Context, shared SharedOptions, checkI
 		res.AppliedCount = len(repairs)
 		return nil
 	})
-	return res, err
+	if err != nil {
+		return FixResult{}, err
+	}
+	return res, nil
 }
 
 func planParentFix(checkID string, origTickets map[string]*crdt.MaterializedTicket) []ModifiedTicket {
@@ -441,19 +612,13 @@ func planParentFix(checkID string, origTickets map[string]*crdt.MaterializedTick
 
 // WorkspaceReset clears all durable operations and local claims while preserving prefix (NP-CMD-WORKSPACE-006).
 func (s *Service) WorkspaceReset(ctx context.Context, shared SharedOptions) (WorkspaceInfo, error) {
-	if shared.Mode == ModeNit {
+	if shared.Mode != ModeNitpicking {
 		return WorkspaceInfo{}, NewError(CategoryValidationError, "unsupported_command", "Unsupported command",
 			"workspace reset is not available in nit")
 	}
-	loc, err := s.discoverWorkspace(ctx, shared)
+	opts, err := buildDiscoveryOptions(shared)
 	if err != nil {
 		return WorkspaceInfo{}, err
-	}
-	if shared.ExplicitPrefix != "" && loc.Prefix != shared.ExplicitPrefix {
-		pErr := NewError(CategoryPrefixMismatch, "workspace_prefix_mismatch", "Prefix mismatch",
-			fmt.Sprintf("workspace prefix %q does not match expected prefix %q", loc.Prefix, shared.ExplicitPrefix))
-		pErr.Context = &ErrorContext{ExpectedPrefix: shared.ExplicitPrefix, ActualPrefix: loc.Prefix}
-		return WorkspaceInfo{}, pErr
 	}
 
 	newReplicaID, err := GenerateReplicaID(s.rng)
@@ -464,16 +629,16 @@ func (s *Service) WorkspaceReset(ctx context.Context, shared SharedOptions) (Wor
 	if err != nil {
 		return WorkspaceInfo{}, err
 	}
-	info, err := s.workspaces.ResetWorkspace(ctx, loc.Path, newReplicaID, newSalt)
+	info, err := s.workspaceManager.Reset(ctx, opts, newReplicaID, newSalt)
 	if err != nil {
-		return WorkspaceInfo{}, s.translateErr(shared.Mode, err)
+		return WorkspaceInfo{}, s.translateRecoveryErr(ctx, shared.Mode, opts, err)
 	}
 	return info, nil
 }
 
 // BundleCreate writes the workspace's durable operations to a canonical v1 bundle file (NP-CMD-BUNDLE-002..003).
 func (s *Service) BundleCreate(ctx context.Context, shared SharedOptions, outputPath string, outputSet, overwrite bool) (BundleCreateResult, error) {
-	if shared.Mode == ModeNit {
+	if shared.Mode != ModeNitpicking {
 		return BundleCreateResult{}, NewError(CategoryValidationError, "unsupported_command", "Unsupported command",
 			"bundle create is not available in nit")
 	}
@@ -483,7 +648,8 @@ func (s *Service) BundleCreate(ctx context.Context, shared SharedOptions, output
 	}
 
 	var res BundleCreateResult
-	err := s.openRead(ctx, shared, nil, func(info WorkspaceInfo, _ ReadModel, r WorkspaceReader) error {
+	err := s.openRead(ctx, shared, nil, func(r ReadSession) error {
+		info := r.Metadata()
 		dst := outputPath
 		if !outputSet {
 			dst = info.Prefix + ".npb"
@@ -508,7 +674,7 @@ func (s *Service) BundleCreate(ctx context.Context, shared SharedOptions, output
 		if err != nil {
 			return NewError(CategoryValidationError, "invalid_bundle", "Failed to encode bundle", err.Error())
 		}
-		if err := s.bundles.WriteFileAtomic(dst, raw); err != nil {
+		if err := s.bundles.WriteFileAtomic(ctx, dst, raw); err != nil {
 			return err
 		}
 
@@ -525,7 +691,7 @@ func (s *Service) BundleCreate(ctx context.Context, shared SharedOptions, output
 
 // BundleRestore replaces workspace durable state from a bundle file and clears local claims (NP-CMD-BUNDLE-004).
 func (s *Service) BundleRestore(ctx context.Context, shared SharedOptions, inputPath string, toleranceSeconds int64) (BundleRestoreResult, error) {
-	if shared.Mode == ModeNit {
+	if shared.Mode != ModeNitpicking {
 		return BundleRestoreResult{}, NewError(CategoryValidationError, "unsupported_command", "Unsupported command",
 			"bundle restore is not available in nit")
 	}
@@ -535,37 +701,36 @@ func (s *Service) BundleRestore(ctx context.Context, shared SharedOptions, input
 	if toleranceSeconds < 0 {
 		return BundleRestoreResult{}, NewError(CategoryValidationError, "invalid_value", "Invalid --tolerance-seconds", "--tolerance-seconds must be non-negative")
 	}
-
-	loc, err := s.discoverWorkspace(ctx, shared)
+	opts, err := buildDiscoveryOptions(shared)
 	if err != nil {
 		return BundleRestoreResult{}, err
 	}
 
 	absIn := resolvePath(shared.CWD, inputPath)
-	b, validOps, err := s.readAndValidateBundle(shared.Mode, absIn)
-	if err != nil {
-		return BundleRestoreResult{}, err
-	}
-	if b.Prefix != loc.Prefix {
-		pErr := NewError(CategoryPrefixMismatch, "bundle_prefix_mismatch", "Prefix mismatch",
-			fmt.Sprintf("bundle prefix %q does not match workspace prefix %q", b.Prefix, loc.Prefix))
-		pErr.Context = &ErrorContext{ExpectedPrefix: loc.Prefix, ActualPrefix: b.Prefix}
-		return BundleRestoreResult{}, pErr
-	}
-
-	nowMS := s.clock.NowUTC().UTC().UnixMilli()
-	newHLC, err := ValidateAndAdvanceRemote(crdt.HLC{}, nowMS, validOps, toleranceSeconds)
-	if err != nil {
-		return BundleRestoreResult{}, err
-	}
-	newReplicaID, err := GenerateReplicaID(s.rng)
-	if err != nil {
-		return BundleRestoreResult{}, err
-	}
-
 	var res BundleRestoreResult
-	err = s.workspaces.Write(ctx, loc.Path, func(w WorkspaceWriter) error {
+	err = s.writer.OpenWrite(ctx, opts, func(w WriteSession) error {
 		info := w.Metadata()
+		b, validOps, err := s.readAndValidateBundle(shared.Mode, absIn)
+		if err != nil {
+			return err
+		}
+		if b.Prefix != info.Prefix {
+			pErr := NewError(CategoryPrefixMismatch, "bundle_prefix_mismatch", "Prefix mismatch",
+				fmt.Sprintf("bundle prefix %q does not match workspace prefix %q", b.Prefix, info.Prefix))
+			pErr.Context = &ErrorContext{ExpectedPrefix: info.Prefix, ActualPrefix: b.Prefix}
+			return pErr
+		}
+
+		nowMS := s.clock.NowUTC().UTC().UnixMilli()
+		newHLC, err := ValidateAndAdvanceRemote(crdt.HLC{}, nowMS, validOps, toleranceSeconds)
+		if err != nil {
+			return err
+		}
+		newReplicaID, err := GenerateReplicaID(s.rng)
+		if err != nil {
+			return err
+		}
+
 		if err := w.ReplaceAllOperations(validOps, newReplicaID, newHLC); err != nil {
 			return err
 		}
@@ -579,12 +744,12 @@ func (s *Service) BundleRestore(ctx context.Context, shared SharedOptions, input
 		}
 		return nil
 	})
-	return res, s.translateErr(shared.Mode, err)
+	return res, s.translateRecoveryErr(ctx, shared.Mode, opts, err)
 }
 
 // BundleMerge previews or merges a same-prefix bundle into the workspace (NP-CMD-BUNDLE-005).
 func (s *Service) BundleMerge(ctx context.Context, shared SharedOptions, inputPath string, dryRun bool, toleranceSeconds int64) (BundleMergeResult, error) {
-	if shared.Mode == ModeNit {
+	if shared.Mode != ModeNitpicking {
 		return BundleMergeResult{}, NewError(CategoryValidationError, "unsupported_command", "Unsupported command",
 			"bundle merge is not available in nit")
 	}
@@ -595,25 +760,24 @@ func (s *Service) BundleMerge(ctx context.Context, shared SharedOptions, inputPa
 		return BundleMergeResult{}, NewError(CategoryValidationError, "invalid_value", "Invalid --tolerance-seconds", "--tolerance-seconds must be non-negative")
 	}
 
-	loc, err := s.discoverWorkspace(ctx, shared)
-	if err != nil {
-		return BundleMergeResult{}, err
-	}
-
 	absIn := resolvePath(shared.CWD, inputPath)
-	b, validIncoming, err := s.readAndValidateBundle(shared.Mode, absIn)
-	if err != nil {
-		return BundleMergeResult{}, err
-	}
-	if b.Prefix != loc.Prefix {
-		pErr := NewError(CategoryPrefixMismatch, "bundle_prefix_mismatch", "Prefix mismatch",
-			fmt.Sprintf("bundle prefix %q does not match workspace prefix %q", b.Prefix, loc.Prefix))
-		pErr.Context = &ErrorContext{ExpectedPrefix: loc.Prefix, ActualPrefix: b.Prefix}
-		return BundleMergeResult{}, pErr
-	}
-
 	var res BundleMergeResult
-	handle := func(info WorkspaceInfo, preOps []crdt.Operation, w WorkspaceWriter) error {
+	handle := func(info WorkspaceInfo, r ReadSession, w WriteSession) error {
+		b, validIncoming, err := s.readAndValidateBundle(shared.Mode, absIn)
+		if err != nil {
+			return err
+		}
+		if b.Prefix != info.Prefix {
+			pErr := NewError(CategoryPrefixMismatch, "bundle_prefix_mismatch", "Prefix mismatch",
+				fmt.Sprintf("bundle prefix %q does not match workspace prefix %q", b.Prefix, info.Prefix))
+			pErr.Context = &ErrorContext{ExpectedPrefix: info.Prefix, ActualPrefix: b.Prefix}
+			return pErr
+		}
+
+		preOps, err := r.AllOperations()
+		if err != nil {
+			return err
+		}
 		wsBundle := crdt.Bundle{Version: 1, Prefix: info.Prefix, Operations: preOps}
 		inBundle := crdt.Bundle{Version: 1, Prefix: b.Prefix, Operations: validIncoming}
 		_, unionOps, uErr := crdt.ValidateMergeUnion(wsBundle, inBundle)
@@ -673,28 +837,20 @@ func (s *Service) BundleMerge(ctx context.Context, shared SharedOptions, inputPa
 	}
 
 	if dryRun {
-		err = s.workspaces.Read(ctx, loc.Path, func(r WorkspaceReader) error {
-			ops, err := r.AllOperations()
-			if err != nil {
-				return err
-			}
-			return handle(r.Metadata(), ops, nil)
+		err := s.openRead(ctx, shared, nil, func(r ReadSession) error {
+			return handle(r.Metadata(), r, nil)
 		})
-	} else {
-		err = s.workspaces.Write(ctx, loc.Path, func(w WorkspaceWriter) error {
-			ops, err := w.AllOperations()
-			if err != nil {
-				return err
-			}
-			return handle(w.Metadata(), ops, w)
-		})
+		return res, err
 	}
-	return res, s.translateErr(shared.Mode, err)
+	err := s.openWrite(ctx, shared, nil, func(w WriteSession) error {
+		return handle(w.Metadata(), w, w)
+	})
+	return res, err
 }
 
 // BundleCombine combines one or more same-prefix bundles without opening a workspace (NP-CMD-BUNDLE-006).
 func (s *Service) BundleCombine(ctx context.Context, shared SharedOptions, inputs []string, outputPath string, overwrite bool) (BundleCombineResult, error) {
-	if shared.Mode == ModeNit {
+	if shared.Mode != ModeNitpicking {
 		return BundleCombineResult{}, NewError(CategoryValidationError, "unsupported_command", "Unsupported command",
 			"bundle combine is not available in nit")
 	}
@@ -744,7 +900,7 @@ func (s *Service) BundleCombine(ctx context.Context, shared SharedOptions, input
 	if err != nil {
 		return BundleCombineResult{}, NewError(CategoryValidationError, "invalid_bundle", "Failed to encode combined bundle", err.Error())
 	}
-	if err := s.bundles.WriteFileAtomic(absOut, raw); err != nil {
+	if err := s.bundles.WriteFileAtomic(ctx, absOut, raw); err != nil {
 		return BundleCombineResult{}, s.translateErr(shared.Mode, err)
 	}
 
@@ -760,7 +916,7 @@ func (s *Service) BundleCombine(ctx context.Context, shared SharedOptions, input
 
 // BundleCompare compares operation sets between workspace and bundle or between two bundles (NP-CMD-BUNDLE-007).
 func (s *Service) BundleCompare(ctx context.Context, shared SharedOptions, inputPath, toBundlePath string, toBundleSet bool) (BundleCompareResult, error) {
-	if shared.Mode == ModeNit {
+	if shared.Mode != ModeNitpicking {
 		return BundleCompareResult{}, NewError(CategoryValidationError, "unsupported_command", "Unsupported command",
 			"bundle compare is not available in nit")
 	}
@@ -801,7 +957,8 @@ func (s *Service) BundleCompare(ctx context.Context, shared SharedOptions, input
 
 	// Workspace-vs-bundle mode.
 	var res BundleCompareResult
-	err := s.openRead(ctx, shared, nil, func(info WorkspaceInfo, _ ReadModel, r WorkspaceReader) error {
+	err := s.openRead(ctx, shared, nil, func(r ReadSession) error {
+		info := r.Metadata()
 		b, inOps, err := s.readAndValidateBundle(shared.Mode, absIn)
 		if err != nil {
 			return err

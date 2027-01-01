@@ -377,9 +377,37 @@ func Reduce(ops []Operation) ReducedState {
 	})
 
 	// Possibly diverged slots on comments (NPB1-REDUCE-009).
-	for tid, mt := range res.Tickets {
-		for i := range mt.Comments {
-			mt.Comments[i].PossiblyDivergedSlots = computePossiblyDivergedSlots(tid, mt, mt.Comments[i], &res)
+	hasComments := false
+	for _, mt := range res.Tickets {
+		if len(mt.Comments) > 0 {
+			hasComments = true
+			break
+		}
+	}
+	if hasComments {
+		incidentBlocking := make(map[string][][2]string)
+		for pair := range res.BlockingSlots {
+			incidentBlocking[pair[0]] = append(incidentBlocking[pair[0]], pair)
+			if pair[1] != pair[0] {
+				incidentBlocking[pair[1]] = append(incidentBlocking[pair[1]], pair)
+			}
+		}
+		incidentRelated := make(map[string][][2]string)
+		for pair := range res.RelatedSlots {
+			incidentRelated[pair[0]] = append(incidentRelated[pair[0]], pair)
+			if pair[1] != pair[0] {
+				incidentRelated[pair[1]] = append(incidentRelated[pair[1]], pair)
+			}
+		}
+		for tid, mt := range res.Tickets {
+			if len(mt.Comments) == 0 {
+				continue
+			}
+			bPairs := incidentBlocking[tid]
+			rPairs := incidentRelated[tid]
+			for i := range mt.Comments {
+				mt.Comments[i].PossiblyDivergedSlots = computePossiblyDivergedSlots(tid, mt, mt.Comments[i], &res, bPairs, rPairs)
+			}
 		}
 	}
 
@@ -437,7 +465,7 @@ func walkSlot(rootOpID string, slotOps []Operation, dismissed map[string]bool) S
 		return outcome
 	}
 
-	children := make(map[string][]Operation)
+	children := make(map[string][]Operation, len(slotOps))
 	for _, op := range slotOps {
 		p := ""
 		if op.CausalParent != nil {
@@ -445,6 +473,9 @@ func walkSlot(rootOpID string, slotOps []Operation, dismissed map[string]bool) S
 		}
 		children[p] = append(children[p], op)
 	}
+
+	var winning Operation
+	hasWinner := false
 
 	cur := rootOpID
 	for {
@@ -458,9 +489,16 @@ func walkSlot(rootOpID string, slotOps []Operation, dismissed map[string]bool) S
 				best = k
 			}
 		}
-		outcome.WinningEnd = new(best)
+		if best.OpID == rootOpID || outcome.WinningPathIDs[best.OpID] {
+			break
+		}
+		winning = best
+		hasWinner = true
 		outcome.WinningPathIDs[best.OpID] = true
 		cur = best.OpID
+	}
+	if hasWinner {
+		outcome.WinningEnd = new(winning)
 	}
 
 	for _, op := range slotOps {
@@ -478,7 +516,14 @@ func walkSlot(rootOpID string, slotOps []Operation, dismissed map[string]bool) S
 	return outcome
 }
 
-func computePossiblyDivergedSlots(tid string, mt *MaterializedTicket, c ReducedComment, res *ReducedState) []string {
+func computePossiblyDivergedSlots(
+	tid string,
+	mt *MaterializedTicket,
+	c ReducedComment,
+	res *ReducedState,
+	incidentBlocking [][2]string,
+	incidentRelated [][2]string,
+) []string {
 	if res.DismissedOpIDs[c.OpID] {
 		return nil
 	}
@@ -599,10 +644,8 @@ func computePossiblyDivergedSlots(tid string, mt *MaterializedTicket, c ReducedC
 			}
 		}
 	}
-	for pair, slot := range res.BlockingSlots {
-		if pair[0] != tid && pair[1] != tid {
-			continue
-		}
+	for _, pair := range incidentBlocking {
+		slot := res.BlockingSlots[pair]
 		peer := pair[0]
 		if peer == tid {
 			peer = pair[1]
@@ -618,10 +661,8 @@ func computePossiblyDivergedSlots(tid string, mt *MaterializedTicket, c ReducedC
 			}
 		}
 	}
-	for pair, slot := range res.RelatedSlots {
-		if pair[0] != tid && pair[1] != tid {
-			continue
-		}
+	for _, pair := range incidentRelated {
+		slot := res.RelatedSlots[pair]
 		peer := pair[0]
 		if peer == tid {
 			peer = pair[1]

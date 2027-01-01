@@ -9,10 +9,15 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
 	"testing"
 )
+
+// styledClaimToken matches claim_token directly after an ANSI sequence that sets a
+// color or text style. A sequence of only zeros resets the style, so it does not match.
+var styledClaimToken = regexp.MustCompile(`\x1b\[[0-9;]*[1-9][0-9;]*mclaim_token`)
 
 func TestBlackbox_EndToEndWorkflow_AndBundles(t *testing.T) {
 	nitpickingBin := binPath(t, "nitpicking")
@@ -806,7 +811,7 @@ func TestBlackbox_NitpickingMarkdownRendering_PipedColorAndNoColor(t *testing.T)
 		}
 	})
 
-	t.Run("CLICOLOR_FORCE with xterm-256color renders Codex-style Markdown with 256-color accents", func(t *testing.T) {
+	t.Run("CLICOLOR_FORCE with xterm-256color renders Codex-style Markdown with styling", func(t *testing.T) {
 		// When
 		code, out, errOut := runCLIWithEnv(t, nitpickingBin, dir, "", []string{"CLICOLOR_FORCE=1", "TERM=xterm-256color", "NO_COLOR="}, "ticket", "show", created.TicketID)
 
@@ -814,11 +819,8 @@ func TestBlackbox_NitpickingMarkdownRendering_PipedColorAndNoColor(t *testing.T)
 		if code != 0 || errOut != "" {
 			t.Fatalf("ticket show color failed: code=%d err=%q", code, errOut)
 		}
-		if !strings.Contains(out, "38;5;117") {
-			t.Fatalf("expected H2 Bright Sky 256-color escape, got:\n%q", out)
-		}
-		if !strings.Contains(out, "38;5;115") || strings.Contains(out, "`claim_token`") {
-			t.Fatalf("expected inline code styled with 115 and backticks stripped, got:\n%q", out)
+		if !styledClaimToken.MatchString(out) || strings.Contains(out, "`claim_token`") {
+			t.Fatalf("expected styled inline code with backticks stripped, got:\n%q", out)
 		}
 		if !strings.Contains(out, "• ") || !strings.Contains(out, "First bullet") || !strings.Contains(out, "━") {
 			t.Fatalf("expected bullet list and heavy table header rule, got:\n%s", out)

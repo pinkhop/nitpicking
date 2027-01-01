@@ -3,7 +3,6 @@ package ui
 import (
 	"strings"
 
-	"charm.land/lipgloss/v2"
 	extast "github.com/yuin/goldmark/extension/ast"
 )
 
@@ -46,7 +45,7 @@ func (c tableCell) plainText() string {
 func (c tableCell) displayWidth() int {
 	maxW := 0
 	for _, l := range c.lines {
-		if w := lipgloss.Width(strings.TrimSpace(l.plainText())); w > maxW {
+		if w := displayWidth(strings.TrimSpace(l.plainText())); w > maxW {
 			maxW = w
 		}
 	}
@@ -97,7 +96,7 @@ func (r *mdTTYRenderer) renderTable(tbl *extast.Table, indent string) {
 	}
 
 	metrics := collectTableColumnMetrics(header, bodyRows, colCount)
-	indentW := lipgloss.Width(indent)
+	indentW := displayWidth(indent)
 	reserved := indentW + max(0, colCount-1)*tableColumnGap + colCount*tableCellPadding*2
 	availTableW := r.contentWidth - reserved
 
@@ -174,7 +173,7 @@ func normalizeTableRow(row []tableCell, colCount int) []tableCell {
 func longestTokenWidth(s string) int {
 	best := 0
 	for _, tok := range strings.Fields(s) {
-		if w := lipgloss.Width(tok); w > best {
+		if w := displayWidth(tok); w > best {
 			best = w
 		}
 	}
@@ -204,7 +203,7 @@ func collectTableColumnMetrics(header []tableCell, rows [][]tableCell, colCount 
 			plain := cell.plainText()
 			words := strings.Fields(plain)
 			for _, tok := range words {
-				tw := lipgloss.Width(tok)
+				tw := displayWidth(tok)
 				if tw > bodyTokW {
 					bodyTokW = tw
 				}
@@ -216,14 +215,14 @@ func collectTableColumnMetrics(header []tableCell, rows [][]tableCell, colCount 
 				bodyTokCount += len(words)
 				totalWords += len(words)
 				totalCells++
-				totalCellW += lipgloss.Width(plain)
+				totalCellW += displayWidth(plain)
 			}
 		}
 
 		var avgWords, avgCellW float64
 		if totalCells == 0 {
 			avgWords = float64(len(strings.Fields(hdrPlain)))
-			avgCellW = float64(lipgloss.Width(hdrPlain))
+			avgCellW = float64(displayWidth(hdrPlain))
 		} else {
 			avgWords = float64(totalWords) / float64(totalCells)
 			avgCellW = float64(totalCellW) / float64(totalCells)
@@ -400,7 +399,7 @@ func (r *mdTTYRenderer) renderTableRow(
 	for lineIdx := range rowHeight {
 		lastVisible := -1
 		for col := len(colWidths) - 1; col >= 0; col-- {
-			if lineIdx < len(wrapped[col]) && lipgloss.Width(wrapped[col][lineIdx]) > 0 {
+			if lineIdx < len(wrapped[col]) && displayWidth(wrapped[col][lineIdx]) > 0 {
 				lastVisible = col
 				break
 			}
@@ -419,7 +418,7 @@ func (r *mdTTYRenderer) renderTableRow(
 			if lineIdx < len(wrapped[col]) {
 				val = wrapped[col][lineIdx]
 			}
-			visW := lipgloss.Width(val)
+			visW := displayWidth(val)
 			rem := max(0, colWidths[col]-visW)
 			var leftPad, rightPad int
 			switch alignments[col] {
@@ -472,7 +471,7 @@ func applyBaseStyleToSpans(spans []mdSpan, base mdInlineStyle) []mdSpan {
 }
 
 func (r *mdTTYRenderer) renderTableKeyValueFallback(header []tableCell, rows [][]tableCell, indent string) {
-	sepWidth := max(10, min(40, r.contentWidth-lipgloss.Width(indent)))
+	sepWidth := max(10, min(40, r.contentWidth-displayWidth(indent)))
 	for ri, row := range rows {
 		if ri > 0 {
 			r.writeLine(indent, r.theme.S(r.theme.MDTableRule, strings.Repeat(tableBodySepChar, sepWidth)))

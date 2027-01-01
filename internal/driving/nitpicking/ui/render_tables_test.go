@@ -1,8 +1,11 @@
 package ui
 
 import (
+	"math"
 	"strings"
 	"testing"
+
+	"github.com/pinkhop/nitpicking/internal/core"
 )
 
 func countStackedBarCells(bar string) (openCells, deferredCells, closedCells int) {
@@ -129,5 +132,41 @@ func TestRenderStackedBar20_TinyNonZeroCounts_GuaranteesMinimumOneCellAndTotalTw
 				t.Fatalf("expected at least 1 closed cell for closed=%d, got %d", tc.closed, c)
 			}
 		})
+	}
+}
+
+func TestRenderStackedBar20_AnyCounts_FillsBar(t *testing.T) {
+	t.Parallel()
+
+	counts := []int{math.MinInt, -1, 0, 1, 2, 19, 20, 21, 1000, math.MaxInt}
+	for _, open := range counts {
+		for _, deferred := range counts {
+			for _, closed := range counts {
+				for _, total := range counts {
+					// When
+					bar := renderStackedBar20(open, deferred, closed, total, NewTheme(false))
+
+					// Then
+					if got := len([]rune(bar)); got != 22 {
+						t.Fatalf("open=%d deferred=%d closed=%d total=%d: expected 20 cells in brackets, got %q", open, deferred, closed, total, bar)
+					}
+				}
+			}
+		}
+	}
+}
+
+func TestRenderLabelList_CountsBeyondTotal_RendersRow(t *testing.T) {
+	t.Parallel()
+
+	// Given
+	groups := []core.LabelListGroup{{Key: "area", Values: []core.LabelValueStat{{Value: "x", Total: 1, Open: 5, Deferred: 5, Closed: 5}}}}
+
+	// When
+	output := RenderLabelList(groups, true, DisplayConfig{IsTTY: true, Width: 80}, NewTheme(false))
+
+	// Then
+	if !strings.Contains(output, "area:x") {
+		t.Errorf("expected label row, got:\n%s", output)
 	}
 }

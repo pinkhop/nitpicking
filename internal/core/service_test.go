@@ -1,9 +1,11 @@
 package core_test
 
 import (
+	"context"
 	"crypto/rand"
 	"errors"
 	"io"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -30,7 +32,7 @@ func (cryptoRNG) Read(p []byte) error {
 }
 
 func newTestService(mem *memory.Store) *core.Service {
-	return core.NewService(mem, mem, fixedClock{t: time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)}, cryptoRNG{})
+	return core.NewService(mem, mem, mem, mem, mem, fixedClock{t: time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)}, cryptoRNG{})
 }
 
 func TestService_WorkspaceInitAndTicketLifecycle(t *testing.T) {
@@ -280,11 +282,12 @@ func TestTranslateStorageErrorForMode_SeparatesNitAndNitpickingHints(t *testing.
 		core.StorageLockTimeout,
 		core.StorageWorkspaceTampered,
 		core.StorageWorkspaceCorrupt,
+		core.StorageWorkspaceUpgradeRequired,
 		core.StorageWorkspaceIncompatible,
 		core.StorageIOError,
 	}
 
-	// When / Then: nit and default modes never mention nitpicking
+	// When / Then: nit and default modes never mention nitpicking or workspace upgrade
 	for _, kind := range kinds {
 		se := &core.StorageError{Kind: kind, Message: "storage fault"}
 		for _, mode := range []core.ClientMode{core.ModeUnspecified, core.ModeNit} {
@@ -293,15 +296,217 @@ func TestTranslateStorageErrorForMode_SeparatesNitAndNitpickingHints(t *testing.
 			if strings.Contains(combined, "nitpicking") {
 				t.Fatalf("mode %v kind %v leaked nitpicking: %q", mode, kind, combined)
 			}
+			if strings.Contains(combined, "workspace upgrade") {
+				t.Fatalf("mode %v kind %v leaked workspace upgrade: %q", mode, kind, combined)
+			}
 		}
 	}
 
-	// When / Then: nitpicking mode retains nitpicking doctor guidance
+	// When / Then: nitpicking mode retains nitpicking doctor and upgrade guidance
 	ceHuman := core.TranslateStorageErrorForMode(&core.StorageError{
 		Kind:    core.StorageWorkspaceCorrupt,
 		Message: "corrupt db",
 	}, core.ModeNitpicking)
 	if !strings.Contains(ceHuman.Hint, "nitpicking workspace doctor") {
 		t.Fatalf("expected nitpicking hint for ModeNitpicking, got %q", ceHuman.Hint)
+	}
+	ceUpgrade := core.TranslateStorageErrorForMode(&core.StorageError{
+		Kind:    core.StorageWorkspaceUpgradeRequired,
+		Message: "older schema",
+	}, core.ModeNitpicking)
+	if ceUpgrade.Reason != "workspace_upgrade_required" || ceUpgrade.Retryable {
+		t.Fatalf("unexpected upgrade error metadata: reason=%q retryable=%v", ceUpgrade.Reason, ceUpgrade.Retryable)
+	}
+	if !strings.Contains(ceUpgrade.Hint, "nitpicking workspace upgrade") {
+		t.Fatalf("expected nitpicking upgrade hint for ModeNitpicking, got %q", ceUpgrade.Hint)
+	}
+}
+
+// failingPorts stands in for driven ports that report an error of no known type.
+type failingPorts struct {
+	*memory.Store
+	err error
+}
+
+func (p failingPorts) InitWorkspace(context.Context, string, string, string, []byte) (core.WorkspaceInfo, error) {
+	return core.WorkspaceInfo{}, p.err
+}
+
+func (p failingPorts) Reset(context.Context, core.DiscoveryOptions, string, []byte) (core.WorkspaceInfo, error) {
+	return core.WorkspaceInfo{}, p.err
+}
+
+func (p failingPorts) InspectWorkspace(context.Context, core.DiscoveryOptions, func(core.IntegrityReport, core.ReadSession) error) error {
+	return p.err
+}
+
+func (p failingPorts) OpenRead(context.Context, core.DiscoveryOptions, func(core.ReadSession) error) error {
+	return p.err
+}
+
+func (p failingPorts) OpenWrite(context.Context, core.DiscoveryOptions, func(core.WriteSession) error) error {
+	return p.err
+}
+
+func (p failingPorts) ReadFile(string) ([]byte, error) { return nil, p.err }
+
+func TestService_UnrecognizedPortError_BecomesAnIOError(t *testing.T) {
+	t.Parallel()
+
+	commands := []struct {
+		name string
+		run  func(ctx context.Context, svc *core.Service) error
+	}{
+		{"workspace manager", func(ctx context.Context, svc *core.Service) error {
+			_, err := svc.WorkspaceInit(ctx, human(), "APP")
+			return err
+		}},
+		{"workspace manager in a recovery command", func(ctx context.Context, svc *core.Service) error {
+			_, err := svc.WorkspaceReset(ctx, human())
+			return err
+		}},
+		{"inspector", func(ctx context.Context, svc *core.Service) error {
+			_, err := svc.WorkspaceDoctor(ctx, human())
+			return err
+		}},
+		{"reader", func(ctx context.Context, svc *core.Service) error {
+			_, err := svc.WorkspaceInfo(ctx, human())
+			return err
+		}},
+		{"writer", func(ctx context.Context, svc *core.Service) error {
+			_, err := svc.ClaimBreak(ctx, human(), "APP-aaaaaa")
+			return err
+		}},
+		{"bundle files", func(ctx context.Context, svc *core.Service) error {
+			_, err := svc.BundleCompare(ctx, human(), "first.npb", "second.npb", true)
+			return err
+		}},
+	}
+	causes := []struct {
+		name string
+		err  error
+	}{
+		{"plain error", errors.New("disk on fire")},
+		{"canceled context", context.Canceled},
+	}
+
+	for _, command := range commands {
+		for _, cause := range causes {
+			t.Run(command.name+"/"+cause.name, func(t *testing.T) {
+				t.Parallel()
+
+				// Given
+				ports := failingPorts{Store: memory.NewStore(), err: cause.err}
+				svc := core.NewService(ports, ports, ports, ports, ports, fixedClock{t: time.UnixMilli(1_000)}, cryptoRNG{})
+
+				// When
+				err := command.run(t.Context(), svc)
+
+				// Then
+				got := asRefusal(t, err)
+				want := core.Error{
+					Category:    core.CategoryStorageError,
+					Reason:      "io_error",
+					Title:       "I/O error",
+					Detail:      "unexpected storage failure: " + cause.err.Error(),
+					StorageKind: core.StorageIOError,
+				}
+				withoutCause := *got
+				withoutCause.Cause = nil
+				requireSame(t, "translated error without its cause", want, withoutCause)
+				if got.Category.ExitCode() != 1 {
+					t.Fatalf("expected exit code 1, got %d", got.Category.ExitCode())
+				}
+				if !errors.Is(err, cause.err) {
+					t.Fatalf("expected errors.Is to reach %v through %v", cause.err, err)
+				}
+			})
+		}
+	}
+}
+
+func TestService_CommandWithoutAUsableWorkspace_ReturnsNoResultBesideTheError(t *testing.T) {
+	t.Parallel()
+
+	commands := []struct {
+		name string
+		run  func(ctx context.Context, svc *core.Service, shared core.SharedOptions) ([]any, error)
+	}{
+		{"label set", func(ctx context.Context, svc *core.Service, shared core.SharedOptions) ([]any, error) {
+			ticketID, key, value, err := svc.LabelSet(ctx, shared, "area:core", "APP-aaaaaa")
+			return []any{ticketID, key, value}, err
+		}},
+		{"label remove", func(ctx context.Context, svc *core.Service, shared core.SharedOptions) ([]any, error) {
+			ticketID, key, err := svc.LabelRemove(ctx, shared, "area", "APP-aaaaaa")
+			return []any{ticketID, key}, err
+		}},
+		{"claim release", func(ctx context.Context, svc *core.Service, shared core.SharedOptions) ([]any, error) {
+			ticketID, err := svc.ClaimRelease(ctx, shared, "APP-aaaaaa", tokenOf("any-token"))
+			return []any{ticketID}, err
+		}},
+		{"query search", func(ctx context.Context, svc *core.Service, shared core.SharedOptions) ([]any, error) {
+			hits, err := svc.QuerySearch(ctx, core.QuerySearchRequest{Shared: shared, Query: "ticket"})
+			return []any{hits}, err
+		}},
+		{"query tally", func(ctx context.Context, svc *core.Service, shared core.SharedOptions) ([]any, error) {
+			tally, err := svc.QueryTally(ctx, shared)
+			return []any{tally}, err
+		}},
+		{"rel summary", func(ctx context.Context, svc *core.Service, shared core.SharedOptions) ([]any, error) {
+			summary, err := svc.RelSummary(ctx, shared, true)
+			return []any{summary}, err
+		}},
+		{"rel graph", func(ctx context.Context, svc *core.Service, shared core.SharedOptions) ([]any, error) {
+			graph, err := svc.RelGraph(ctx, shared, true)
+			return []any{graph}, err
+		}},
+		{"workspace fix", func(ctx context.Context, svc *core.Service, shared core.SharedOptions) ([]any, error) {
+			fix, err := svc.WorkspaceFix(ctx, shared, "dangling_parent", false)
+			return []any{fix}, err
+		}},
+		{"workspace fix dry run", func(ctx context.Context, svc *core.Service, shared core.SharedOptions) ([]any, error) {
+			fix, err := svc.WorkspaceFix(ctx, shared, "dangling_parent", true)
+			return []any{fix}, err
+		}},
+	}
+	problems := []struct {
+		name       string
+		shared     core.SharedOptions
+		wantReason string
+	}{
+		{
+			"empty --workspace",
+			core.SharedOptions{Mode: core.ModeNitpicking, Author: "alice", CWD: projectDir, WorkspaceSet: true},
+			"invalid_value",
+		},
+		{
+			"no workspace",
+			core.SharedOptions{Mode: core.ModeNitpicking, Author: "alice", CWD: "/elsewhere"},
+			"workspace_not_found",
+		},
+	}
+
+	for _, command := range commands {
+		for _, problem := range problems {
+			t.Run(command.name+"/"+problem.name, func(t *testing.T) {
+				t.Parallel()
+
+				// Given
+				svc, _ := newSeededWorkspace(t, seedTicket{ID: "APP-aaaaaa"})
+
+				// When
+				results, err := command.run(t.Context(), svc, problem.shared)
+
+				// Then
+				if got := asRefusal(t, err).Reason; got != problem.wantReason {
+					t.Fatalf("reason = %q, want %q", got, problem.wantReason)
+				}
+				for _, result := range results {
+					if !reflect.ValueOf(result).IsZero() {
+						t.Errorf("result = %+v, want the zero value beside an error", result)
+					}
+				}
+			})
+		}
 	}
 }

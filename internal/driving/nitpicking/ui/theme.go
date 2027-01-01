@@ -134,32 +134,38 @@ func (t Theme) S(st lipgloss.Style, text string) string {
 }
 
 func (t Theme) Priority(p crdt.Priority) string {
-	s := string(p)
+	return t.S(t.priorityStyle(p), string(p))
+}
+
+func (t Theme) priorityStyle(p crdt.Priority) lipgloss.Style {
 	switch p {
 	case crdt.PriorityP0:
-		return t.S(t.RedBold, s)
+		return t.RedBold
 	case crdt.PriorityP1:
-		return t.S(t.YellowBold, s)
+		return t.YellowBold
 	case crdt.PriorityP2:
-		return s
+		return lipgloss.NewStyle()
 	case crdt.PriorityP3, crdt.PriorityP4:
-		return t.S(t.Dim, s)
+		return t.Dim
 	default:
-		return s
+		return lipgloss.NewStyle()
 	}
 }
 
 func (t Theme) State(st crdt.State) string {
-	s := string(st)
+	return t.S(t.stateStyle(st), string(st))
+}
+
+func (t Theme) stateStyle(st crdt.State) lipgloss.Style {
 	switch st {
 	case crdt.StateOpen:
-		return t.S(t.Green, s)
+		return t.Green
 	case crdt.StateDeferred:
-		return t.S(t.Yellow, s)
+		return t.Yellow
 	case crdt.StateClosed:
-		return t.S(t.Dim, s)
+		return t.Dim
 	default:
-		return s
+		return lipgloss.NewStyle()
 	}
 }
 

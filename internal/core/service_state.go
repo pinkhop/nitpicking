@@ -127,30 +127,30 @@ func (s *Service) StateClose(ctx context.Context, req StateCloseRequest) (StateT
 	}
 
 	var res StateTransitionResult
-	err = s.openWrite(ctx, req.Shared, []string{pref}, func(info WorkspaceInfo, rm ReadModel, claims map[string]ClaimRecord, w WorkspaceWriter) error {
-		tv, ok := rm.Tickets[tid]
-		if !ok {
-			return ticketNotFoundErr(tid)
+	err = s.openWrite(ctx, req.Shared, []string{pref}, func(w WriteSession) error {
+		subtree, err := requireSubtree(w, tid)
+		if err != nil {
+			return err
 		}
-		if tv.State == crdt.StateClosed {
+		if subtree[tid].State == crdt.StateClosed {
 			return NewError(CategoryValidationError, "already_closed", "Ticket already closed",
 				fmt.Sprintf("ticket %s is already closed", tid))
 		}
 
-		var clPtr *ClaimRecord
-		if cl, claimed := claims[tid]; claimed {
-			clPtr = &cl
+		claim, err := findClaim(w, tid)
+		if err != nil {
+			return err
 		}
-		if clPtr == nil && req.RetainClaim {
+		if claim == nil && req.RetainClaim {
 			return NewError(CategoryValidationError, "invalid_retain_claim", "Invalid --retain-claim",
 				fmt.Sprintf("ticket %s is not claimed; --retain-claim cannot be used", tid))
 		}
 
-		childrenMap := ComputeChildrenMap(rm.Reduced.Tickets)
+		childrenMap := computeStoredChildrenMap(subtree)
 		desc := CollectDescendants(tid, childrenMap)
 		var targetDesc []string
 		for _, dID := range desc {
-			if rm.Tickets[dID].State != crdt.StateClosed {
+			if subtree[dID].State != crdt.StateClosed {
 				targetDesc = append(targetDesc, dID)
 			}
 		}
@@ -159,18 +159,15 @@ func (s *Service) StateClose(ctx context.Context, req StateCloseRequest) (StateT
 			return NewError(CategoryValidationError, "non_closed_descendants", "Non-closed descendants",
 				fmt.Sprintf("ticket %s has %d non-closed descendant(s); pass --cascade to close them", tid, len(targetDesc)))
 		}
-		if err := AuthorizeClaim(tid, clPtr, req.Token); err != nil {
+		if err := AuthorizeClaim(tid, claim, req.Token); err != nil {
 			return err
 		}
 		if req.Cascade && len(targetDesc) > 0 {
-			var claimedDesc []string
-			for _, dID := range targetDesc {
-				if _, claimed := claims[dID]; claimed {
-					claimedDesc = append(claimedDesc, dID)
-				}
+			claimedDesc, err := claimedAmong(w, targetDesc)
+			if err != nil {
+				return err
 			}
 			if len(claimedDesc) > 0 {
-				slices.Sort(claimedDesc)
 				cErr := NewError(CategoryClaimConflict, "claimed_targets_blocking", "Claimed descendants block close",
 					fmt.Sprintf("cannot cascade close %s because %d descendant(s) are claimed", tid, len(claimedDesc)))
 				cErr.Context = &ErrorContext{TicketIDs: claimedDesc}
@@ -181,39 +178,19 @@ func (s *Service) StateClose(ctx context.Context, req StateCloseRequest) (StateT
 		toClose := append([]string{tid}, targetDesc...)
 		slices.Sort(toClose)
 
-		nowMS := s.clock.NowUTC().UTC().UnixMilli()
-		emitter := newOpEmitter(info, author, nowMS, s.rng)
+		reduced, err := reduceScopedTickets(w, toClose, true)
+		if err != nil {
+			return err
+		}
+
+		emitter := s.newEmitter(w, author)
 		var items []StateTransitionItem
 
 		for _, closeID := range toClose {
-			mt := rm.Reduced.Tickets[closeID]
+			mt := reduced.Tickets[closeID]
 			oldState := mt.State
-			stateOp, err := emitter.emitTicketOp(closeID, slotWinningParent(mt.StateSlot, mt.CreateOpID), crdt.OpStateSet, crdt.Payload{
-				State: crdt.StateClosed,
-			})
+			cid, err := emitter.emitClosure(mt, reduced, req.ClosingReason)
 			if err != nil {
-				return err
-			}
-
-			existingCIDs := make(map[string]bool, len(mt.Comments))
-			for _, c := range mt.Comments {
-				existingCIDs[c.CommentID] = true
-			}
-			cid, err := GenerateCommentID(closeID, existingCIDs, s.rng)
-			if err != nil {
-				return err
-			}
-			priorStateOp := ""
-			if mt.StateSlot.WinningEnd != nil {
-				priorStateOp = mt.StateSlot.WinningEnd.OpID
-			}
-			obsSlotOps := observedSlotOpsWithOverride(closeID, mt, rm.Reduced, priorStateOp, stateOp.OpID)
-
-			if _, err := emitter.emitTicketOp(closeID, &mt.CreateOpID, crdt.OpCommentAdd, crdt.Payload{
-				CommentID:       cid,
-				CommentBody:     req.ClosingReason,
-				ObservedSlotOps: obsSlotOps,
-			}); err != nil {
 				return err
 			}
 
@@ -224,10 +201,10 @@ func (s *Service) StateClose(ctx context.Context, req StateCloseRequest) (StateT
 			})
 		}
 
-		if err := w.AppendOperations(emitter.ops, emitter.hlc); err != nil {
+		if err := emitter.appendTo(w); err != nil {
 			return err
 		}
-		if clPtr != nil && !req.RetainClaim {
+		if claim != nil && !req.RetainClaim {
 			if err := w.DeleteClaim(tid); err != nil {
 				return err
 			}
@@ -245,7 +222,7 @@ func (s *Service) StateClose(ctx context.Context, req StateCloseRequest) (StateT
 
 // StateCloseCompleted batch-closes open parents whose descendants are all closed (NP-CMD-STATE-008..009).
 func (s *Service) StateCloseCompleted(ctx context.Context, req StateCloseCompletedRequest) (StateCloseCompletedResult, error) {
-	if req.Shared.Mode == ModeNit {
+	if req.Shared.Mode != ModeNitpicking {
 		return StateCloseCompletedResult{}, NewError(CategoryValidationError, "unsupported_command", "Unsupported command",
 			"state close-completed is not available in nit")
 	}
@@ -282,21 +259,51 @@ func (s *Service) StateCloseCompleted(ctx context.Context, req StateCloseComplet
 			fmt.Sprintf("--on-claimed must be fail or skip, got %q", onClaimed))
 	}
 
+	findClosable := func(r ReadSession) ([]*TicketView, error) {
+		if err := compiled.ValidateParentExists(r); err != nil {
+			return nil, err
+		}
+		tq := compiled.ToTicketQuery()
+		tq.States = []crdt.State{crdt.StateOpen}
+		tq.Descendants = PresenceSome
+		matched, err := r.QueryTickets(tq)
+		if err != nil {
+			return nil, err
+		}
+		if len(matched) == 0 {
+			return nil, nil
+		}
+		views, err := hydrateTicketViews(r, matched, hydrateOptions{
+			includeClaims:    true,
+			includeReadiness: true,
+		})
+		if err != nil {
+			return nil, err
+		}
+		ids := make([]string, 0, len(matched))
+		for _, st := range matched {
+			tv := views[st.TicketID]
+			if slices.Contains(tv.ReasonsNotReady, "descendants_closed") {
+				ids = append(ids, st.TicketID)
+			}
+		}
+		slices.Sort(ids)
+		out := make([]*TicketView, len(ids))
+		for i, id := range ids {
+			out[i] = views[id]
+		}
+		return out, nil
+	}
+
 	if req.DryRun {
 		var res StateCloseCompletedResult
-		err = s.openRead(ctx, req.Shared, compiled.IDPrefixes(), func(_ WorkspaceInfo, rm ReadModel, _ WorkspaceReader) error {
-			if err := compiled.ValidateAgainstReadModel(rm); err != nil {
+		err = s.openRead(ctx, req.Shared, compiled.IDPrefixes(), func(r ReadSession) error {
+			candidates, err := findClosable(r)
+			if err != nil {
 				return err
 			}
 			res.DryRun = true
-			for _, tid := range rm.OrderedIDs {
-				tv := rm.Tickets[tid]
-				if tv.State != crdt.StateOpen || !slices.Contains(tv.ReasonsNotReady, "descendants_closed") {
-					continue
-				}
-				if !compiled.Matches(tv, rm) {
-					continue
-				}
+			for _, tv := range candidates {
 				outcome := "would_close"
 				if tv.Claimed {
 					if onClaimed == OnClaimedSkip {
@@ -304,12 +311,12 @@ func (s *Service) StateCloseCompleted(ctx context.Context, req StateCloseComplet
 					} else {
 						outcome = "would_fail_claimed"
 					}
-					res.SkippedClaimedIDs = append(res.SkippedClaimedIDs, tid)
+					res.SkippedClaimedIDs = append(res.SkippedClaimedIDs, tv.TicketID)
 				} else {
-					res.ClosedIDs = append(res.ClosedIDs, tid)
+					res.ClosedIDs = append(res.ClosedIDs, tv.TicketID)
 				}
 				res.Entries = append(res.Entries, CloseCompletedEntry{
-					TicketID: tid,
+					TicketID: tv.TicketID,
 					Outcome:  outcome,
 					Claimed:  tv.Claimed,
 				})
@@ -320,23 +327,18 @@ func (s *Service) StateCloseCompleted(ctx context.Context, req StateCloseComplet
 	}
 
 	var res StateCloseCompletedResult
-	err = s.openWrite(ctx, req.Shared, compiled.IDPrefixes(), func(info WorkspaceInfo, rm ReadModel, claims map[string]ClaimRecord, w WorkspaceWriter) error {
-		if err := compiled.ValidateAgainstReadModel(rm); err != nil {
+	err = s.openWrite(ctx, req.Shared, compiled.IDPrefixes(), func(w WriteSession) error {
+		candidates, err := findClosable(w)
+		if err != nil {
 			return err
 		}
-		var candidates []string
 		var claimedIDs []string
-		for _, tid := range rm.OrderedIDs {
-			tv := rm.Tickets[tid]
-			if tv.State != crdt.StateOpen || !slices.Contains(tv.ReasonsNotReady, "descendants_closed") {
-				continue
-			}
-			if !compiled.Matches(tv, rm) {
-				continue
-			}
-			candidates = append(candidates, tid)
-			if _, claimed := claims[tid]; claimed {
-				claimedIDs = append(claimedIDs, tid)
+		var closingIDs []string
+		for _, tv := range candidates {
+			if tv.Claimed {
+				claimedIDs = append(claimedIDs, tv.TicketID)
+			} else {
+				closingIDs = append(closingIDs, tv.TicketID)
 			}
 		}
 
@@ -348,11 +350,19 @@ func (s *Service) StateCloseCompleted(ctx context.Context, req StateCloseComplet
 			return cErr
 		}
 
-		nowMS := s.clock.NowUTC().UTC().UnixMilli()
-		emitter := newOpEmitter(info, author, nowMS, s.rng)
+		var reduced crdt.ReducedState
+		if len(closingIDs) > 0 {
+			reduced, err = reduceScopedTickets(w, closingIDs, true)
+			if err != nil {
+				return err
+			}
+		}
 
-		for _, tid := range candidates {
-			if _, claimed := claims[tid]; claimed {
+		emitter := s.newEmitter(w, author)
+
+		for _, tv := range candidates {
+			tid := tv.TicketID
+			if tv.Claimed {
 				res.SkippedClaimedIDs = append(res.SkippedClaimedIDs, tid)
 				res.Entries = append(res.Entries, CloseCompletedEntry{
 					TicketID: tid,
@@ -362,32 +372,8 @@ func (s *Service) StateCloseCompleted(ctx context.Context, req StateCloseComplet
 				continue
 			}
 
-			mt := rm.Reduced.Tickets[tid]
-			stateOp, err := emitter.emitTicketOp(tid, slotWinningParent(mt.StateSlot, mt.CreateOpID), crdt.OpStateSet, crdt.Payload{
-				State: crdt.StateClosed,
-			})
-			if err != nil {
-				return err
-			}
-			existingCIDs := make(map[string]bool, len(mt.Comments))
-			for _, c := range mt.Comments {
-				existingCIDs[c.CommentID] = true
-			}
-			cid, err := GenerateCommentID(tid, existingCIDs, s.rng)
-			if err != nil {
-				return err
-			}
-			priorStateOp := ""
-			if mt.StateSlot.WinningEnd != nil {
-				priorStateOp = mt.StateSlot.WinningEnd.OpID
-			}
-			obsSlotOps := observedSlotOpsWithOverride(tid, mt, rm.Reduced, priorStateOp, stateOp.OpID)
-
-			if _, err := emitter.emitTicketOp(tid, &mt.CreateOpID, crdt.OpCommentAdd, crdt.Payload{
-				CommentID:       cid,
-				CommentBody:     reason,
-				ObservedSlotOps: obsSlotOps,
-			}); err != nil {
+			mt := reduced.Tickets[tid]
+			if _, err := emitter.emitClosure(mt, reduced, reason); err != nil {
 				return err
 			}
 
@@ -399,12 +385,7 @@ func (s *Service) StateCloseCompleted(ctx context.Context, req StateCloseComplet
 			})
 		}
 
-		if len(emitter.ops) > 0 {
-			if err := w.AppendOperations(emitter.ops, emitter.hlc); err != nil {
-				return err
-			}
-		}
-		return nil
+		return emitter.appendTo(w)
 	})
 	return res, err
 }
@@ -433,37 +414,51 @@ func (s *Service) StateDefer(ctx context.Context, req StateDeferRequest) (StateT
 	}
 
 	var res StateTransitionResult
-	err = s.openWrite(ctx, req.Shared, []string{pref}, func(info WorkspaceInfo, rm ReadModel, claims map[string]ClaimRecord, w WorkspaceWriter) error {
-		tv, ok := rm.Tickets[tid]
+	err = s.openWrite(ctx, req.Shared, []string{pref}, func(w WriteSession) error {
+		var subtree map[string]StoredTicket
+		if req.Cascade {
+			subtree, err = w.LoadSubtrees([]string{tid}, 0)
+		} else {
+			subtree, err = w.GetTickets([]string{tid})
+		}
+		if err != nil {
+			return err
+		}
+		st, ok := subtree[tid]
 		if !ok {
 			return ticketNotFoundErr(tid)
 		}
-		if tv.State == crdt.StateClosed {
+		if st.State == crdt.StateClosed {
 			return NewError(CategoryValidationError, "already_closed", "Ticket already closed",
 				fmt.Sprintf("ticket %s is closed and cannot be deferred", tid))
 		}
-		if tv.State == crdt.StateDeferred {
+		if st.State == crdt.StateDeferred {
 			return NewError(CategoryValidationError, "same_state_transition", "Ticket already deferred",
 				fmt.Sprintf("ticket %s is already deferred", tid))
 		}
 
-		var clPtr *ClaimRecord
-		if cl, claimed := claims[tid]; claimed {
-			clPtr = &cl
+		claim, err := findClaim(w, tid)
+		if err != nil {
+			return err
 		}
-		if clPtr == nil && req.RetainClaim {
+		if claim == nil && req.RetainClaim {
 			return NewError(CategoryValidationError, "invalid_retain_claim", "Invalid --retain-claim",
 				fmt.Sprintf("ticket %s is not claimed; --retain-claim cannot be used", tid))
 		}
-		if err := AuthorizeClaim(tid, clPtr, req.Token); err != nil {
+		if err := AuthorizeClaim(tid, claim, req.Token); err != nil {
 			return err
 		}
 
 		toTransition := []string{tid}
 		var skipped []string
 		if req.Cascade {
-			childrenMap := ComputeChildrenMap(rm.Reduced.Tickets)
-			desc, claimedDesc, skippedDesc := collectCascadeTargets(tid, crdt.StateOpen, onClaimed, rm.Tickets, claims, childrenMap)
+			childrenMap := computeStoredChildrenMap(subtree)
+			openDescIDs := collectStateFrontierIDs(tid, crdt.StateOpen, subtree, childrenMap)
+			claims, err := w.LoadClaims(openDescIDs)
+			if err != nil {
+				return err
+			}
+			desc, claimedDesc, skippedDesc := collectCascadeTargets(tid, crdt.StateOpen, onClaimed, subtree, claims, childrenMap)
 			if onClaimed == OnClaimedFail && len(claimedDesc) > 0 {
 				slices.Sort(claimedDesc)
 				cErr := NewError(CategoryClaimConflict, "claimed_targets_blocking", "Claimed descendants block defer",
@@ -480,20 +475,22 @@ func (s *Service) StateDefer(ctx context.Context, req StateDeferRequest) (StateT
 			skipped = []string{}
 		}
 
-		nowMS := s.clock.NowUTC().UTC().UnixMilli()
-		emitter := newOpEmitter(info, author, nowMS, s.rng)
+		reduced, err := reduceScopedTickets(w, toTransition, false)
+		if err != nil {
+			return err
+		}
+
+		emitter := s.newEmitter(w, author)
 		for _, id := range toTransition {
-			mt := rm.Reduced.Tickets[id]
-			if _, err := emitter.emitTicketOp(id, slotWinningParent(mt.StateSlot, mt.CreateOpID), crdt.OpStateSet, crdt.Payload{
-				State: crdt.StateDeferred,
-			}); err != nil {
+			mt := reduced.Tickets[id]
+			if _, err := emitter.emitState(mt, crdt.StateDeferred); err != nil {
 				return err
 			}
 		}
-		if err := w.AppendOperations(emitter.ops, emitter.hlc); err != nil {
+		if err := emitter.appendTo(w); err != nil {
 			return err
 		}
-		if clPtr != nil && !req.RetainClaim {
+		if claim != nil && !req.RetainClaim {
 			if err := w.DeleteClaim(tid); err != nil {
 				return err
 			}
@@ -557,24 +554,54 @@ func (s *Service) StateUndefer(ctx context.Context, req StateUndeferRequest) (St
 		}
 
 		var res StateTransitionResult
-		err = s.openWrite(ctx, req.Shared, compiled.IDPrefixes(), func(info WorkspaceInfo, rm ReadModel, claims map[string]ClaimRecord, w WorkspaceWriter) error {
-			if err := compiled.ValidateAgainstReadModel(rm); err != nil {
+		err = s.openWrite(ctx, req.Shared, compiled.IDPrefixes(), func(w WriteSession) error {
+			if err := compiled.ValidateParentExists(w); err != nil {
 				return err
 			}
-			childrenMap := ComputeChildrenMap(rm.Reduced.Tickets)
+			tq := compiled.ToTicketQuery()
+			tq.States = []crdt.State{crdt.StateDeferred}
+			matched, err := w.QueryTickets(tq)
+			if err != nil {
+				return err
+			}
+
+			matchedIDs := make([]string, len(matched))
+			for i, st := range matched {
+				matchedIDs[i] = st.TicketID
+			}
+			slices.Sort(matchedIDs)
+
+			var subtree map[string]StoredTicket
+			var childrenMap map[string][]string
+			claimCheckIDs := matchedIDs
+			if req.Cascade && len(matchedIDs) > 0 {
+				subtree, err = w.LoadSubtrees(matchedIDs, 0)
+				if err != nil {
+					return err
+				}
+				childrenMap = computeStoredChildrenMap(subtree)
+				claimCheckIDs = make([]string, 0, len(subtree))
+				for id, st := range subtree {
+					if st.State == crdt.StateDeferred {
+						claimCheckIDs = append(claimCheckIDs, id)
+					}
+				}
+			}
+
+			claims, err := w.LoadClaims(claimCheckIDs)
+			if err != nil {
+				return err
+			}
+
 			targetSet := make(map[string]bool)
 			claimedSet := make(map[string]bool)
 
-			for _, tid := range rm.OrderedIDs {
-				tv := rm.Tickets[tid]
-				if tv.State != crdt.StateDeferred || !compiled.Matches(tv, rm) {
-					continue
-				}
+			for _, tid := range matchedIDs {
 				if _, claimed := claims[tid]; claimed {
 					claimedSet[tid] = true
 					// Under --on-claimed fail, still collect claimed descendants across state-deferred subtree.
 					if onClaimed == OnClaimedFail && req.Cascade {
-						_, cDesc, _ := collectCascadeTargets(tid, crdt.StateDeferred, OnClaimedFail, rm.Tickets, claims, childrenMap)
+						_, cDesc, _ := collectCascadeTargets(tid, crdt.StateDeferred, OnClaimedFail, subtree, claims, childrenMap)
 						for _, id := range cDesc {
 							claimedSet[id] = true
 						}
@@ -583,7 +610,7 @@ func (s *Service) StateUndefer(ctx context.Context, req StateUndeferRequest) (St
 				}
 				targetSet[tid] = true
 				if req.Cascade {
-					desc, cDesc, sDesc := collectCascadeTargets(tid, crdt.StateDeferred, onClaimed, rm.Tickets, claims, childrenMap)
+					desc, cDesc, sDesc := collectCascadeTargets(tid, crdt.StateDeferred, onClaimed, subtree, claims, childrenMap)
 					for _, id := range desc {
 						targetSet[id] = true
 					}
@@ -604,23 +631,22 @@ func (s *Service) StateUndefer(ctx context.Context, req StateUndeferRequest) (St
 				return cErr
 			}
 
-			// A directly label-matched unclaimed ticket might also have been seen as a skipped child? No,
-			// only claimed tickets are in claimedSet.
 			toTransition := sortedKeys(targetSet)
 			skipped := sortedKeys(claimedSet)
 
-			nowMS := s.clock.NowUTC().UTC().UnixMilli()
-			emitter := newOpEmitter(info, author, nowMS, s.rng)
-			for _, id := range toTransition {
-				mt := rm.Reduced.Tickets[id]
-				if _, err := emitter.emitTicketOp(id, slotWinningParent(mt.StateSlot, mt.CreateOpID), crdt.OpStateSet, crdt.Payload{
-					State: crdt.StateOpen,
-				}); err != nil {
+			if len(toTransition) > 0 {
+				reduced, err := reduceScopedTickets(w, toTransition, false)
+				if err != nil {
 					return err
 				}
-			}
-			if len(emitter.ops) > 0 {
-				if err := w.AppendOperations(emitter.ops, emitter.hlc); err != nil {
+				emitter := s.newEmitter(w, author)
+				for _, id := range toTransition {
+					mt := reduced.Tickets[id]
+					if _, err := emitter.emitState(mt, crdt.StateOpen); err != nil {
+						return err
+					}
+				}
+				if err := emitter.appendTo(w); err != nil {
 					return err
 				}
 			}
@@ -644,37 +670,51 @@ func (s *Service) StateUndefer(ctx context.Context, req StateUndeferRequest) (St
 	}
 
 	var res StateTransitionResult
-	err = s.openWrite(ctx, req.Shared, []string{pref}, func(info WorkspaceInfo, rm ReadModel, claims map[string]ClaimRecord, w WorkspaceWriter) error {
-		tv, ok := rm.Tickets[tid]
+	err = s.openWrite(ctx, req.Shared, []string{pref}, func(w WriteSession) error {
+		var subtree map[string]StoredTicket
+		if req.Cascade {
+			subtree, err = w.LoadSubtrees([]string{tid}, 0)
+		} else {
+			subtree, err = w.GetTickets([]string{tid})
+		}
+		if err != nil {
+			return err
+		}
+		st, ok := subtree[tid]
 		if !ok {
 			return ticketNotFoundErr(tid)
 		}
-		if tv.State == crdt.StateClosed {
+		if st.State == crdt.StateClosed {
 			return NewError(CategoryValidationError, "already_closed", "Ticket already closed",
 				fmt.Sprintf("ticket %s is closed and cannot be undeferred", tid))
 		}
-		if tv.State == crdt.StateOpen {
+		if st.State == crdt.StateOpen {
 			return NewError(CategoryValidationError, "same_state_transition", "Ticket already open",
 				fmt.Sprintf("ticket %s is already open", tid))
 		}
 
-		var clPtr *ClaimRecord
-		if cl, claimed := claims[tid]; claimed {
-			clPtr = &cl
+		claim, err := findClaim(w, tid)
+		if err != nil {
+			return err
 		}
-		if clPtr == nil && req.RetainClaim {
+		if claim == nil && req.RetainClaim {
 			return NewError(CategoryValidationError, "invalid_retain_claim", "Invalid --retain-claim",
 				fmt.Sprintf("ticket %s is not claimed; --retain-claim cannot be used", tid))
 		}
-		if err := AuthorizeClaim(tid, clPtr, req.Token); err != nil {
+		if err := AuthorizeClaim(tid, claim, req.Token); err != nil {
 			return err
 		}
 
 		toTransition := []string{tid}
 		var skipped []string
 		if req.Cascade {
-			childrenMap := ComputeChildrenMap(rm.Reduced.Tickets)
-			desc, claimedDesc, skippedDesc := collectCascadeTargets(tid, crdt.StateDeferred, onClaimed, rm.Tickets, claims, childrenMap)
+			childrenMap := computeStoredChildrenMap(subtree)
+			defDescIDs := collectStateFrontierIDs(tid, crdt.StateDeferred, subtree, childrenMap)
+			claims, err := w.LoadClaims(defDescIDs)
+			if err != nil {
+				return err
+			}
+			desc, claimedDesc, skippedDesc := collectCascadeTargets(tid, crdt.StateDeferred, onClaimed, subtree, claims, childrenMap)
 			if onClaimed == OnClaimedFail && len(claimedDesc) > 0 {
 				slices.Sort(claimedDesc)
 				cErr := NewError(CategoryClaimConflict, "claimed_targets_blocking", "Claimed descendants block undefer",
@@ -691,20 +731,22 @@ func (s *Service) StateUndefer(ctx context.Context, req StateUndeferRequest) (St
 			skipped = []string{}
 		}
 
-		nowMS := s.clock.NowUTC().UTC().UnixMilli()
-		emitter := newOpEmitter(info, author, nowMS, s.rng)
+		reduced, err := reduceScopedTickets(w, toTransition, false)
+		if err != nil {
+			return err
+		}
+
+		emitter := s.newEmitter(w, author)
 		for _, id := range toTransition {
-			mt := rm.Reduced.Tickets[id]
-			if _, err := emitter.emitTicketOp(id, slotWinningParent(mt.StateSlot, mt.CreateOpID), crdt.OpStateSet, crdt.Payload{
-				State: crdt.StateOpen,
-			}); err != nil {
+			mt := reduced.Tickets[id]
+			if _, err := emitter.emitState(mt, crdt.StateOpen); err != nil {
 				return err
 			}
 		}
-		if err := w.AppendOperations(emitter.ops, emitter.hlc); err != nil {
+		if err := emitter.appendTo(w); err != nil {
 			return err
 		}
-		if clPtr != nil && !req.RetainClaim {
+		if claim != nil && !req.RetainClaim {
 			if err := w.DeleteClaim(tid); err != nil {
 				return err
 			}
@@ -719,11 +761,37 @@ func (s *Service) StateUndefer(ctx context.Context, req StateUndeferRequest) (St
 	return res, err
 }
 
+func collectStateFrontierIDs(
+	rootID string,
+	sourceState crdt.State,
+	tickets map[string]StoredTicket,
+	childrenMap map[string][]string,
+) []string {
+	visited := map[string]bool{rootID: true}
+	var out []string
+	queue := slices.Clone(childrenMap[rootID])
+	for len(queue) > 0 {
+		cur := queue[0]
+		queue = queue[1:]
+		if visited[cur] {
+			continue
+		}
+		visited[cur] = true
+		st, ok := tickets[cur]
+		if !ok || st.State != sourceState {
+			continue
+		}
+		out = append(out, cur)
+		queue = append(queue, childrenMap[cur]...)
+	}
+	return out
+}
+
 func collectCascadeTargets(
 	rootID string,
 	sourceState crdt.State,
 	onClaimed OnClaimedMode,
-	tickets map[string]*TicketView,
+	tickets map[string]StoredTicket,
 	claims map[string]ClaimRecord,
 	childrenMap map[string][]string,
 ) (transitioned, failClaimed, skippedClaimed []string) {
@@ -736,8 +804,8 @@ func collectCascadeTargets(
 			continue
 		}
 		visited[cur] = true
-		tv := tickets[cur]
-		if tv == nil || tv.State != sourceState {
+		st, ok := tickets[cur]
+		if !ok || st.State != sourceState {
 			continue // Stop descent at any child whose state != sourceState.
 		}
 		if _, claimed := claims[cur]; claimed {

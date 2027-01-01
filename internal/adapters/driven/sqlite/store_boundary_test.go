@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/go-cmp/cmp"
 	zsqlite "zombiezen.com/go/sqlite"
 	"zombiezen.com/go/sqlite/sqlitex"
 
@@ -20,23 +21,68 @@ import (
 	"github.com/pinkhop/nitpicking/internal/crdt"
 )
 
-func TestStore_Contract(t *testing.T) {
-	storecontract.Run(t, func(t *testing.T) storecontract.Harness {
-		t.Helper()
-		root := t.TempDir()
-		return storecontract.Harness{
-			Store:   sqlite.NewStore(),
-			RootDir: root,
-			MakeDir: func(rel string) string {
-				dir := filepath.Join(root, filepath.FromSlash(rel))
-				if err := os.MkdirAll(dir, 0o750); err != nil {
-					t.Fatalf("mkdir %q: %v", dir, err)
-				}
-				return dir
-			},
-			Parallel: false,
-		}
+func inspectPath(t *testing.T, store *sqlite.Store, wsPath string) (core.IntegrityReport, error) {
+	t.Helper()
+	var report core.IntegrityReport
+	err := store.InspectWorkspace(t.Context(), core.DiscoveryOptions{ExplicitWorkspace: wsPath}, func(rep core.IntegrityReport, _ core.ReadSession) error {
+		report = rep
+		return nil
 	})
+	return report, err
+}
+
+func repairSearchIndexPath(t *testing.T, store *sqlite.Store, wsPath string) error {
+	t.Helper()
+	_, err := store.RepairSearchIndex(t.Context(), core.DiscoveryOptions{ExplicitWorkspace: wsPath}, false)
+	return err
+}
+
+func discoverRead(t *testing.T, store *sqlite.Store, opts core.DiscoveryOptions) error {
+	t.Helper()
+	return store.OpenRead(t.Context(), opts, func(core.ReadSession) error { return nil })
+}
+
+func discoverDoctor(t *testing.T, store *sqlite.Store, opts core.DiscoveryOptions) (string, *core.StorageError, error) {
+	t.Helper()
+	var target string
+	var unreadable *core.StorageError
+	err := store.InspectWorkspace(t.Context(), opts, func(rep core.IntegrityReport, _ core.ReadSession) error {
+		target = rep.WorkspacePath
+		unreadable = rep.OpenError
+		return nil
+	})
+	return target, unreadable, err
+}
+
+func searchTicketIDs(r core.ReadSession, query string, includeComments bool) ([]string, error) {
+	tickets, err := r.QueryTickets(core.TicketQuery{
+		SearchQuery:     new(query),
+		IncludeComments: includeComments,
+	})
+	if err != nil {
+		return nil, err
+	}
+	out := make([]string, len(tickets))
+	for i, tk := range tickets {
+		out[i] = tk.TicketID
+	}
+	return out, nil
+}
+
+func searchCommentIDs(r core.ReadSession, query string) ([]string, error) {
+	comments, err := r.SearchComments(core.CommentQuery{SearchQuery: query})
+	if err != nil {
+		return nil, err
+	}
+	out := make([]string, len(comments))
+	for i, c := range comments {
+		out[i] = c.CommentID
+	}
+	return out, nil
+}
+
+func TestStore_Contract(t *testing.T) {
+	storecontract.Run(t, newSQLiteSplitHarness)
 }
 
 func randBytes(t *testing.T, n int) []byte {
@@ -58,7 +104,7 @@ func TestStore_TamperDetectionAndResetAndSchemaVersion(t *testing.T) {
 		t.Fatalf("InitWorkspace: %v", err)
 	}
 
-	err = store.Write(t.Context(), info.Path, func(w core.WorkspaceWriter) error {
+	err = store.OpenWrite(t.Context(), core.DiscoveryOptions{ExplicitWorkspace: info.Path}, func(w core.WriteSession) error {
 		op := crdt.Operation{
 			OpID:       "op-1",
 			ReplicaID:  "rep-1",
@@ -85,9 +131,9 @@ func TestStore_TamperDetectionAndResetAndSchemaVersion(t *testing.T) {
 
 	// Verify FTS5 search works and clean integrity report
 	var hits []string
-	if err := store.Read(t.Context(), info.Path, func(r core.WorkspaceReader) error {
+	if err := store.OpenRead(t.Context(), core.DiscoveryOptions{ExplicitWorkspace: info.Path}, func(r core.ReadSession) error {
 		var sErr error
-		hits, sErr = r.SearchTickets("Seed", false)
+		hits, sErr = searchTicketIDs(r, "Seed", false)
 		return sErr
 	}); err != nil {
 		t.Fatalf("SearchTickets: %v", err)
@@ -98,7 +144,7 @@ func TestStore_TamperDetectionAndResetAndSchemaVersion(t *testing.T) {
 
 	// When: tamper with local_claims out-of-band (delete claim row)
 	dbPath := filepath.Join(info.Path, "replica.npdb")
-	conn, err := zsqlite.OpenConn(dbPath, zsqlite.OpenReadWrite|zsqlite.OpenURI)
+	conn, err := zsqlite.OpenConn(dbPath, zsqlite.OpenReadWrite)
 	if err != nil {
 		t.Fatalf("raw open: %v", err)
 	}
@@ -108,7 +154,7 @@ func TestStore_TamperDetectionAndResetAndSchemaVersion(t *testing.T) {
 	_ = conn.Close()
 
 	// Then: Read detects tampering and InspectIntegrity reports local_claims failure
-	readErr := store.Read(t.Context(), info.Path, func(r core.WorkspaceReader) error {
+	readErr := store.OpenRead(t.Context(), core.DiscoveryOptions{ExplicitWorkspace: info.Path}, func(r core.ReadSession) error {
 		_, lErr := r.ListClaims()
 		return lErr
 	})
@@ -116,7 +162,7 @@ func TestStore_TamperDetectionAndResetAndSchemaVersion(t *testing.T) {
 	if !errors.As(readErr, &se) || se.Kind != core.StorageWorkspaceTampered {
 		t.Fatalf("expected StorageWorkspaceTampered, got %v", readErr)
 	}
-	rep, err := store.InspectIntegrity(t.Context(), info.Path)
+	rep, err := inspectPath(t, store, info.Path)
 	if err != nil {
 		t.Fatalf("InspectIntegrity: %v", err)
 	}
@@ -125,20 +171,20 @@ func TestStore_TamperDetectionAndResetAndSchemaVersion(t *testing.T) {
 	}
 
 	// When: ResetWorkspace rotates salt and clears tables
-	newInfo, err := store.ResetWorkspace(t.Context(), info.Path, "rep-2", randBytes(t, 32))
+	newInfo, err := store.Reset(t.Context(), core.DiscoveryOptions{ExplicitWorkspace: info.Path}, "rep-2", randBytes(t, 32))
 	if err != nil {
 		t.Fatalf("ResetWorkspace: %v", err)
 	}
 	if newInfo.ReplicaID != "rep-2" || newInfo.Prefix != "APP" {
 		t.Fatalf("unexpected reset info: %+v", newInfo)
 	}
-	repAfter, err := store.InspectIntegrity(t.Context(), info.Path)
-	if err != nil || len(repAfter.TableFailures) != 0 || repAfter.MetadataFailed {
+	repAfter, err := inspectPath(t, store, info.Path)
+	if err != nil || !cmp.Equal(core.IntegrityReport{WorkspacePath: repAfter.WorkspacePath}, repAfter) {
 		t.Fatalf("expected clean integrity after reset, got err=%v rep=%+v", err, repAfter)
 	}
 
 	// When: bump PRAGMA user_version > 1
-	conn2, err := zsqlite.OpenConn(dbPath, zsqlite.OpenReadWrite|zsqlite.OpenURI)
+	conn2, err := zsqlite.OpenConn(dbPath, zsqlite.OpenReadWrite)
 	if err != nil {
 		t.Fatalf("raw open 2: %v", err)
 	}
@@ -148,7 +194,7 @@ func TestStore_TamperDetectionAndResetAndSchemaVersion(t *testing.T) {
 	_ = conn2.Close()
 
 	// Then: Read returns StorageWorkspaceIncompatible before MAC check
-	verErr := store.Read(t.Context(), info.Path, func(r core.WorkspaceReader) error { return nil })
+	verErr := store.OpenRead(t.Context(), core.DiscoveryOptions{ExplicitWorkspace: info.Path}, func(r core.ReadSession) error { return nil })
 	if !errors.As(verErr, &se) || se.Kind != core.StorageWorkspaceIncompatible {
 		t.Fatalf("expected StorageWorkspaceIncompatible, got %v", verErr)
 	}
@@ -165,7 +211,7 @@ func TestStore_LockTimeout(t *testing.T) {
 
 	// Hold an exclusive lock on another connection
 	dbPath := filepath.Join(info.Path, "replica.npdb")
-	holder, err := zsqlite.OpenConn(dbPath, zsqlite.OpenReadWrite|zsqlite.OpenURI)
+	holder, err := zsqlite.OpenConn(dbPath, zsqlite.OpenReadWrite)
 	if err != nil {
 		t.Fatalf("holder open: %v", err)
 	}
@@ -175,7 +221,7 @@ func TestStore_LockTimeout(t *testing.T) {
 	}
 
 	// When
-	writeErr := store.Write(t.Context(), info.Path, func(w core.WorkspaceWriter) error { return nil })
+	writeErr := store.OpenWrite(t.Context(), core.DiscoveryOptions{ExplicitWorkspace: info.Path}, func(w core.WriteSession) error { return nil })
 
 	// Then
 	se, ok := errors.AsType[*core.StorageError](writeErr)
@@ -217,7 +263,7 @@ func TestStore_SearchQuotesAndFTSOperators(t *testing.T) {
 				Payload:      crdt.Payload{CommentID: "APP-000001-c000001", CommentBody: `Quoted "beacon" note`},
 			},
 		}
-		if err := store.Write(t.Context(), info.Path, func(w core.WorkspaceWriter) error {
+		if err := store.OpenWrite(t.Context(), core.DiscoveryOptions{ExplicitWorkspace: info.Path}, func(w core.WriteSession) error {
 			return w.AppendOperations(ops, ops[len(ops)-1].HLC)
 		}); err != nil {
 			t.Fatalf("given Write: %v", err)
@@ -225,21 +271,21 @@ func TestStore_SearchQuotesAndFTSOperators(t *testing.T) {
 
 		// When
 		var quotedHits, unmatchedQuoteHits, commentQuoteHits, commentUnmatchedQuoteHits []string
-		err = store.Read(t.Context(), info.Path, func(r core.WorkspaceReader) error {
+		err = store.OpenRead(t.Context(), core.DiscoveryOptions{ExplicitWorkspace: info.Path}, func(r core.ReadSession) error {
 			var rErr error
-			quotedHits, rErr = r.SearchTickets(`"hello"`, false)
+			quotedHits, rErr = searchTicketIDs(r, `"hello"`, false)
 			if rErr != nil {
 				return rErr
 			}
-			unmatchedQuoteHits, rErr = r.SearchTickets(`said "hello`, false)
+			unmatchedQuoteHits, rErr = searchTicketIDs(r, `said "hello`, false)
 			if rErr != nil {
 				return rErr
 			}
-			commentQuoteHits, rErr = r.SearchComments(`"beacon"`)
+			commentQuoteHits, rErr = searchCommentIDs(r, `"beacon"`)
 			if rErr != nil {
 				return rErr
 			}
-			commentUnmatchedQuoteHits, rErr = r.SearchComments(`Quoted "beacon`)
+			commentUnmatchedQuoteHits, rErr = searchCommentIDs(r, `Quoted "beacon`)
 			return rErr
 		})
 		// Then
@@ -300,7 +346,7 @@ func TestStore_SearchQuotesAndFTSOperators(t *testing.T) {
 				Payload:    crdt.Payload{Title: "lantern", Priority: crdt.PriorityP2, State: crdt.StateOpen},
 			},
 		}
-		if err := store.Write(t.Context(), info.Path, func(w core.WorkspaceWriter) error {
+		if err := store.OpenWrite(t.Context(), core.DiscoveryOptions{ExplicitWorkspace: info.Path}, func(w core.WriteSession) error {
 			return w.AppendOperations(ops, ops[len(ops)-1].HLC)
 		}); err != nil {
 			t.Fatalf("given Write: %v", err)
@@ -308,33 +354,33 @@ func TestStore_SearchQuotesAndFTSOperators(t *testing.T) {
 
 		// When
 		var orHits, notHits, nearHits, wildcardHits, colFilterHits, parenHits, caretHits []string
-		err = store.Read(t.Context(), info.Path, func(r core.WorkspaceReader) error {
+		err = store.OpenRead(t.Context(), core.DiscoveryOptions{ExplicitWorkspace: info.Path}, func(r core.ReadSession) error {
 			var rErr error
-			orHits, rErr = r.SearchTickets("alpha OR missing", false)
+			orHits, rErr = searchTicketIDs(r, "alpha OR missing", false)
 			if rErr != nil {
 				return rErr
 			}
-			notHits, rErr = r.SearchTickets("alpha NOT gamma", false)
+			notHits, rErr = searchTicketIDs(r, "alpha NOT gamma", false)
 			if rErr != nil {
 				return rErr
 			}
-			nearHits, rErr = r.SearchTickets("NEAR delta", false)
+			nearHits, rErr = searchTicketIDs(r, "NEAR delta", false)
 			if rErr != nil {
 				return rErr
 			}
-			wildcardHits, rErr = r.SearchTickets("lant*", false)
+			wildcardHits, rErr = searchTicketIDs(r, "lant*", false)
 			if rErr != nil {
 				return rErr
 			}
-			colFilterHits, rErr = r.SearchTickets("boguscol:alpha", false)
+			colFilterHits, rErr = searchTicketIDs(r, "boguscol:alpha", false)
 			if rErr != nil {
 				return rErr
 			}
-			parenHits, rErr = r.SearchTickets("(alpha", false)
+			parenHits, rErr = searchTicketIDs(r, "(alpha", false)
 			if rErr != nil {
 				return rErr
 			}
-			caretHits, rErr = r.SearchTickets("^only", false)
+			caretHits, rErr = searchTicketIDs(r, "^only", false)
 			return rErr
 		})
 		// Then
@@ -382,7 +428,7 @@ func TestStore_SearchQuotesAndFTSOperators(t *testing.T) {
 			OpType:     crdt.OpTicketCreate,
 			Payload:    crdt.Payload{Title: "Normal ticket", Priority: crdt.PriorityP2, State: crdt.StateOpen},
 		}
-		if err := store.Write(t.Context(), info.Path, func(w core.WorkspaceWriter) error {
+		if err := store.OpenWrite(t.Context(), core.DiscoveryOptions{ExplicitWorkspace: info.Path}, func(w core.WriteSession) error {
 			return w.AppendOperations([]crdt.Operation{op}, op.HLC)
 		}); err != nil {
 			t.Fatalf("given Write: %v", err)
@@ -391,9 +437,9 @@ func TestStore_SearchQuotesAndFTSOperators(t *testing.T) {
 		// When
 		queries := []string{`"`, `""`, `"""`, `---`, `()`, `*`, `+ - :`}
 		results := make(map[string][]string, len(queries))
-		err = store.Read(t.Context(), info.Path, func(r core.WorkspaceReader) error {
+		err = store.OpenRead(t.Context(), core.DiscoveryOptions{ExplicitWorkspace: info.Path}, func(r core.ReadSession) error {
 			for _, q := range queries {
-				hits, sErr := r.SearchTickets(q, true)
+				hits, sErr := searchTicketIDs(r, q, true)
 				if sErr != nil {
 					return sErr
 				}
@@ -427,17 +473,17 @@ func TestStore_CorruptNonDBIncompleteAndIncompatibleWorkspaces(t *testing.T) {
 		store := sqlite.NewStore()
 
 		// When
-		_, discoverErr := store.DiscoverWorkspace(t.Context(), core.DiscoveryOptions{
+		discoverErr := discoverRead(t, store, core.DiscoveryOptions{
 			ExplicitWorkspace: dir,
 			ExplicitPrefix:    "OTHER",
 			CWD:               dir,
 		})
-		readErr := store.Read(t.Context(), npDir, func(core.WorkspaceReader) error { return nil })
-		docPath, docUnreadable, docErr := store.DiscoverForDoctor(t.Context(), core.DiscoveryOptions{
+		readErr := store.OpenRead(t.Context(), core.DiscoveryOptions{ExplicitWorkspace: npDir}, func(core.ReadSession) error { return nil })
+		docPath, docUnreadable, docErr := discoverDoctor(t, store, core.DiscoveryOptions{
 			ExplicitWorkspace: dir,
 			CWD:               dir,
 		})
-		report, inspectErr := store.InspectIntegrity(t.Context(), npDir)
+		report, inspectErr := inspectPath(t, store, npDir)
 
 		// Then: corrupt takes precedence over prefix_mismatch and maps to StorageWorkspaceCorrupt
 		seDisc, ok := errors.AsType[*core.StorageError](discoverErr)
@@ -482,11 +528,11 @@ func TestStore_CorruptNonDBIncompleteAndIncompatibleWorkspaces(t *testing.T) {
 		}
 
 		// When
-		_, discoverErr := store.DiscoverWorkspace(t.Context(), core.DiscoveryOptions{
+		discoverErr := discoverRead(t, store, core.DiscoveryOptions{
 			ExplicitWorkspace: dir,
 			CWD:               dir,
 		})
-		readErr := store.Read(t.Context(), info.Path, func(core.WorkspaceReader) error { return nil })
+		readErr := store.OpenRead(t.Context(), core.DiscoveryOptions{ExplicitWorkspace: info.Path}, func(core.ReadSession) error { return nil })
 
 		// Then
 		seDisc, ok := errors.AsType[*core.StorageError](discoverErr)
@@ -508,11 +554,11 @@ func TestStore_CorruptNonDBIncompleteAndIncompatibleWorkspaces(t *testing.T) {
 		store := sqlite.NewStore()
 
 		// When
-		_, explicitErr := store.DiscoverWorkspace(t.Context(), core.DiscoveryOptions{
+		explicitErr := discoverRead(t, store, core.DiscoveryOptions{
 			ExplicitWorkspace: dir,
 			CWD:               dir,
 		})
-		_, walkErr := store.DiscoverWorkspace(t.Context(), core.DiscoveryOptions{
+		walkErr := discoverRead(t, store, core.DiscoveryOptions{
 			CWD: dir,
 		})
 
@@ -540,10 +586,10 @@ func TestStore_CorruptNonDBIncompleteAndIncompatibleWorkspaces(t *testing.T) {
 		}
 
 		// When
-		_, walkErr := store.DiscoverWorkspace(t.Context(), core.DiscoveryOptions{
+		walkErr := discoverRead(t, store, core.DiscoveryOptions{
 			CWD: innerDir,
 		})
-		docPath, docUnreadable, docErr := store.DiscoverForDoctor(t.Context(), core.DiscoveryOptions{
+		docPath, docUnreadable, docErr := discoverDoctor(t, store, core.DiscoveryOptions{
 			CWD: innerDir,
 		})
 
@@ -566,7 +612,7 @@ func TestStore_CorruptNonDBIncompleteAndIncompatibleWorkspaces(t *testing.T) {
 		store := sqlite.NewStore()
 
 		// When
-		_, err := store.DiscoverWorkspace(t.Context(), core.DiscoveryOptions{
+		err := discoverRead(t, store, core.DiscoveryOptions{
 			ExplicitWorkspace: dir,
 			CWD:               dir,
 		})
@@ -591,11 +637,11 @@ func TestStore_CorruptNonDBIncompleteAndIncompatibleWorkspaces(t *testing.T) {
 		store := sqlite.NewStore()
 
 		// When
-		_, discoverErr := store.DiscoverWorkspace(t.Context(), core.DiscoveryOptions{
+		discoverErr := discoverRead(t, store, core.DiscoveryOptions{
 			ExplicitWorkspace: dir,
 			CWD:               dir,
 		})
-		readErr := store.Read(t.Context(), npDir, func(core.WorkspaceReader) error { return nil })
+		readErr := store.OpenRead(t.Context(), core.DiscoveryOptions{ExplicitWorkspace: npDir}, func(core.ReadSession) error { return nil })
 
 		// Then
 		seDisc, ok := errors.AsType[*core.StorageError](discoverErr)
@@ -609,26 +655,26 @@ func TestStore_CorruptNonDBIncompleteAndIncompatibleWorkspaces(t *testing.T) {
 	})
 
 	t.Run("Incomplete_MissingWorkspaceMetaTable_MapsToStorageWorkspaceCorrupt", func(t *testing.T) {
-		// Given: valid SQLite DB with user_version = 1 but missing workspace_meta table
+		// Given: valid SQLite DB with current user_version = 2 but missing workspace_meta table
 		dir := t.TempDir()
 		npDir := filepath.Join(dir, ".np")
 		if err := os.MkdirAll(npDir, 0o750); err != nil {
 			t.Fatalf("given mkdir .np: %v", err)
 		}
 		dbPath := filepath.Join(npDir, "replica.npdb")
-		conn, err := zsqlite.OpenConn(dbPath, zsqlite.OpenReadWrite|zsqlite.OpenCreate|zsqlite.OpenURI)
+		conn, err := zsqlite.OpenConn(dbPath, zsqlite.OpenReadWrite|zsqlite.OpenCreate)
 		if err != nil {
 			t.Fatalf("given open db: %v", err)
 		}
-		if err := sqlitex.ExecuteTransient(conn, `PRAGMA user_version = 1;`, nil); err != nil {
+		if err := sqlitex.ExecuteTransient(conn, `PRAGMA user_version = 2;`, nil); err != nil {
 			t.Fatalf("given user_version: %v", err)
 		}
 		_ = conn.Close()
 		store := sqlite.NewStore()
 
 		// When
-		readErr := store.Read(t.Context(), npDir, func(core.WorkspaceReader) error { return nil })
-		report, inspectErr := store.InspectIntegrity(t.Context(), npDir)
+		readErr := store.OpenRead(t.Context(), core.DiscoveryOptions{ExplicitWorkspace: npDir}, func(core.ReadSession) error { return nil })
+		report, inspectErr := inspectPath(t, store, npDir)
 
 		// Then
 		seRead, ok := errors.AsType[*core.StorageError](readErr)
@@ -648,7 +694,7 @@ func TestStore_CorruptNonDBIncompleteAndIncompatibleWorkspaces(t *testing.T) {
 		if err != nil {
 			t.Fatalf("given InitWorkspace: %v", err)
 		}
-		conn, err := zsqlite.OpenConn(filepath.Join(info.Path, "replica.npdb"), zsqlite.OpenReadWrite|zsqlite.OpenURI)
+		conn, err := zsqlite.OpenConn(filepath.Join(info.Path, "replica.npdb"), zsqlite.OpenReadWrite)
 		if err != nil {
 			t.Fatalf("given raw open: %v", err)
 		}
@@ -658,8 +704,8 @@ func TestStore_CorruptNonDBIncompleteAndIncompatibleWorkspaces(t *testing.T) {
 		_ = conn.Close()
 
 		// When
-		readErr := store.Read(t.Context(), info.Path, func(core.WorkspaceReader) error { return nil })
-		report, inspectErr := store.InspectIntegrity(t.Context(), info.Path)
+		readErr := store.OpenRead(t.Context(), core.DiscoveryOptions{ExplicitWorkspace: info.Path}, func(core.ReadSession) error { return nil })
+		report, inspectErr := inspectPath(t, store, info.Path)
 
 		// Then
 		seRead, ok := errors.AsType[*core.StorageError](readErr)
@@ -679,25 +725,25 @@ func TestStore_CorruptNonDBIncompleteAndIncompatibleWorkspaces(t *testing.T) {
 		if err != nil {
 			t.Fatalf("given InitWorkspace: %v", err)
 		}
-		conn, err := zsqlite.OpenConn(filepath.Join(info.Path, "replica.npdb"), zsqlite.OpenReadWrite|zsqlite.OpenURI)
+		conn, err := zsqlite.OpenConn(filepath.Join(info.Path, "replica.npdb"), zsqlite.OpenReadWrite)
 		if err != nil {
 			t.Fatalf("given raw open: %v", err)
 		}
-		if err := sqlitex.ExecuteTransient(conn, `PRAGMA user_version = 2;`, nil); err != nil {
+		if err := sqlitex.ExecuteTransient(conn, `PRAGMA user_version = 3;`, nil); err != nil {
 			t.Fatalf("given set user_version: %v", err)
 		}
 		_ = conn.Close()
 
 		// When
-		_, discoverErr := store.DiscoverWorkspace(t.Context(), core.DiscoveryOptions{
+		discoverErr := discoverRead(t, store, core.DiscoveryOptions{
 			ExplicitWorkspace: dir,
 			CWD:               dir,
 		})
-		readErr := store.Read(t.Context(), info.Path, func(core.WorkspaceReader) error { return nil })
-		writeErr := store.Write(t.Context(), info.Path, func(core.WorkspaceWriter) error { return nil })
-		_, resetErr := store.ResetWorkspace(t.Context(), info.Path, "rep-2", randBytes(t, 32))
-		rebuildErr := store.RebuildSearchIndex(t.Context(), info.Path)
-		report, inspectErr := store.InspectIntegrity(t.Context(), info.Path)
+		readErr := store.OpenRead(t.Context(), core.DiscoveryOptions{ExplicitWorkspace: info.Path}, func(core.ReadSession) error { return nil })
+		writeErr := store.OpenWrite(t.Context(), core.DiscoveryOptions{ExplicitWorkspace: info.Path}, func(core.WriteSession) error { return nil })
+		_, resetErr := store.Reset(t.Context(), core.DiscoveryOptions{ExplicitWorkspace: info.Path}, "rep-2", randBytes(t, 32))
+		rebuildErr := repairSearchIndexPath(t, store, info.Path)
+		report, inspectErr := inspectPath(t, store, info.Path)
 
 		// Then
 		for name, gotErr := range map[string]error{
@@ -758,7 +804,7 @@ func TestStore_TamperDetectionAndFTSDriftAndRebuild(t *testing.T) {
 		if err != nil {
 			t.Fatalf("given InitWorkspace: %v", err)
 		}
-		conn, err := zsqlite.OpenConn(filepath.Join(info.Path, "replica.npdb"), zsqlite.OpenReadWrite|zsqlite.OpenURI)
+		conn, err := zsqlite.OpenConn(filepath.Join(info.Path, "replica.npdb"), zsqlite.OpenReadWrite)
 		if err != nil {
 			t.Fatalf("given raw open: %v", err)
 		}
@@ -768,14 +814,14 @@ func TestStore_TamperDetectionAndFTSDriftAndRebuild(t *testing.T) {
 		_ = conn.Close()
 
 		// When: include mismatched ExplicitPrefix to assert tamper takes precedence over prefix_mismatch (NP-FLAGS-003)
-		_, discoverErr := store.DiscoverWorkspace(t.Context(), core.DiscoveryOptions{
+		discoverErr := discoverRead(t, store, core.DiscoveryOptions{
 			ExplicitWorkspace: dir,
 			ExplicitPrefix:    "OTHER",
 			CWD:               dir,
 		})
-		readErr := store.Read(t.Context(), info.Path, func(core.WorkspaceReader) error { return nil })
-		_, resetErr := store.ResetWorkspace(t.Context(), info.Path, "rep-2", randBytes(t, 32))
-		report, inspectErr := store.InspectIntegrity(t.Context(), info.Path)
+		readErr := store.OpenRead(t.Context(), core.DiscoveryOptions{ExplicitWorkspace: info.Path}, func(core.ReadSession) error { return nil })
+		_, resetErr := store.Reset(t.Context(), core.DiscoveryOptions{ExplicitWorkspace: info.Path}, "rep-2", randBytes(t, 32))
+		report, inspectErr := inspectPath(t, store, info.Path)
 
 		// Then
 		for name, gotErr := range map[string]error{
@@ -811,12 +857,12 @@ func TestStore_TamperDetectionAndFTSDriftAndRebuild(t *testing.T) {
 			OpType:     crdt.OpTicketCreate,
 			Payload:    crdt.Payload{Title: "Beacon title", Priority: crdt.PriorityP2, State: crdt.StateOpen},
 		}
-		if err := store.Write(t.Context(), info.Path, func(w core.WorkspaceWriter) error {
+		if err := store.OpenWrite(t.Context(), core.DiscoveryOptions{ExplicitWorkspace: info.Path}, func(w core.WriteSession) error {
 			return w.AppendOperations([]crdt.Operation{op}, op.HLC)
 		}); err != nil {
 			t.Fatalf("given Write: %v", err)
 		}
-		conn, err := zsqlite.OpenConn(filepath.Join(info.Path, "replica.npdb"), zsqlite.OpenReadWrite|zsqlite.OpenURI)
+		conn, err := zsqlite.OpenConn(filepath.Join(info.Path, "replica.npdb"), zsqlite.OpenReadWrite)
 		if err != nil {
 			t.Fatalf("given raw open: %v", err)
 		}
@@ -826,11 +872,11 @@ func TestStore_TamperDetectionAndFTSDriftAndRebuild(t *testing.T) {
 		_ = conn.Close()
 
 		// When
-		ticketSearchErr := store.Read(t.Context(), info.Path, func(r core.WorkspaceReader) error {
-			_, sErr := r.SearchTickets("Beacon", false)
+		ticketSearchErr := store.OpenRead(t.Context(), core.DiscoveryOptions{ExplicitWorkspace: info.Path}, func(r core.ReadSession) error {
+			_, sErr := searchTicketIDs(r, "Beacon", false)
 			return sErr
 		})
-		rebuildErr := store.RebuildSearchIndex(t.Context(), info.Path)
+		rebuildErr := repairSearchIndexPath(t, store, info.Path)
 
 		// Then
 		for name, gotErr := range map[string]error{
@@ -875,12 +921,12 @@ func TestStore_TamperDetectionAndFTSDriftAndRebuild(t *testing.T) {
 				Payload:      crdt.Payload{CommentID: "APP-000001-c000001", CommentBody: "Beacon note"},
 			},
 		}
-		if err := store.Write(t.Context(), info.Path, func(w core.WorkspaceWriter) error {
+		if err := store.OpenWrite(t.Context(), core.DiscoveryOptions{ExplicitWorkspace: info.Path}, func(w core.WriteSession) error {
 			return w.AppendOperations(ops, ops[len(ops)-1].HLC)
 		}); err != nil {
 			t.Fatalf("given Write: %v", err)
 		}
-		conn, err := zsqlite.OpenConn(filepath.Join(info.Path, "replica.npdb"), zsqlite.OpenReadWrite|zsqlite.OpenURI)
+		conn, err := zsqlite.OpenConn(filepath.Join(info.Path, "replica.npdb"), zsqlite.OpenReadWrite)
 		if err != nil {
 			t.Fatalf("given raw open: %v", err)
 		}
@@ -890,11 +936,11 @@ func TestStore_TamperDetectionAndFTSDriftAndRebuild(t *testing.T) {
 		_ = conn.Close()
 
 		// When
-		commentSearchErr := store.Read(t.Context(), info.Path, func(r core.WorkspaceReader) error {
-			_, sErr := r.SearchComments("Beacon")
+		commentSearchErr := store.OpenRead(t.Context(), core.DiscoveryOptions{ExplicitWorkspace: info.Path}, func(r core.ReadSession) error {
+			_, sErr := searchCommentIDs(r, "Beacon")
 			return sErr
 		})
-		rebuildErr := store.RebuildSearchIndex(t.Context(), info.Path)
+		rebuildErr := repairSearchIndexPath(t, store, info.Path)
 
 		// Then
 		for name, gotErr := range map[string]error{
@@ -916,7 +962,7 @@ func TestStore_TamperDetectionAndFTSDriftAndRebuild(t *testing.T) {
 		if err != nil {
 			t.Fatalf("given InitWorkspace: %v", err)
 		}
-		conn, err := zsqlite.OpenConn(filepath.Join(info.Path, "replica.npdb"), zsqlite.OpenReadWrite|zsqlite.OpenURI)
+		conn, err := zsqlite.OpenConn(filepath.Join(info.Path, "replica.npdb"), zsqlite.OpenReadWrite)
 		if err != nil {
 			t.Fatalf("given raw open: %v", err)
 		}
@@ -926,11 +972,11 @@ func TestStore_TamperDetectionAndFTSDriftAndRebuild(t *testing.T) {
 		_ = conn.Close()
 
 		// When
-		opsErr := store.Read(t.Context(), info.Path, func(r core.WorkspaceReader) error {
+		opsErr := store.OpenRead(t.Context(), core.DiscoveryOptions{ExplicitWorkspace: info.Path}, func(r core.ReadSession) error {
 			_, aErr := r.AllOperations()
 			return aErr
 		})
-		report, inspectErr := store.InspectIntegrity(t.Context(), info.Path)
+		report, inspectErr := inspectPath(t, store, info.Path)
 
 		// Then
 		se, ok := errors.AsType[*core.StorageError](opsErr)
@@ -973,12 +1019,12 @@ func TestStore_TamperDetectionAndFTSDriftAndRebuild(t *testing.T) {
 				Payload:      crdt.Payload{CommentID: "APP-000001-c000001", CommentBody: "Drifted comment"},
 			},
 		}
-		if err := store.Write(t.Context(), info.Path, func(w core.WorkspaceWriter) error {
+		if err := store.OpenWrite(t.Context(), core.DiscoveryOptions{ExplicitWorkspace: info.Path}, func(w core.WriteSession) error {
 			return w.AppendOperations(ops, ops[len(ops)-1].HLC)
 		}); err != nil {
 			t.Fatalf("given Write: %v", err)
 		}
-		conn, err := zsqlite.OpenConn(filepath.Join(info.Path, "replica.npdb"), zsqlite.OpenReadWrite|zsqlite.OpenURI)
+		conn, err := zsqlite.OpenConn(filepath.Join(info.Path, "replica.npdb"), zsqlite.OpenReadWrite)
 		if err != nil {
 			t.Fatalf("given raw open: %v", err)
 		}
@@ -991,28 +1037,28 @@ func TestStore_TamperDetectionAndFTSDriftAndRebuild(t *testing.T) {
 		_ = conn.Close()
 
 		// When
-		beforeReport, beforeErr := store.InspectIntegrity(t.Context(), info.Path)
-		rebuildErr := store.RebuildSearchIndex(t.Context(), info.Path)
-		afterReport, afterErr := store.InspectIntegrity(t.Context(), info.Path)
+		beforeReport, beforeErr := inspectPath(t, store, info.Path)
+		rebuildErr := repairSearchIndexPath(t, store, info.Path)
+		afterReport, afterErr := inspectPath(t, store, info.Path)
 		var ticketHits, commentHits []string
-		readErr := store.Read(t.Context(), info.Path, func(r core.WorkspaceReader) error {
+		readErr := store.OpenRead(t.Context(), core.DiscoveryOptions{ExplicitWorkspace: info.Path}, func(r core.ReadSession) error {
 			var rErr error
-			ticketHits, rErr = r.SearchTickets("phoenix", false)
+			ticketHits, rErr = searchTicketIDs(r, "phoenix", false)
 			if rErr != nil {
 				return rErr
 			}
-			commentHits, rErr = r.SearchComments("Drifted")
+			commentHits, rErr = searchCommentIDs(r, "Drifted")
 			return rErr
 		})
 
 		// Then
-		if beforeErr != nil || !beforeReport.FTSDrifted || len(beforeReport.TableFailures) != 0 {
-			t.Fatalf("expected FTSDrifted=true before rebuild, got report=%+v err=%v", beforeReport, beforeErr)
+		if beforeErr != nil || !beforeReport.SearchIndexDrifted || len(beforeReport.TableFailures) != 0 {
+			t.Fatalf("expected SearchIndexDrifted=true before rebuild, got report=%+v err=%v", beforeReport, beforeErr)
 		}
 		if rebuildErr != nil {
 			t.Fatalf("RebuildSearchIndex failed: %v", rebuildErr)
 		}
-		if afterErr != nil || afterReport.FTSDrifted || len(afterReport.TableFailures) != 0 {
+		if afterErr != nil || !cmp.Equal(core.IntegrityReport{WorkspacePath: afterReport.WorkspacePath}, afterReport) {
 			t.Fatalf("expected clean integrity after rebuild, got report=%+v err=%v", afterReport, afterErr)
 		}
 		if readErr != nil {
@@ -1044,12 +1090,12 @@ func TestStore_TamperDetectionAndFTSDriftAndRebuild(t *testing.T) {
 			OpType:     crdt.OpTicketCreate,
 			Payload:    crdt.Payload{Title: "Original", Priority: crdt.PriorityP2, State: crdt.StateOpen},
 		}
-		if err := store.Write(t.Context(), info.Path, func(w core.WorkspaceWriter) error {
+		if err := store.OpenWrite(t.Context(), core.DiscoveryOptions{ExplicitWorkspace: info.Path}, func(w core.WriteSession) error {
 			return w.AppendOperations([]crdt.Operation{op}, op.HLC)
 		}); err != nil {
 			t.Fatalf("given Write: %v", err)
 		}
-		conn, err := zsqlite.OpenConn(filepath.Join(info.Path, "replica.npdb"), zsqlite.OpenReadWrite|zsqlite.OpenURI)
+		conn, err := zsqlite.OpenConn(filepath.Join(info.Path, "replica.npdb"), zsqlite.OpenReadWrite)
 		if err != nil {
 			t.Fatalf("given raw open: %v", err)
 		}
@@ -1059,13 +1105,13 @@ func TestStore_TamperDetectionAndFTSDriftAndRebuild(t *testing.T) {
 		_ = conn.Close()
 
 		// When
-		report, err := store.InspectIntegrity(t.Context(), info.Path)
+		report, err := inspectPath(t, store, info.Path)
 		// Then
 		if err != nil {
 			t.Fatalf("InspectIntegrity failed: %v", err)
 		}
-		if !report.FTSDrifted {
-			t.Fatalf("expected FTSDrifted=true for content mismatch, got %+v", report)
+		if !report.SearchIndexDrifted {
+			t.Fatalf("expected SearchIndexDrifted=true for content mismatch, got %+v", report)
 		}
 	})
 
@@ -1100,12 +1146,12 @@ func TestStore_TamperDetectionAndFTSDriftAndRebuild(t *testing.T) {
 				Payload:      crdt.Payload{CommentID: "APP-000001-c000001", CommentBody: "Original comment"},
 			},
 		}
-		if err := store.Write(t.Context(), info.Path, func(w core.WorkspaceWriter) error {
+		if err := store.OpenWrite(t.Context(), core.DiscoveryOptions{ExplicitWorkspace: info.Path}, func(w core.WriteSession) error {
 			return w.AppendOperations(ops, ops[len(ops)-1].HLC)
 		}); err != nil {
 			t.Fatalf("given Write: %v", err)
 		}
-		conn, err := zsqlite.OpenConn(filepath.Join(info.Path, "replica.npdb"), zsqlite.OpenReadWrite|zsqlite.OpenURI)
+		conn, err := zsqlite.OpenConn(filepath.Join(info.Path, "replica.npdb"), zsqlite.OpenReadWrite)
 		if err != nil {
 			t.Fatalf("given raw open: %v", err)
 		}
@@ -1115,13 +1161,13 @@ func TestStore_TamperDetectionAndFTSDriftAndRebuild(t *testing.T) {
 		_ = conn.Close()
 
 		// When
-		report, err := store.InspectIntegrity(t.Context(), info.Path)
+		report, err := inspectPath(t, store, info.Path)
 		// Then
 		if err != nil {
 			t.Fatalf("InspectIntegrity failed: %v", err)
 		}
-		if !report.FTSDrifted {
-			t.Fatalf("expected FTSDrifted=true for comments_fts content mismatch, got %+v", report)
+		if !report.SearchIndexDrifted {
+			t.Fatalf("expected SearchIndexDrifted=true for comments_fts content mismatch, got %+v", report)
 		}
 	})
 
@@ -1156,12 +1202,12 @@ func TestStore_TamperDetectionAndFTSDriftAndRebuild(t *testing.T) {
 				Payload:      crdt.Payload{CommentID: "APP-000001-c000001", CommentBody: "Original comment"},
 			},
 		}
-		if err := store.Write(t.Context(), info.Path, func(w core.WorkspaceWriter) error {
+		if err := store.OpenWrite(t.Context(), core.DiscoveryOptions{ExplicitWorkspace: info.Path}, func(w core.WriteSession) error {
 			return w.AppendOperations(ops, ops[len(ops)-1].HLC)
 		}); err != nil {
 			t.Fatalf("given Write: %v", err)
 		}
-		conn, err := zsqlite.OpenConn(filepath.Join(info.Path, "replica.npdb"), zsqlite.OpenReadWrite|zsqlite.OpenURI)
+		conn, err := zsqlite.OpenConn(filepath.Join(info.Path, "replica.npdb"), zsqlite.OpenReadWrite)
 		if err != nil {
 			t.Fatalf("given raw open: %v", err)
 		}
@@ -1171,13 +1217,103 @@ func TestStore_TamperDetectionAndFTSDriftAndRebuild(t *testing.T) {
 		_ = conn.Close()
 
 		// When
-		report, err := store.InspectIntegrity(t.Context(), info.Path)
+		report, err := inspectPath(t, store, info.Path)
 		// Then
 		if err != nil {
 			t.Fatalf("InspectIntegrity failed: %v", err)
 		}
-		if !report.FTSDrifted {
-			t.Fatalf("expected FTSDrifted=true for comments_fts row count mismatch, got %+v", report)
+		if !report.SearchIndexDrifted {
+			t.Fatalf("expected SearchIndexDrifted=true for comments_fts row count mismatch, got %+v", report)
 		}
 	})
+}
+
+func TestStore_InspectWorkspace_UnreadableDirectory_ReportsIOError(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root bypasses POSIX directory permissions")
+	}
+
+	// Given: an initialized workspace whose .np/ directory cannot be searched.
+	store := sqlite.NewStore()
+	info, err := store.InitWorkspace(t.Context(), t.TempDir(), "APP", "rep-1", randBytes(t, 32))
+	if err != nil {
+		t.Fatalf("given InitWorkspace: %v", err)
+	}
+	if err := os.Chmod(info.Path, 0o000); err != nil {
+		t.Fatalf("given chmod .np: %v", err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(info.Path, 0o750) })
+
+	// When
+	report, inspectErr := inspectPath(t, store, info.Path)
+
+	// Then
+	if inspectErr != nil {
+		t.Fatalf("InspectWorkspace: %v", inspectErr)
+	}
+	if report.OpenError == nil || report.OpenError.Kind != core.StorageIOError {
+		t.Fatalf("OpenError = %+v, want kind %v", report.OpenError, core.StorageIOError)
+	}
+	if !errors.Is(report.OpenError, os.ErrPermission) {
+		t.Fatalf("OpenError = %v, want it to wrap os.ErrPermission", report.OpenError)
+	}
+}
+
+func TestStore_InspectWorkspace_UnreadableDatabaseFile_ReportsIOError(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root bypasses POSIX file permissions")
+	}
+
+	// Given: an initialized workspace whose database file cannot be read.
+	store := sqlite.NewStore()
+	info, err := store.InitWorkspace(t.Context(), t.TempDir(), "APP", "rep-1", randBytes(t, 32))
+	if err != nil {
+		t.Fatalf("given InitWorkspace: %v", err)
+	}
+	if err := os.Chmod(filepath.Join(info.Path, "replica.npdb"), 0o000); err != nil {
+		t.Fatalf("given chmod database: %v", err)
+	}
+
+	// When
+	report, inspectErr := inspectPath(t, store, info.Path)
+
+	// Then
+	if inspectErr != nil {
+		t.Fatalf("InspectWorkspace: %v", inspectErr)
+	}
+	if report.OpenError == nil || report.OpenError.Kind != core.StorageIOError {
+		t.Fatalf("OpenError = %+v, want kind %v", report.OpenError, core.StorageIOError)
+	}
+}
+
+func TestStore_InspectWorkspace_NoDatabaseFile_ReportsCorrupt(t *testing.T) {
+	databases := map[string]func(t *testing.T, dbPath string){
+		"missing": func(*testing.T, string) {},
+		"directory in its place": func(t *testing.T, dbPath string) {
+			if err := os.Mkdir(dbPath, 0o750); err != nil {
+				t.Fatalf("given mkdir %s: %v", dbPath, err)
+			}
+		},
+	}
+	for name, prepare := range databases {
+		t.Run(name, func(t *testing.T) {
+			// Given
+			npPath := filepath.Join(t.TempDir(), ".np")
+			if err := os.Mkdir(npPath, 0o750); err != nil {
+				t.Fatalf("given mkdir .np: %v", err)
+			}
+			prepare(t, filepath.Join(npPath, "replica.npdb"))
+
+			// When
+			report, inspectErr := inspectPath(t, sqlite.NewStore(), npPath)
+
+			// Then
+			if inspectErr != nil {
+				t.Fatalf("InspectWorkspace: %v", inspectErr)
+			}
+			if report.OpenError == nil || report.OpenError.Kind != core.StorageWorkspaceCorrupt {
+				t.Fatalf("OpenError = %+v, want kind %v", report.OpenError, core.StorageWorkspaceCorrupt)
+			}
+		})
+	}
 }

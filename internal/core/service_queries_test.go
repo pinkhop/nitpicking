@@ -394,6 +394,7 @@ func TestService_QueryBlocked_DirectInheritedAndExclusions(t *testing.T) {
 			childBlocked    = "APP-ffffff"
 			deferredTarget  = "APP-gggggg"
 			deletedTarget   = "APP-hhhhhh"
+			unblockedChild  = "APP-jjjjjj"
 		)
 		svc, _ := newSeededWorkspace(
 			t,
@@ -405,10 +406,12 @@ func TestService_QueryBlocked_DirectInheritedAndExclusions(t *testing.T) {
 			seedTicket{ID: childBlocked, Parent: openParent, Priority: crdt.PriorityP2, Labels: map[string]string{"scope": "hit"}},
 			seedTicket{ID: deferredTarget, State: crdt.StateDeferred, Labels: map[string]string{"scope": "hit"}},
 			seedTicket{ID: deletedTarget, Labels: map[string]string{"scope": "hit"}},
+			seedTicket{ID: unblockedChild, Parent: openParent, Labels: map[string]string{"scope": "hit"}},
 		)
 		// openParent is blocked by openBlocker, ancestorBlocker, closedBlocker, and deletedBlocker.
 		// childBlocked is directly blocked by openBlocker and deferredBlocker, and inherits
 		// openBlocker and ancestorBlocker from openParent; openBlocker must appear only in DirectBlockerIDs.
+		// unblockedChild has no blockers of its own, so only openParent's can put it in the list.
 		ancestorBlocker, err := svc.TicketCreate(t.Context(), core.TicketCreateRequest{
 			Shared: human(),
 			Title:  "Ancestor blocker",
@@ -454,7 +457,7 @@ func TestService_QueryBlocked_DirectInheritedAndExclusions(t *testing.T) {
 		if err != nil {
 			t.Fatalf("QueryBlocked failed: %v", err)
 		}
-		requireSame(t, "blocked ticket IDs", []string{openParent, childBlocked}, ticketIDsOf(got))
+		requireSame(t, "blocked ticket IDs", []string{openParent, childBlocked, unblockedChild}, ticketIDsOf(got))
 
 		wantParentDirect := []string{openBlocker, ancestorBlocker.TicketID}
 		slices.Sort(wantParentDirect)
@@ -465,6 +468,9 @@ func TestService_QueryBlocked_DirectInheritedAndExclusions(t *testing.T) {
 		slices.Sort(wantChildDirect)
 		requireSame(t, "child direct blockers", wantChildDirect, got[1].DirectBlockerIDs)
 		requireSame(t, "child inherited blockers", []string{ancestorBlocker.TicketID}, got[1].InheritedBlockerIDs)
+
+		requireSame(t, "unblocked child direct blockers", []string(nil), got[2].DirectBlockerIDs)
+		requireSame(t, "unblocked child inherited blockers", wantParentDirect, got[2].InheritedBlockerIDs)
 	})
 
 	t.Run("returns empty slice when no open tickets are blocked", func(t *testing.T) {
@@ -636,14 +642,14 @@ func TestService_QuerySearch_ValidationErrors(t *testing.T) {
 func TestService_QuerySearch_MatchesFallbackAndFilters(t *testing.T) {
 	t.Parallel()
 
-	t.Run("partial-word substring fallback matches title, description, acceptance criteria, and author while excluding deleted", func(t *testing.T) {
+	t.Run("unicode61 whole-token and hyphen-delimited matching across title, description, acceptance criteria, and author while excluding deleted and partial substrings", func(t *testing.T) {
 		t.Parallel()
 
 		// Given
 		svc, _ := newSeededWorkspace(t)
 		byTitle, err := svc.TicketCreate(t.Context(), core.TicketCreateRequest{
 			Shared: human(),
-			Title:  "Supercalifragilistic",
+			Title:  "Fix fragil-token handling",
 		})
 		if err != nil {
 			t.Fatalf("precondition failed: create title ticket: %v", err)
@@ -651,7 +657,7 @@ func TestService_QuerySearch_MatchesFallbackAndFilters(t *testing.T) {
 		byDesc, err := svc.TicketCreate(t.Context(), core.TicketCreateRequest{
 			Shared:      human(),
 			Title:       "Other",
-			Description: "Contains xyzfragilabc token",
+			Description: "Contains (fragil) token",
 		})
 		if err != nil {
 			t.Fatalf("precondition failed: create desc ticket: %v", err)
@@ -659,17 +665,23 @@ func TestService_QuerySearch_MatchesFallbackAndFilters(t *testing.T) {
 		byAC, err := svc.TicketCreate(t.Context(), core.TicketCreateRequest{
 			Shared:             human(),
 			Title:              "Other",
-			AcceptanceCriteria: "Must pass fragilcheck",
+			AcceptanceCriteria: "Must pass fragil.check",
 		})
 		if err != nil {
 			t.Fatalf("precondition failed: create ac ticket: %v", err)
 		}
 		byAuthor, err := svc.TicketCreate(t.Context(), core.TicketCreateRequest{
-			Shared: core.SharedOptions{Mode: core.ModeNitpicking, Author: "FragilAuthor", CWD: projectDir},
+			Shared: core.SharedOptions{Mode: core.ModeNitpicking, Author: "Fragil-Author", CWD: projectDir},
 			Title:  "Unrelated",
 		})
 		if err != nil {
 			t.Fatalf("precondition failed: create author ticket: %v", err)
+		}
+		if _, err := svc.TicketCreate(t.Context(), core.TicketCreateRequest{
+			Shared: human(),
+			Title:  "Supercalifragilistic",
+		}); err != nil {
+			t.Fatalf("precondition failed: create partial-word ticket: %v", err)
 		}
 		deleted, err := svc.TicketCreate(t.Context(), core.TicketCreateRequest{
 			Shared: human(),
@@ -690,9 +702,17 @@ func TestService_QuerySearch_MatchesFallbackAndFilters(t *testing.T) {
 			Shared: human(),
 			Query:  "FRAGIL",
 		})
+		punctHits, punctErr := svc.QuerySearch(t.Context(), core.QuerySearchRequest{
+			Shared: human(),
+			Query:  "---",
+		})
+
 		// Then
 		if err != nil {
 			t.Fatalf("QuerySearch failed: %v", err)
+		}
+		if punctErr != nil || len(punctHits) != 0 {
+			t.Fatalf("expected empty slice without error for punctuation-only query, got hits=%v err=%v", punctHits, punctErr)
 		}
 		wantIDs := []string{byTitle.TicketID, byDesc.TicketID, byAC.TicketID, byAuthor.TicketID}
 		slices.Sort(wantIDs)
@@ -717,7 +737,7 @@ func TestService_QuerySearch_MatchesFallbackAndFilters(t *testing.T) {
 
 		// Given
 		svc, _ := newSeededWorkspace(t, seedTicket{ID: "APP-aaaaaa"})
-		if _, err := svc.CommentAdd(t.Context(), core.SharedOptions{Mode: core.ModeNitpicking, Author: "sapphire-author", CWD: projectDir}, "APP-aaaaaa", "Hidden quartzword note"); err != nil {
+		if _, err := svc.CommentAdd(t.Context(), core.SharedOptions{Mode: core.ModeNitpicking, Author: "sapphire-author", CWD: projectDir}, "APP-aaaaaa", "Hidden quartz note"); err != nil {
 			t.Fatalf("precondition failed: add comment: %v", err)
 		}
 
@@ -736,12 +756,12 @@ func TestService_QuerySearch_MatchesFallbackAndFilters(t *testing.T) {
 		}
 	})
 
-	t.Run("include-comments true matches comment body and comment author via substring fallback", func(t *testing.T) {
+	t.Run("include-comments true matches comment body and comment author via unicode61 tokens and hydrates comments", func(t *testing.T) {
 		t.Parallel()
 
 		// Given
 		svc, _ := newSeededWorkspace(t, seedTicket{ID: "APP-aaaaaa"}, seedTicket{ID: "APP-bbbbbb"})
-		if _, err := svc.CommentAdd(t.Context(), core.SharedOptions{Mode: core.ModeNitpicking, Author: "bob", CWD: projectDir}, "APP-aaaaaa", "Contains quartzword"); err != nil {
+		if _, err := svc.CommentAdd(t.Context(), core.SharedOptions{Mode: core.ModeNitpicking, Author: "bob", CWD: projectDir}, "APP-aaaaaa", "Contains quartz-note"); err != nil {
 			t.Fatalf("precondition failed: add body comment: %v", err)
 		}
 		if _, err := svc.CommentAdd(t.Context(), core.SharedOptions{Mode: core.ModeNitpicking, Author: "quartz-writer", CWD: projectDir}, "APP-bbbbbb", "Plain note"); err != nil {
@@ -759,6 +779,11 @@ func TestService_QuerySearch_MatchesFallbackAndFilters(t *testing.T) {
 			t.Fatalf("QuerySearch with comments failed: %v", err)
 		}
 		requireSame(t, "matched IDs", []string{"APP-aaaaaa", "APP-bbbbbb"}, searchHitIDs(hits))
+		for _, h := range hits {
+			if len(h.Ticket.Comments) != 1 {
+				t.Fatalf("expected hydrated comment on hit %s for excerpt rendering, got %d", h.Ticket.TicketID, len(h.Ticket.Comments))
+			}
+		}
 	})
 
 	t.Run("filters search results by state and label under AND semantics", func(t *testing.T) {
@@ -804,6 +829,79 @@ func TestService_QuerySearch_MatchesFallbackAndFilters(t *testing.T) {
 			t.Fatalf("QuerySearch failed: %v", err)
 		}
 		requireSame(t, "filtered search IDs", []string{match.TicketID}, searchHitIDs(hits))
+	})
+
+	t.Run("multi-word cross-column query sets MatchedAuthor and hyphenated phrase matches", func(t *testing.T) {
+		t.Parallel()
+
+		// Given
+		svc, _ := newSeededWorkspace(t)
+		hit, err := svc.TicketCreate(t.Context(), core.TicketCreateRequest{
+			Shared: core.SharedOptions{Mode: core.ModeNitpicking, Author: "alice-dev", CWD: projectDir},
+			Title:  "Fix cache-timeout bug",
+		})
+		if err != nil {
+			t.Fatalf("precondition failed: create ticket: %v", err)
+		}
+
+		// When
+		crossHits, crossErr := svc.QuerySearch(t.Context(), core.QuerySearchRequest{
+			Shared: human(),
+			Query:  "alice timeout",
+		})
+		hyphenHits, hyphenErr := svc.QuerySearch(t.Context(), core.QuerySearchRequest{
+			Shared: human(),
+			Query:  "cache-timeout",
+		})
+
+		// Then
+		if crossErr != nil || len(crossHits) != 1 || crossHits[0].Ticket.TicketID != hit.TicketID || !crossHits[0].MatchedAuthor {
+			t.Fatalf("expected cross-column hit with MatchedAuthor=true, got hits=%+v err=%v", crossHits, crossErr)
+		}
+		if hyphenErr != nil || len(hyphenHits) != 1 || hyphenHits[0].Ticket.TicketID != hit.TicketID || hyphenHits[0].MatchedAuthor {
+			t.Fatalf("expected hyphenated phrase hit with MatchedAuthor=false, got hits=%+v err=%v", hyphenHits, hyphenErr)
+		}
+	})
+
+	t.Run("impossible ready combinations return empty and preserve NP-ERRORS-004 missing parent precedence", func(t *testing.T) {
+		t.Parallel()
+
+		// Given
+		svc, _ := newSeededWorkspace(t,
+			seedTicket{ID: "APP-aaaaaa", ClaimToken: "tok-a"},
+			seedTicket{ID: "APP-bbbbbb", Parent: "APP-aaaaaa"},
+			seedTicket{ID: "APP-cccccc", State: crdt.StateClosed},
+		)
+
+		// When: impossible ready combinations on QueryList and QuerySearch.
+		closedReady, err1 := svc.QueryList(t.Context(), core.QueryListRequest{Shared: human(), States: []string{"closed"}, Ready: true})
+		claimedReady, err2 := svc.QueryList(t.Context(), core.QueryListRequest{Shared: human(), Claimed: true, Ready: true})
+		descReady, err3 := svc.QueryList(t.Context(), core.QueryListRequest{Shared: human(), Descendants: []string{"some"}, Ready: true})
+		searchImpossible, err4 := svc.QuerySearch(t.Context(), core.QuerySearchRequest{Shared: human(), Query: "Ticket", States: []string{"closed"}, Ready: true})
+
+		// When: missing --parent combined with impossible ready combination or punctuation-only query.
+		_, missListErr := svc.QueryList(t.Context(), core.QueryListRequest{Shared: human(), Parent: "APP-zzzzzz", States: []string{"closed"}, Ready: true})
+		_, missSearchErr := svc.QuerySearch(t.Context(), core.QuerySearchRequest{Shared: human(), Query: "---", Parent: "APP-zzzzzz"})
+
+		// Then
+		if err1 != nil || len(closedReady) != 0 {
+			t.Fatalf("expected empty closed+ready, got %v err=%v", ticketIDsOf(closedReady), err1)
+		}
+		if err2 != nil || len(claimedReady) != 0 {
+			t.Fatalf("expected empty claimed+ready, got %v err=%v", ticketIDsOf(claimedReady), err2)
+		}
+		if err3 != nil || len(descReady) != 0 {
+			t.Fatalf("expected empty descendants=some+ready, got %v err=%v", ticketIDsOf(descReady), err3)
+		}
+		if err4 != nil || len(searchImpossible) != 0 {
+			t.Fatalf("expected empty search closed+ready, got %v err=%v", searchHitIDs(searchImpossible), err4)
+		}
+		if ref := asRefusal(t, missListErr); ref.Category != core.CategoryNotFound {
+			t.Fatalf("expected not_found for missing --parent on impossible ready list, got %v", ref)
+		}
+		if ref := asRefusal(t, missSearchErr); ref.Category != core.CategoryNotFound {
+			t.Fatalf("expected not_found for missing --parent on punctuation-only search, got %v", ref)
+		}
 	})
 }
 

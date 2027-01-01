@@ -19,29 +19,48 @@ const generatedHistories = 150
 
 var compareReducedState = cmp.AllowUnexported(crdt.ReducedComment{})
 
+// historyShape sets how many tickets the generated replicas share, how many
+// random steps build their histories, and whether field updates write parents
+// instead of titles and descriptions.
+type historyShape struct {
+	tickets      int
+	steps        int
+	writeParents bool
+}
+
+// conflictHistories crowds writes onto few tickets, so that every kind of merge
+// conflict occurs. It writes no parents, because a merge report lists hierarchy
+// anomalies even when the merge adds nothing.
+var conflictHistories = historyShape{tickets: 3, steps: 40}
+
 // historyGenerator grows the operation sets of several replicas that edit the
 // same tickets independently and occasionally pull each other's work.
 type historyGenerator struct {
-	rng      *rand.Rand
-	authors  []string
-	replicas [][]crdt.Operation
-	nextID   int
+	shape     historyShape
+	rng       *rand.Rand
+	authors   []string
+	ticketIDs []string // In ascending order, as relationship endpoints require.
+	replicas  [][]crdt.Operation
+	nextID    int
 }
 
-func generateReplicaHistories(seed uint64) [][]crdt.Operation {
+func generateReplicaHistories(seed uint64, shape historyShape) [][]crdt.Operation {
 	g := &historyGenerator{
+		shape:   shape,
 		rng:     rand.New(rand.NewPCG(seed, 0)),
 		authors: []string{"alice", "bob", "carol"},
 	}
-	base := []crdt.Operation{
-		createTicket("root-a", ticketA, 1),
-		createTicket("root-b", ticketB, 2),
-		createTicket("root-c", "FOO-cccccc", 3),
+	var base []crdt.Operation
+	for i := range shape.tickets {
+		letter := string(rune('a' + i))
+		ticketID := "FOO-" + strings.Repeat(letter, 6)
+		g.ticketIDs = append(g.ticketIDs, ticketID)
+		base = append(base, createTicket("root-"+letter, ticketID, uint64(i+1)))
 	}
 	for range g.authors {
 		g.replicas = append(g.replicas, slices.Clone(base))
 	}
-	for range 40 {
+	for range shape.steps {
 		replica := g.rng.IntN(len(g.replicas))
 		if g.rng.IntN(10) == 0 {
 			g.pull(replica, g.rng.IntN(len(g.replicas)))
@@ -91,9 +110,16 @@ func (g *historyGenerator) write(replica int) {
 	root := seen.OpsByID[ticket.CreateOpID]
 	switch choice := g.rng.IntN(20); {
 	case choice < 6:
-		field := []crdt.FieldName{crdt.FieldTitle, crdt.FieldDescription}[g.rng.IntN(2)]
+		fields := []crdt.FieldName{crdt.FieldTitle, crdt.FieldDescription}
+		if g.shape.writeParents {
+			fields = []crdt.FieldName{crdt.FieldParent}
+		}
+		field := fields[g.rng.IntN(len(fields))]
 		op.OpType = crdt.OpFieldUpdate
 		op.Payload = crdt.Payload{Field: field, FieldValue: new(op.OpID)}
+		if field == crdt.FieldParent {
+			op.Payload.FieldValue = g.pickHierarchyParent(op.TicketID)
+		}
 		op.CausalParent = g.pickParent(&root, ops, func(candidate crdt.Operation) bool {
 			return candidate.OpType == crdt.OpFieldUpdate && candidate.TicketID == op.TicketID && candidate.Payload.Field == field
 		})
@@ -154,7 +180,12 @@ func (g *historyGenerator) write(replica int) {
 // related_to slot. A write must differ from its parent, and the first write of a
 // slot cannot be a removal.
 func (g *historyGenerator) writeRelationship(op *crdt.Operation, ops []crdt.Operation, seen crdt.ReducedState) {
-	pairs := [][2]string{{ticketA, ticketB}, {ticketA, "FOO-cccccc"}, {ticketB, "FOO-cccccc"}}
+	var pairs [][2]string
+	for i, first := range g.ticketIDs {
+		for _, second := range g.ticketIDs[i+1:] {
+			pairs = append(pairs, [2]string{first, second})
+		}
+	}
 	op.TicketID = ""
 	op.Endpoints = pairs[g.rng.IntN(len(pairs))]
 	op.OpType = []crdt.OpType{crdt.OpBlockingSet, crdt.OpRelatedSet}[g.rng.IntN(2)]
@@ -178,6 +209,19 @@ func (g *historyGenerator) writeRelationship(op *crdt.Operation, ops []crdt.Oper
 		[]crdt.BlockingDirection{crdt.BlockingNone, crdt.BlockingABlockedByB, crdt.BlockingBBlockedByA},
 		func(direction crdt.BlockingDirection) bool { return direction == parentDirection })
 	op.Payload.BlockingDirection = directions[g.rng.IntN(len(directions))]
+}
+
+// pickHierarchyParent chooses any other ticket, or nil to clear the parent. The
+// choice may be deleted or a descendant, because merging replicas can leave a
+// ticket under a missing parent or in a cycle even though no command allows it.
+func (g *historyGenerator) pickHierarchyParent(ticketID string) *string {
+	candidates := []*string{nil}
+	for _, id := range g.ticketIDs {
+		if id != ticketID {
+			candidates = append(candidates, new(id))
+		}
+	}
+	return candidates[g.rng.IntN(len(candidates))]
 }
 
 // pickParent chooses any earlier write of a slot, or the slot's root. A nil root
@@ -206,7 +250,7 @@ func TestMergedState_AnyOrderGroupingOrRepetition_IsIdentical(t *testing.T) {
 			t.Parallel()
 
 			// Given
-			replicas := generateReplicaHistories(seed)
+			replicas := generateReplicaHistories(seed, conflictHistories)
 			union := requireValidUnion(t, replicas...)
 			want := crdt.Reduce(union)
 
@@ -245,7 +289,7 @@ func TestBuildMergeReport_RemergingAnInput_ReportsNothingNew(t *testing.T) {
 			t.Parallel()
 
 			// Given
-			replicas := generateReplicaHistories(seed)
+			replicas := generateReplicaHistories(seed, conflictHistories)
 			union := requireValidUnion(t, replicas...)
 
 			// When
@@ -274,7 +318,7 @@ func TestReports_GeneratedHistories_NameTheWriteThatWon(t *testing.T) {
 
 	for seed := range uint64(generatedHistories) {
 		// Given
-		replicas := generateReplicaHistories(seed)
+		replicas := generateReplicaHistories(seed, conflictHistories)
 		local, incoming := replicas[0], replicas[1]
 		mergedUnion := requireValidUnion(t, local, incoming)
 		merged := crdt.Reduce(mergedUnion)

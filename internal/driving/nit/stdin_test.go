@@ -134,7 +134,7 @@ func TestNit_Stdin_TicketUpdate_AbsentNullEmptyAndErrors(t *testing.T) {
 		// Given
 		mem := memory.NewStore()
 		mem.SeedDir("/repo")
-		svc := core.NewService(mem, mem, fixedClock{time.Date(2026, 12, 10, 9, 0, 0, 0, time.UTC)}, cryptoRNG{})
+		svc := core.NewService(mem, mem, mem, mem, mem, fixedClock{time.Date(2026, 12, 10, 9, 0, 0, 0, time.UTC)}, cryptoRNG{})
 		sh := core.SharedOptions{Mode: core.ModeNitpicking, Author: "alice", CWD: "/repo"}
 		if _, err := svc.WorkspaceInit(t.Context(), sh, "APP"); err != nil {
 			t.Fatalf("init: %v", err)
@@ -261,7 +261,7 @@ func TestNit_Stdin_CommentAdd_AbsentNullEmptyAndErrors(t *testing.T) {
 		// Given
 		mem := memory.NewStore()
 		mem.SeedDir("/repo")
-		svc := core.NewService(mem, mem, fixedClock{time.Now()}, cryptoRNG{})
+		svc := core.NewService(mem, mem, mem, mem, mem, fixedClock{time.Now()}, cryptoRNG{})
 		sh := core.SharedOptions{Mode: core.ModeNitpicking, Author: "alice", CWD: "/repo"}
 		if _, err := svc.WorkspaceInit(t.Context(), sh, "APP"); err != nil {
 			t.Fatalf("init: %v", err)

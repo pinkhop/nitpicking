@@ -43,6 +43,8 @@ def make_reply(code, mode):
         return b"\n"
     if mode == "eof":
         return b"\x04"
+    if mode == "ctrl_c":
+        return b"\x03"
     raise ValueError("unknown mode: " + mode)
 
 if mode == "no_ctty":
@@ -180,7 +182,11 @@ func runCLIWithPTYMode(t *testing.T, bin, cwd, pipedStdin, mode string, args ...
 	if err != nil {
 		t.Fatalf("marshal PTY request: %v", err)
 	}
-	cmd := exec.CommandContext(t.Context(), "python3", "-c", ptyRunnerScript, string(reqBytes)) // #nosec G204 -- test helper executes built dist binary via Python stdlib pty
+	python, err := exec.LookPath("python3")
+	if err != nil {
+		t.Fatalf("this test needs python3 on PATH to run the CLI in a pseudoterminal: %v", err)
+	}
+	cmd := exec.CommandContext(t.Context(), python, "-c", ptyRunnerScript, string(reqBytes)) // #nosec G204 -- test helper executes built dist binary via Python stdlib pty
 	var outBuf, errBuf bytes.Buffer
 	cmd.Stdout = &outBuf
 	cmd.Stderr = &errBuf

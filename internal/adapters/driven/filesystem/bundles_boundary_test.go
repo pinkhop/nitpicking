@@ -3,6 +3,7 @@
 package filesystem_test
 
 import (
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
@@ -11,8 +12,27 @@ import (
 	"github.com/google/go-cmp/cmp"
 
 	"github.com/pinkhop/nitpicking/internal/adapters/driven/filesystem"
+	"github.com/pinkhop/nitpicking/internal/adapters/driven/storecontract"
 	"github.com/pinkhop/nitpicking/internal/core"
 )
+
+func TestBundleFiles_Contract(t *testing.T) {
+	storecontract.RunBundleFiles(t, func(t *testing.T) storecontract.BundleFilesHarness {
+		t.Helper()
+		root := t.TempDir()
+		return storecontract.BundleFilesHarness{
+			Files: filesystem.BundleFiles{},
+			Dir:   root,
+			MakeDir: func(rel string) string {
+				dir := filepath.Join(root, rel)
+				if err := os.Mkdir(dir, 0o750); err != nil {
+					t.Fatalf("mkdir %q: %v", dir, err)
+				}
+				return dir
+			},
+		}
+	})
+}
 
 func TestBundleFiles_AtomicWriteAndRead(t *testing.T) {
 	// Given
@@ -22,7 +42,7 @@ func TestBundleFiles_AtomicWriteAndRead(t *testing.T) {
 	payload := []byte{0xD9, 0xD9, 0xF7, 0x01, 0x02}
 
 	// When
-	writeErr := fs.WriteFileAtomic(dst, payload)
+	writeErr := fs.WriteFileAtomic(t.Context(), dst, payload)
 	var got []byte
 	var readErr error
 	if writeErr == nil {
@@ -50,13 +70,13 @@ func TestBundleFiles_WriteFileAtomic_OverwritesExistingFile(t *testing.T) {
 	dir := t.TempDir()
 	dst := filepath.Join(dir, "bundle.npb")
 	fs := filesystem.BundleFiles{}
-	if err := fs.WriteFileAtomic(dst, []byte("initial-payload-longer")); err != nil {
+	if err := fs.WriteFileAtomic(t.Context(), dst, []byte("initial-payload-longer")); err != nil {
 		t.Fatalf("given initial write: %v", err)
 	}
 	updated := []byte("short")
 
 	// When
-	writeErr := fs.WriteFileAtomic(dst, updated)
+	writeErr := fs.WriteFileAtomic(t.Context(), dst, updated)
 	got, readErr := fs.ReadFile(dst)
 	entries, dirErr := os.ReadDir(dir)
 
@@ -72,87 +92,6 @@ func TestBundleFiles_WriteFileAtomic_OverwritesExistingFile(t *testing.T) {
 	}
 	if dirErr != nil || len(entries) != 1 || entries[0].Name() != "bundle.npb" {
 		t.Fatalf("expected only bundle.npb after overwrite, got entries=%v err=%v", entries, dirErr)
-	}
-}
-
-func TestBundleFiles_ReadFile_MissingFileReturnsNotFound(t *testing.T) {
-	// Given
-	dir := t.TempDir()
-	missing := filepath.Join(dir, "absent.npb")
-	fs := filesystem.BundleFiles{}
-
-	// When
-	_, err := fs.ReadFile(missing)
-
-	// Then
-	ce, ok := errors.AsType[*core.Error](err)
-	if !ok || ce.Category != core.CategoryNotFound {
-		t.Fatalf("expected CategoryNotFound, got %v", err)
-	}
-}
-
-func TestBundleFiles_ReadFile_DirectoryReturnsStorageIOError(t *testing.T) {
-	// Given
-	dir := t.TempDir()
-	fs := filesystem.BundleFiles{}
-
-	// When
-	_, err := fs.ReadFile(dir)
-
-	// Then
-	se, ok := errors.AsType[*core.StorageError](err)
-	if !ok || se.Kind != core.StorageIOError {
-		t.Fatalf("expected StorageIOError when reading directory, got %v", err)
-	}
-}
-
-func TestBundleFiles_Stat_DistinguishesFileDirAndMissing(t *testing.T) {
-	// Given
-	dir := t.TempDir()
-	filePath := filepath.Join(dir, "bundle.npb")
-	if err := os.WriteFile(filePath, []byte("data"), 0o600); err != nil {
-		t.Fatalf("given write file: %v", err)
-	}
-	subDir := filepath.Join(dir, "sub")
-	if err := os.Mkdir(subDir, 0o750); err != nil {
-		t.Fatalf("given mkdir: %v", err)
-	}
-	missingPath := filepath.Join(dir, "missing.npb")
-	fs := filesystem.BundleFiles{}
-
-	// When
-	fileStat, fileErr := fs.Stat(filePath)
-	dirStat, dirErr := fs.Stat(subDir)
-	missingStat, missingErr := fs.Stat(missingPath)
-
-	// Then
-	if fileErr != nil || dirErr != nil || missingErr != nil {
-		t.Fatalf("unexpected Stat errors: file=%v dir=%v missing=%v", fileErr, dirErr, missingErr)
-	}
-	if fileStat != (core.FileStat{Exists: true, IsDir: false}) {
-		t.Fatalf("expected file stat {Exists:true, IsDir:false}, got %+v", fileStat)
-	}
-	if dirStat != (core.FileStat{Exists: true, IsDir: true}) {
-		t.Fatalf("expected dir stat {Exists:true, IsDir:true}, got %+v", dirStat)
-	}
-	if missingStat != (core.FileStat{Exists: false, IsDir: false}) {
-		t.Fatalf("expected missing stat {Exists:false, IsDir:false}, got %+v", missingStat)
-	}
-}
-
-func TestBundleFiles_WriteFileAtomic_MissingDirectoryReturnsStorageIOError(t *testing.T) {
-	// Given
-	dir := t.TempDir()
-	dst := filepath.Join(dir, "nonexistent-dir", "bundle.npb")
-	fs := filesystem.BundleFiles{}
-
-	// When
-	err := fs.WriteFileAtomic(dst, []byte("data"))
-
-	// Then
-	se, ok := errors.AsType[*core.StorageError](err)
-	if !ok || se.Kind != core.StorageIOError {
-		t.Fatalf("expected StorageIOError for missing directory, got %v", err)
 	}
 }
 
@@ -176,7 +115,7 @@ func TestBundleFiles_WriteFileAtomic_UnwritableDirectoryReturnsStorageIOError(t 
 	fs := filesystem.BundleFiles{}
 
 	// When
-	err := fs.WriteFileAtomic(filepath.Join(lockedDir, "bundle.npb"), []byte("data"))
+	err := fs.WriteFileAtomic(t.Context(), filepath.Join(lockedDir, "bundle.npb"), []byte("data"))
 
 	// Then
 	se, ok := errors.AsType[*core.StorageError](err)
@@ -195,7 +134,7 @@ func TestBundleFiles_WriteFileAtomic_TargetIsDirectoryCleansUpTempFile(t *testin
 	fs := filesystem.BundleFiles{}
 
 	// When
-	writeErr := fs.WriteFileAtomic(targetDir, []byte("data"))
+	writeErr := fs.WriteFileAtomic(t.Context(), targetDir, []byte("data"))
 	entries, dirErr := os.ReadDir(dir)
 
 	// Then
@@ -205,5 +144,62 @@ func TestBundleFiles_WriteFileAtomic_TargetIsDirectoryCleansUpTempFile(t *testin
 	}
 	if dirErr != nil || len(entries) != 1 || entries[0].Name() != "existing-dir" {
 		t.Fatalf("expected temp file cleaned up leaving only existing-dir, got entries=%v err=%v", entries, dirErr)
+	}
+}
+
+// selfCancelingContext cancels itself the first time that the code under test asks for its error
+// while condition holds. A test can thereby cancel an operation at a known point without timing.
+type selfCancelingContext struct {
+	context.Context
+	cancel    context.CancelFunc
+	condition func() bool
+}
+
+func (c selfCancelingContext) Err() error {
+	if c.condition() {
+		c.cancel()
+	}
+	return c.Context.Err()
+}
+
+func TestBundleFiles_WriteFileAtomic_CanceledAfterWritingTempFile_KeepsTheOldFileOnly(t *testing.T) {
+	// Given: an existing bundle, and a context that is canceled once the temporary file is complete
+	dir := t.TempDir()
+	dst := filepath.Join(dir, "bundle.npb")
+	if err := os.WriteFile(dst, []byte("old"), 0o600); err != nil {
+		t.Fatalf("given existing bundle: %v", err)
+	}
+	tempFileIsComplete := func() bool {
+		matches, err := filepath.Glob(filepath.Join(dir, ".npb-tmp-*"))
+		if err != nil || len(matches) != 1 {
+			return false
+		}
+		info, err := os.Stat(matches[0])
+		return err == nil && info.Size() == int64(len("replacement"))
+	}
+	parent, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	ctx := selfCancelingContext{Context: parent, cancel: cancel, condition: tempFileIsComplete}
+
+	// When
+	writeErr := filesystem.BundleFiles{}.WriteFileAtomic(ctx, dst, []byte("replacement"))
+
+	// Then
+	if !errors.Is(writeErr, context.Canceled) {
+		t.Errorf("expected the context's error, got %v", writeErr)
+	}
+	content, err := os.ReadFile(dst) // #nosec G304 -- file in the test's own directory
+	if err != nil {
+		t.Fatalf("read bundle: %v", err)
+	}
+	if got, want := string(content), "old"; got != want {
+		t.Errorf("bundle content = %q, want %q", got, want)
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatalf("list directory: %v", err)
+	}
+	if len(entries) != 1 {
+		t.Errorf("expected only the bundle in its directory, got %v", entries)
 	}
 }

@@ -88,6 +88,11 @@ type stubService struct {
 	claimReceipt           core.ClaimReceipt
 	claimReleaseID         string
 	claimBreakRes          core.ClaimBreakResult
+	upgradePlan            core.WorkspaceUpgradePlan
+	upgradePlanErr         error
+	upgradeRes             core.WorkspaceUpgradeResult
+	planCalled             bool
+	upgradeCalled          bool
 	querySearchHits        []core.QuerySearchHit
 	tallyRes               core.TallyResult
 	relMutateRes           core.RelMutateResult
@@ -297,6 +302,21 @@ func (s *stubService) WorkspaceFix(_ context.Context, sh core.SharedOptions, che
 func (s *stubService) WorkspaceReset(_ context.Context, sh core.SharedOptions) (core.WorkspaceInfo, error) {
 	s.calledMethod, s.shared = "WorkspaceReset", sh
 	return s.workspaceInfo, s.err
+}
+
+func (s *stubService) PlanWorkspaceUpgrade(_ context.Context, sh core.SharedOptions) (core.WorkspaceUpgradePlan, error) {
+	s.planCalled = true
+	s.calledMethod, s.shared = "PlanWorkspaceUpgrade", sh
+	if s.upgradePlanErr != nil {
+		return core.WorkspaceUpgradePlan{}, s.upgradePlanErr
+	}
+	return s.upgradePlan, s.err
+}
+
+func (s *stubService) WorkspaceUpgrade(_ context.Context, sh core.SharedOptions) (core.WorkspaceUpgradeResult, error) {
+	s.upgradeCalled = true
+	s.calledMethod, s.shared = "WorkspaceUpgrade", sh
+	return s.upgradeRes, s.err
 }
 
 func (s *stubService) BundleCreate(_ context.Context, sh core.SharedOptions, outputPath string, outputSet, overwrite bool) (core.BundleCreateResult, error) {
@@ -1932,6 +1952,151 @@ func TestNitpicking_OrientationHelpFlagConflictsAndExitCodes(t *testing.T) {
 		// Then
 		if code != 1 || !strings.Contains(errBuf.String(), "APP-aaaaaa") || strings.Contains(errBuf.String(), "npt_secret") {
 			t.Fatalf("expected exit 1 with TicketID and no claim_token, got code=%d err=%q", code, errBuf.String())
+		}
+	})
+}
+
+func TestRun_WorkspaceUpgrade_PreFlightIdempotencyPromptAndReceipt(t *testing.T) {
+	t.Parallel()
+
+	t.Run("already current exits 0 without prompting even without TTY", func(t *testing.T) {
+		t.Parallel()
+
+		// Given
+		stub := &stubService{
+			upgradePlan: core.WorkspaceUpgradePlan{
+				WorkspacePath:  "/work/.np",
+				Prefix:         "APP",
+				FromVersion:    2,
+				ToVersion:      2,
+				AlreadyCurrent: true,
+			},
+		}
+
+		// When
+		code, out, errOut := runNP(t, stub, nil, "workspace", "upgrade")
+
+		// Then
+		if code != 0 || errOut != "" {
+			t.Fatalf("expected exit 0 without TTY when already current, got code=%d out=%q err=%q", code, out, errOut)
+		}
+		if stub.upgradeCalled {
+			t.Fatalf("expected WorkspaceUpgrade not called when already current")
+		}
+		if want := "Already at schema v2: /work/.np (no upgrade needed)\n"; out != want {
+			t.Fatalf("output mismatch: want %q, got %q", want, out)
+		}
+	})
+
+	t.Run("pre-flight error fails before opening TTY", func(t *testing.T) {
+		t.Parallel()
+
+		// Given
+		tty := &autoConfirmTTY{}
+		stub := &stubService{
+			upgradePlanErr: core.NewError(core.CategoryNotFound, "workspace_not_found", "Workspace not found", "no .np workspace"),
+		}
+
+		// When
+		code, out, errOut := runNPWithOpener(t, stub, nil, tty.opener(), "workspace", "upgrade")
+
+		// Then
+		if code != 3 || out != "" || !strings.Contains(errOut, "error[not_found]:") {
+			t.Fatalf("expected exit 3 not_found, got code=%d out=%q err=%q", code, out, errOut)
+		}
+		if tty.opened || stub.upgradeCalled {
+			t.Fatalf("expected TTY not opened and upgrade not called on pre-flight error")
+		}
+	})
+
+	t.Run("v1 workspace with active claims warns in TTY prompt and renders receipt", func(t *testing.T) {
+		t.Parallel()
+
+		// Given
+		stub := &stubService{
+			upgradePlan: core.WorkspaceUpgradePlan{
+				WorkspacePath:  "/work/.np",
+				Prefix:         "AUTH",
+				FromVersion:    1,
+				ToVersion:      2,
+				OperationCount: 53,
+				ActiveClaims:   2,
+				AlreadyCurrent: false,
+			},
+			upgradeRes: core.WorkspaceUpgradeResult{
+				Info: core.WorkspaceInfo{
+					Path:      "/work/.np",
+					Prefix:    "AUTH",
+					ReplicaID: "rpl_new",
+				},
+				FromVersion:    1,
+				ToVersion:      2,
+				OperationCount: 53,
+				BrokenClaims:   2,
+				AlreadyCurrent: false,
+			},
+		}
+		tty := &autoConfirmTTY{}
+
+		// When
+		code, out, errOut := runNPWithOpener(t, stub, nil, tty.opener(), "workspace", "upgrade")
+
+		// Then
+		if code != 0 || errOut != "" {
+			t.Fatalf("expected exit 0, got code=%d out=%q err=%q tty=%q", code, out, errOut, tty.promptBuf.String())
+		}
+		if !tty.opened || !strings.Contains(tty.promptBuf.String(), "Confirm workspace upgrade (schema v1 → v2; breaks 2 active claim(s))") {
+			t.Fatalf("expected active claim warning in TTY prompt, got opened=%v tty=%q", tty.opened, tty.promptBuf.String())
+		}
+		wantOut := "Upgraded     /work/.np\nPrefix:      AUTH  ·  Schema: v1 → v2  ·  Operations: 53\nReplica ID:  rpl_new\nLocal claims: cleared (2 broken)\n"
+		if diff := cmp.Diff(wantOut, out); diff != "" {
+			t.Fatalf("upgrade receipt mismatch (-want +got):\n%s", diff)
+		}
+	})
+
+	t.Run("v1 workspace with zero active claims omits broken count and ignores invalid --author", func(t *testing.T) {
+		t.Parallel()
+
+		// Given
+		stub := &stubService{
+			upgradePlan: core.WorkspaceUpgradePlan{
+				WorkspacePath:  "/work/.np",
+				Prefix:         "AUTH",
+				FromVersion:    1,
+				ToVersion:      2,
+				OperationCount: 7,
+				ActiveClaims:   0,
+				AlreadyCurrent: false,
+			},
+			upgradeRes: core.WorkspaceUpgradeResult{
+				Info: core.WorkspaceInfo{
+					Path:      "/work/.np",
+					Prefix:    "AUTH",
+					ReplicaID: "rpl_zero",
+				},
+				FromVersion:    1,
+				ToVersion:      2,
+				OperationCount: 7,
+				BrokenClaims:   0,
+				AlreadyCurrent: false,
+			},
+		}
+		tty := &autoConfirmTTY{}
+
+		// When
+		code, out, errOut := runNPWithOpener(t, stub, nil, tty.opener(), "workspace", "upgrade", "--author", "bad\x01author")
+
+		// Then
+		if code != 0 || errOut != "" {
+			t.Fatalf("expected exit 0, got code=%d out=%q err=%q tty=%q", code, out, errOut, tty.promptBuf.String())
+		}
+		prompt := tty.promptBuf.String()
+		if !tty.opened || !strings.Contains(prompt, "Confirm workspace upgrade (schema v1 → v2)") || strings.Contains(prompt, "breaks ") {
+			t.Fatalf("expected shorter prompt without broken claims warning, got opened=%v tty=%q", tty.opened, prompt)
+		}
+		wantOut := "Upgraded     /work/.np\nPrefix:      AUTH  ·  Schema: v1 → v2  ·  Operations: 7\nReplica ID:  rpl_zero\nLocal claims: cleared\n"
+		if diff := cmp.Diff(wantOut, out); diff != "" {
+			t.Fatalf("0-claim upgrade receipt mismatch (-want +got):\n%s", diff)
 		}
 	})
 }

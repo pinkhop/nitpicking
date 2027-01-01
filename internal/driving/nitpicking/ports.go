@@ -55,6 +55,8 @@ type Service interface {
 	WorkspaceDoctor(ctx context.Context, shared core.SharedOptions) (core.DoctorReport, error)
 	WorkspaceFix(ctx context.Context, shared core.SharedOptions, checkID string, dryRun bool) (core.FixResult, error)
 	WorkspaceReset(ctx context.Context, shared core.SharedOptions) (core.WorkspaceInfo, error)
+	PlanWorkspaceUpgrade(ctx context.Context, shared core.SharedOptions) (core.WorkspaceUpgradePlan, error)
+	WorkspaceUpgrade(ctx context.Context, shared core.SharedOptions) (core.WorkspaceUpgradeResult, error)
 
 	BundleCreate(ctx context.Context, shared core.SharedOptions, outputPath string, outputSet, overwrite bool) (core.BundleCreateResult, error)
 	BundleRestore(ctx context.Context, shared core.SharedOptions, inputPath string, toleranceSeconds int64) (core.BundleRestoreResult, error)

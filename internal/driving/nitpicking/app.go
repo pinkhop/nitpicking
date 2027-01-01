@@ -63,6 +63,10 @@ func RunWithTerminalOpener(
 		if !ok {
 			ce = core.NewError(core.CategoryValidationError, "invalid_cli_syntax", "Invalid command syntax", err.Error())
 		}
+		// A signal canceled the command, and the process is about to end by that signal.
+		if ctx.Err() != nil {
+			return ce.Category.ExitCode()
+		}
 		if streams.Stderr != nil {
 			// Best-effort write of human error block before exiting with non-zero code.
 			_, _ = streams.Stderr.Write(formatErr(ce))
@@ -211,7 +215,7 @@ func buildRootCommand(
 										}
 									}
 								}
-								if err := ui.RunTicketCreateForm(streams, cfg, &req, wsLabels); err != nil {
+								if err := ui.RunTicketCreateForm(ctx, streams, cfg, &req, wsLabels); err != nil {
 									return err
 								}
 							}
@@ -220,7 +224,7 @@ func buildRootCommand(
 								return err
 							}
 							*committedTicketID = res.TicketID
-							*outText = ui.RenderTicketCreate(res, theme)
+							*outText = ui.RenderTicketCreate(res, cfg, theme)
 							return nil
 						},
 					},
@@ -318,7 +322,7 @@ func buildRootCommand(
 								if err != nil {
 									return err
 								}
-								if err := ui.RunTicketUpdateForm(streams, cfg, cur, &req); err != nil {
+								if err := ui.RunTicketUpdateForm(ctx, streams, cfg, cur, &req); err != nil {
 									return err
 								}
 							}
@@ -327,7 +331,7 @@ func buildRootCommand(
 							if err != nil {
 								return err
 							}
-							*outText = ui.RenderTicketUpdate(res, theme)
+							*outText = ui.RenderTicketUpdate(res, cfg, theme)
 							return nil
 						},
 					},
@@ -460,7 +464,11 @@ func buildRootCommand(
 							reason := cmd.String("reason")
 							tid := cmd.Args().Get(0)
 							if cmd.Bool("interactive") {
-								if err := ui.RunStateCloseForm(streams, cfg, tid, &reason); err != nil {
+								_, canonicalID, err := core.ParseTicketID(tid)
+								if err != nil {
+									return err
+								}
+								if err := ui.RunStateCloseForm(ctx, streams, cfg, canonicalID, &reason); err != nil {
 									return err
 								}
 							}
@@ -858,7 +866,7 @@ func buildRootCommand(
 							if err != nil {
 								return err
 							}
-							*outText = ui.RenderClaimBreak(res, theme)
+							*outText = ui.RenderClaimBreak(res, cfg, theme)
 							return nil
 						},
 					},
@@ -1254,7 +1262,7 @@ func buildRootCommand(
 							if err != nil {
 								return err
 							}
-							*outText = ui.RenderLabelSet(tid, k, v, theme)
+							*outText = ui.RenderLabelSet(tid, k, v, cfg, theme)
 							return nil
 						},
 					},
@@ -1357,7 +1365,11 @@ func buildRootCommand(
 							}
 							body := cmd.String("body")
 							if cmd.Bool("interactive") {
-								if err := ui.RunCommentAddForm(streams, cfg, tid, &body); err != nil {
+								_, canonicalID, err := core.ParseTicketID(tid)
+								if err != nil {
+									return err
+								}
+								if err := ui.RunCommentAddForm(ctx, streams, cfg, canonicalID, &body); err != nil {
 									return err
 								}
 							}
@@ -1460,7 +1472,7 @@ func buildRootCommand(
 			},
 			{
 				Name:   "workspace",
-				Usage:  "Initialize, inspect, diagnose, fix, and reset workspaces",
+				Usage:  "Initialize, inspect, diagnose, fix, upgrade, and reset workspaces",
 				Action: shared.GroupHelpAction(nil),
 				Commands: []*cli.Command{
 					{
@@ -1572,6 +1584,40 @@ func buildRootCommand(
 								return err
 							}
 							*outText = ui.RenderWorkspaceFix(res, cfg, theme)
+							return nil
+						},
+					},
+					{
+						Name:  "upgrade",
+						Usage: "Upgrade an older workspace storage schema to the current version",
+						Action: func(ctx context.Context, cmd *cli.Command) error {
+							if err := shared.CheckExactArgs(cmd, 0); err != nil {
+								return err
+							}
+							sh, err := shared.ResolveSharedOptions(cmd, core.ModeNitpicking, env, cwd)
+							if err != nil {
+								return err
+							}
+							plan, err := svc.PlanWorkspaceUpgrade(ctx, sh)
+							if err != nil {
+								return err
+							}
+							if plan.AlreadyCurrent {
+								*outText = ui.RenderWorkspaceUpgradeAlreadyCurrent(plan.WorkspacePath, plan.ToVersion, theme)
+								return nil
+							}
+							actionSummary := fmt.Sprintf("workspace upgrade (schema v%d → v%d)", plan.FromVersion, plan.ToVersion)
+							if plan.ActiveClaims > 0 {
+								actionSummary = fmt.Sprintf("workspace upgrade (schema v%d → v%d; breaks %d active claim(s))", plan.FromVersion, plan.ToVersion, plan.ActiveClaims)
+							}
+							if err := confirmAction(ctx, rng, opener, ttyTheme, actionSummary); err != nil {
+								return err
+							}
+							res, err := svc.WorkspaceUpgrade(ctx, sh)
+							if err != nil {
+								return err
+							}
+							*outText = ui.RenderWorkspaceUpgrade(res, theme)
 							return nil
 						},
 					},

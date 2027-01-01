@@ -10,6 +10,7 @@ import (
 
 	"github.com/pinkhop/nitpicking/internal/core"
 	"github.com/pinkhop/nitpicking/internal/crdt"
+	"github.com/pinkhop/nitpicking/internal/driving/interrupt"
 	"github.com/pinkhop/nitpicking/internal/driving/nitpicking/ui"
 )
 
@@ -135,7 +136,7 @@ func confirmAction(
 			fmt.Sprintf("failed to write confirmation prompt to controlling terminal: %v; workspace was not modified", err))
 	}
 
-	reader := bufio.NewReader(io.LimitReader(in, maxChallengeInputBytes))
+	reader := bufio.NewReader(io.LimitReader(interrupt.NewTerminalReader(ctx, in), maxChallengeInputBytes))
 	line, readErr := reader.ReadString('\n')
 
 	// Separate the prompt from subsequent stdout confirmation or stderr error output.
@@ -143,10 +144,6 @@ func confirmAction(
 		_, _ = io.WriteString(out, "\n")
 	} else {
 		_, _ = io.WriteString(out, "\n\n")
-	}
-	if ctx.Err() != nil {
-		return core.NewError(core.CategoryValidationError, "confirmation_aborted", "Confirmation aborted",
-			"confirmation interrupted; workspace was not modified")
 	}
 	if readErr != nil {
 		if errors.Is(readErr, io.EOF) {

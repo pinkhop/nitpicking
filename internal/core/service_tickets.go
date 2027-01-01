@@ -159,19 +159,19 @@ func (s *Service) TicketCreate(ctx context.Context, req TicketCreateRequest) (Ti
 	}
 
 	var res TicketCreateResult
-	err = s.openWrite(ctx, req.Shared, idPrefixes, func(info WorkspaceInfo, rm ReadModel, _ map[string]ClaimRecord, w WorkspaceWriter) error {
+	err = s.openWrite(ctx, req.Shared, idPrefixes, func(w WriteSession) error {
 		if parentID != nil {
-			if err := ValidateParentChange(rm.Reduced.Tickets, rm.ActiveBlockedBy, "", *parentID); err != nil {
+			if err := validateScopedParentChange(w, "", *parentID); err != nil {
 				return err
 			}
 		}
 
-		tid, err := GenerateTicketID(info.Prefix, rm.KnownTicketIDs, s.rng)
+		info := w.Metadata()
+		tid, err := GenerateScopedTicketID(info.Prefix, w, s.rng)
 		if err != nil {
 			return err
 		}
-		nowMS := s.clock.NowUTC().UTC().UnixMilli()
-		emitter := newOpEmitter(info, author, nowMS, s.rng)
+		emitter := s.newEmitter(w, author)
 
 		createOp, err := emitter.emitTicketOp(tid, nil, crdt.OpTicketCreate, crdt.Payload{
 			Title:              req.Title,
@@ -201,7 +201,7 @@ func (s *Service) TicketCreate(ctx context.Context, req TicketCreateRequest) (Ti
 			}
 		}
 
-		if err := w.AppendOperations(emitter.ops, emitter.hlc); err != nil {
+		if err := emitter.appendTo(w); err != nil {
 			return err
 		}
 		if req.Claim {
@@ -209,7 +209,7 @@ func (s *Service) TicketCreate(ctx context.Context, req TicketCreateRequest) (Ti
 				TicketID:    tid,
 				TokenDigest: HashClaimToken(tid, token),
 				ClaimAuthor: author,
-				ClaimedAtMS: nowMS,
+				ClaimedAtMS: emitter.nowMS,
 			}
 			if err := w.PutClaim(cl); err != nil {
 				return err
@@ -218,11 +218,11 @@ func (s *Service) TicketCreate(ctx context.Context, req TicketCreateRequest) (Ti
 
 		res = TicketCreateResult{
 			TicketID:    tid,
-			CreatedAtMS: nowMS,
+			CreatedAtMS: emitter.nowMS,
 			Claimed:     req.Claim,
 			ClaimToken:  token,
 			ClaimAuthor: author,
-			ClaimedAtMS: nowMS,
+			ClaimedAtMS: emitter.nowMS,
 		}
 		return nil
 	})
@@ -235,13 +235,25 @@ func (s *Service) TicketShow(ctx context.Context, shared SharedOptions, rawTicke
 	if err != nil {
 		return nil, err
 	}
+
 	var out *TicketView
-	err = s.openRead(ctx, shared, []string{pref}, func(_ WorkspaceInfo, rm ReadModel, _ WorkspaceReader) error {
-		tv, ok := rm.Tickets[tid]
-		if !ok {
-			return ticketNotFoundErr(tid)
+	err = s.openRead(ctx, shared, []string{pref}, func(r ReadSession) error {
+		st, err := requireTicket(r, tid)
+		if err != nil {
+			return err
 		}
-		out = tv
+		views, err := hydrateTicketViews(r, []StoredTicket{st}, hydrateOptions{
+			includeLabels:        true,
+			includeComments:      true,
+			includeRelationships: true,
+			includeChildren:      true,
+			includeClaims:        true,
+			includeReadiness:     true,
+		})
+		if err != nil {
+			return err
+		}
+		out = views[tid]
 		return nil
 	})
 	return out, err
@@ -301,19 +313,26 @@ func (s *Service) TicketUpdate(ctx context.Context, req TicketUpdateRequest) (Ti
 	}
 
 	var res TicketUpdateResult
-	err = s.openWrite(ctx, req.Shared, idPrefixes, func(info WorkspaceInfo, rm ReadModel, _ map[string]ClaimRecord, w WorkspaceWriter) error {
-		mt, ok := rm.Reduced.Tickets[tid]
-		if !ok {
-			return ticketNotFoundErr(tid)
+	err = s.openWrite(ctx, req.Shared, idPrefixes, func(w WriteSession) error {
+		if _, err := requireTicket(w, tid); err != nil {
+			return err
 		}
 		if req.ParentSet && newParent != nil {
-			if err := ValidateParentChange(rm.Reduced.Tickets, rm.ActiveBlockedBy, tid, *newParent); err != nil {
+			if err := validateScopedParentChange(w, tid, *newParent); err != nil {
 				return err
 			}
 		}
 
-		nowMS := s.clock.NowUTC().UTC().UnixMilli()
-		emitter := newOpEmitter(info, author, nowMS, s.rng)
+		reduced, err := reduceScopedTickets(w, []string{tid}, false)
+		if err != nil {
+			return err
+		}
+		mt, ok := reduced.Tickets[tid]
+		if !ok {
+			return ticketNotFoundErr(tid)
+		}
+
+		emitter := s.newEmitter(w, author)
 		var changes []FieldChange
 
 		if req.Title != nil && *req.Title != mt.Title {
@@ -365,10 +384,8 @@ func (s *Service) TicketUpdate(ctx context.Context, req TicketUpdateRequest) (Ti
 			}
 		}
 
-		if len(emitter.ops) > 0 {
-			if err := w.AppendOperations(emitter.ops, emitter.hlc); err != nil {
-				return err
-			}
+		if err := emitter.appendTo(w); err != nil {
+			return err
 		}
 		res = TicketUpdateResult{TicketID: tid, Changes: changes}
 		return nil
@@ -378,7 +395,7 @@ func (s *Service) TicketUpdate(ctx context.Context, req TicketUpdateRequest) (Ti
 
 // TicketDelete permanently deletes a ticket with explicit child handling (NP-CMD-TICKET-006..007).
 func (s *Service) TicketDelete(ctx context.Context, req TicketDeleteRequest) (TicketDeleteResult, error) {
-	if req.Shared.Mode == ModeNit {
+	if req.Shared.Mode != ModeNitpicking {
 		return TicketDeleteResult{}, NewError(CategoryValidationError, "unsupported_command", "Unsupported command",
 			"ticket delete is not available in nit")
 	}
@@ -398,66 +415,68 @@ func (s *Service) TicketDelete(ctx context.Context, req TicketDeleteRequest) (Ti
 	}
 
 	var res TicketDeleteResult
-	err = s.openWrite(ctx, req.Shared, []string{pref}, func(info WorkspaceInfo, rm ReadModel, claims map[string]ClaimRecord, w WorkspaceWriter) error {
-		tv, ok := rm.Tickets[tid]
-		if !ok {
-			return ticketNotFoundErr(tid)
+	err = s.openWrite(ctx, req.Shared, []string{pref}, func(w WriteSession) error {
+		subtree, err := requireSubtree(w, tid)
+		if err != nil {
+			return err
 		}
 
-		hasChildren := len(tv.Children) > 0
+		childrenMap := computeStoredChildrenMap(subtree)
+		directChildren := childrenMap[tid]
+		hasChildren := len(directChildren) > 0
 		if hasChildren && req.Children == ChildrenUnset {
 			err := NewError(CategoryValidationError, "children_mode_required", "Child handling required",
-				fmt.Sprintf("ticket %s has %d child ticket(s); pass --children delete or --children detach", tid, len(tv.Children)))
+				fmt.Sprintf("ticket %s has %d child ticket(s); pass --children delete or --children detach", tid, len(directChildren)))
 			err.Hint = "Run with --children delete to delete all descendants, or --children detach to clear their parent link."
 			return err
 		}
 
-		var clPtr *ClaimRecord
-		if cl, claimed := claims[tid]; claimed {
-			clPtr = &cl
+		claim, err := findClaim(w, tid)
+		if err != nil {
+			return err
 		}
-		if err := AuthorizeClaim(tid, clPtr, req.Token); err != nil {
+		if err := AuthorizeClaim(tid, claim, req.Token); err != nil {
 			return err
 		}
 
-		nowMS := s.clock.NowUTC().UTC().UnixMilli()
-		emitter := newOpEmitter(info, author, nowMS, s.rng)
+		emitter := s.newEmitter(w, author)
 		var outcomes []TicketDeleteOutcome
 		var claimsToDelete []string
-		if clPtr != nil {
+		if claim != nil {
 			claimsToDelete = append(claimsToDelete, tid)
 		}
 
 		if hasChildren && req.Children == ChildrenDelete {
-			childrenMap := ComputeChildrenMap(rm.Reduced.Tickets)
 			desc := CollectDescendants(tid, childrenMap)
-			var claimedDesc []string
-			for _, dID := range desc {
-				if _, claimed := claims[dID]; claimed {
-					claimedDesc = append(claimedDesc, dID)
-				}
+			claimedDesc, err := claimedAmong(w, desc)
+			if err != nil {
+				return err
 			}
 			if len(claimedDesc) > 0 {
-				slices.Sort(claimedDesc)
 				cErr := NewError(CategoryClaimConflict, "claimed_descendants_blocking", "Claimed descendants block deletion",
 					fmt.Sprintf("cannot delete descendants of %s because claimed descendant(s) exist", tid))
 				cErr.Context = &ErrorContext{TicketIDs: claimedDesc}
 				return cErr
 			}
 
+			reduced, err := reduceScopedTickets(w, append([]string{tid}, desc...), false)
+			if err != nil {
+				return err
+			}
+
 			outcomes = append(outcomes, TicketDeleteOutcome{TicketID: tid, Outcome: "deleted"})
 			for _, dID := range desc {
-				dMT := rm.Reduced.Tickets[dID]
+				dMT := reduced.Tickets[dID]
 				if _, err := emitter.emitTicketOp(dID, slotWinningParent(dMT.StateSlot, dMT.CreateOpID), crdt.OpTicketDelete, crdt.Payload{
-					ObservedLeafOps: observedLeafOpsForDelete(dID, dMT, rm.Reduced),
+					ObservedLeafOps: observedLeafOpsForDelete(dID, dMT, reduced),
 				}); err != nil {
 					return err
 				}
 				outcomes = append(outcomes, TicketDeleteOutcome{TicketID: dID, Outcome: "deleted_descendant"})
 			}
-			mt := rm.Reduced.Tickets[tid]
+			mt := reduced.Tickets[tid]
 			if _, err := emitter.emitTicketOp(tid, slotWinningParent(mt.StateSlot, mt.CreateOpID), crdt.OpTicketDelete, crdt.Payload{
-				ObservedLeafOps: observedLeafOpsForDelete(tid, mt, rm.Reduced),
+				ObservedLeafOps: observedLeafOpsForDelete(tid, mt, reduced),
 			}); err != nil {
 				return err
 			}
@@ -469,9 +488,13 @@ func (s *Service) TicketDelete(ctx context.Context, req TicketDeleteRequest) (Ti
 				TicketOutcomes: outcomes,
 			}
 		} else if hasChildren && req.Children == ChildrenDetach {
+			reduced, err := reduceScopedTickets(w, append([]string{tid}, directChildren...), false)
+			if err != nil {
+				return err
+			}
 			outcomes = append(outcomes, TicketDeleteOutcome{TicketID: tid, Outcome: "deleted"})
-			for _, cID := range tv.Children {
-				cMT := rm.Reduced.Tickets[cID]
+			for _, cID := range directChildren {
+				cMT := reduced.Tickets[cID]
 				if _, err := emitter.emitTicketOp(cID, slotWinningParent(cMT.FieldSlots[crdt.FieldParent], cMT.CreateOpID), crdt.OpFieldUpdate, crdt.Payload{
 					Field: crdt.FieldParent, FieldValue: nil,
 				}); err != nil {
@@ -479,9 +502,9 @@ func (s *Service) TicketDelete(ctx context.Context, req TicketDeleteRequest) (Ti
 				}
 				outcomes = append(outcomes, TicketDeleteOutcome{TicketID: cID, Outcome: "detached"})
 			}
-			mt := rm.Reduced.Tickets[tid]
+			mt := reduced.Tickets[tid]
 			if _, err := emitter.emitTicketOp(tid, slotWinningParent(mt.StateSlot, mt.CreateOpID), crdt.OpTicketDelete, crdt.Payload{
-				ObservedLeafOps: observedLeafOpsForDelete(tid, mt, rm.Reduced),
+				ObservedLeafOps: observedLeafOpsForDelete(tid, mt, reduced),
 			}); err != nil {
 				return err
 			}
@@ -490,13 +513,17 @@ func (s *Service) TicketDelete(ctx context.Context, req TicketDeleteRequest) (Ti
 				ChildrenMode:   ChildrenDetach,
 				HadChildren:    true,
 				DeletedCount:   1,
-				DetachedCount:  len(tv.Children),
+				DetachedCount:  len(directChildren),
 				TicketOutcomes: outcomes,
 			}
 		} else {
-			mt := rm.Reduced.Tickets[tid]
+			reduced, err := reduceScopedTickets(w, []string{tid}, false)
+			if err != nil {
+				return err
+			}
+			mt := reduced.Tickets[tid]
 			if _, err := emitter.emitTicketOp(tid, slotWinningParent(mt.StateSlot, mt.CreateOpID), crdt.OpTicketDelete, crdt.Payload{
-				ObservedLeafOps: observedLeafOpsForDelete(tid, mt, rm.Reduced),
+				ObservedLeafOps: observedLeafOpsForDelete(tid, mt, reduced),
 			}); err != nil {
 				return err
 			}
@@ -509,7 +536,7 @@ func (s *Service) TicketDelete(ctx context.Context, req TicketDeleteRequest) (Ti
 			}
 		}
 
-		if err := w.AppendOperations(emitter.ops, emitter.hlc); err != nil {
+		if err := emitter.appendTo(w); err != nil {
 			return err
 		}
 		for _, cid := range claimsToDelete {
@@ -528,9 +555,18 @@ func (s *Service) TicketHistory(ctx context.Context, shared SharedOptions, rawTi
 	if err != nil {
 		return nil, err
 	}
+
 	var out []crdt.HistoryEntry
-	err = s.openRead(ctx, shared, []string{pref}, func(_ WorkspaceInfo, rm ReadModel, _ WorkspaceReader) error {
-		mt, ok := rm.Reduced.Tickets[tid]
+	err = s.openRead(ctx, shared, []string{pref}, func(r ReadSession) error {
+		if _, err := requireTicket(r, tid); err != nil {
+			return err
+		}
+		ops, err := r.OperationsForTickets([]string{tid})
+		if err != nil {
+			return err
+		}
+		reduced := crdt.Reduce(ops)
+		mt, ok := reduced.Tickets[tid]
 		if !ok {
 			return ticketNotFoundErr(tid)
 		}
@@ -546,16 +582,23 @@ func (s *Service) TicketProgress(ctx context.Context, shared SharedOptions, rawT
 	if err != nil {
 		return TicketProgressResult{}, err
 	}
+
 	var res TicketProgressResult
-	err = s.openRead(ctx, shared, []string{pref}, func(_ WorkspaceInfo, rm ReadModel, _ WorkspaceReader) error {
-		if _, ok := rm.Tickets[tid]; !ok {
-			return ticketNotFoundErr(tid)
+	err = s.openRead(ctx, shared, []string{pref}, func(r ReadSession) error {
+		subtree, err := requireSubtree(r, tid)
+		if err != nil {
+			return err
 		}
-		childrenMap := ComputeChildrenMap(rm.Reduced.Tickets)
-		desc := CollectDescendants(tid, childrenMap)
+		childrenByParent := make(map[string][]string)
+		for _, st := range subtree {
+			if st.Parent != nil {
+				childrenByParent[*st.Parent] = append(childrenByParent[*st.Parent], st.TicketID)
+			}
+		}
+		desc := CollectDescendants(tid, childrenByParent)
 		var openCount, defCount, closedCount int
 		for _, dID := range desc {
-			switch rm.Tickets[dID].State {
+			switch subtree[dID].State {
 			case crdt.StateOpen:
 				openCount++
 			case crdt.StateDeferred:

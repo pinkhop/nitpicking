@@ -136,41 +136,77 @@ func (s *Service) Ready(ctx context.Context, req ReadyRequest) ([]*TicketView, e
 	})
 }
 
-// QueryList lists tickets matching composable AND filters (NP-CMD-QUERY-001).
-func (s *Service) QueryList(ctx context.Context, req QueryListRequest) ([]*TicketView, error) {
-	compiled, err := CompileTicketFilter(TicketFilter{
-		States:       req.States,
-		Labels:       req.Labels,
-		Priorities:   req.Priorities,
-		Parent:       req.Parent,
-		ParentSet:    req.ParentSet,
-		Ancestors:    req.Ancestors,
-		Descendants:  req.Descendants,
-		Root:         req.Root,
-		Claimed:      req.Claimed,
-		Unclaimed:    req.Unclaimed,
-		Ready:        req.Ready,
-		NotReady:     req.NotReady,
-		CreatedBy:    req.CreatedBy,
-		CreatedBySet: req.CreatedBySet,
-	})
+// ticketListing describes a command that lists tickets.
+type ticketListing struct {
+	filter TicketFilter
+	// onlyClaimed lists the tickets that have a claim, and skips the query if there are none.
+	onlyClaimed bool
+	// restrict narrows the query beyond what filter asks for. It is optional.
+	restrict func(*TicketQuery)
+	// anyReason, if set, keeps only the tickets that are not ready for one of these reasons.
+	anyReason []string
+	// load says which parts of the views to fill in besides readiness, which listTickets always
+	// evaluates because the filter and anyReason need it.
+	load    hydrateOptions
+	orderBy []string
+}
+
+// listTickets returns the tickets that listing describes, in its order.
+func (s *Service) listTickets(ctx context.Context, shared SharedOptions, listing ticketListing) ([]*TicketView, error) {
+	filter, err := CompileTicketFilter(listing.filter)
 	if err != nil {
 		return nil, err
 	}
-	sorts, err := parseSortSpecs(req.OrderBy)
+	sorts, err := parseSortSpecs(listing.orderBy)
 	if err != nil {
 		return nil, err
 	}
 
 	var out []*TicketView
-	err = s.openRead(ctx, req.Shared, compiled.IDPrefixes(), func(_ WorkspaceInfo, rm ReadModel, _ WorkspaceReader) error {
-		if err := compiled.ValidateAgainstReadModel(rm); err != nil {
+	err = s.openRead(ctx, shared, filter.IDPrefixes(), func(r ReadSession) error {
+		if err := filter.ValidateParentExists(r); err != nil {
 			return err
 		}
-		for _, tid := range rm.OrderedIDs {
-			tv := rm.Tickets[tid]
-			if !compiled.Matches(tv, rm) {
+		tq := filter.ToTicketQuery()
+		if listing.onlyClaimed {
+			claims, err := r.ListClaims()
+			if err != nil {
+				return err
+			}
+			if len(claims) == 0 {
+				return nil
+			}
+			tq.Claimed = new(true)
+		} else {
+			narrowed, possible := narrowReadyTicketQuery(tq, filter.ready, filter.notReady)
+			if !possible {
+				return nil
+			}
+			tq = narrowed
+		}
+		if listing.restrict != nil {
+			listing.restrict(&tq)
+		}
+		matched, err := r.QueryTickets(tq)
+		if err != nil {
+			return err
+		}
+		load := listing.load
+		load.includeReadiness = true
+		views, err := hydrateTicketViews(r, matched, load)
+		if err != nil {
+			return err
+		}
+		for _, st := range matched {
+			tv := views[st.TicketID]
+			if !filter.MatchesReady(tv) {
 				continue
+			}
+			if listing.anyReason != nil {
+				hasListedReason := isNotReadyForAny(tv, listing.anyReason)
+				if !hasListedReason {
+					continue
+				}
 			}
 			out = append(out, tv)
 		}
@@ -178,94 +214,88 @@ func (s *Service) QueryList(ctx context.Context, req QueryListRequest) ([]*Ticke
 		return nil
 	})
 	return out, err
+}
+
+// isNotReadyForAny reports whether tv is not ready for at least one of reasons.
+func isNotReadyForAny(tv *TicketView, reasons []string) bool {
+	for _, reason := range reasons {
+		if slices.Contains(tv.ReasonsNotReady, reason) {
+			return true
+		}
+	}
+	return false
+}
+
+// QueryList lists tickets matching composable AND filters (NP-CMD-QUERY-001).
+func (s *Service) QueryList(ctx context.Context, req QueryListRequest) ([]*TicketView, error) {
+	return s.listTickets(ctx, req.Shared, ticketListing{
+		filter: TicketFilter{
+			States:       req.States,
+			Labels:       req.Labels,
+			Priorities:   req.Priorities,
+			Parent:       req.Parent,
+			ParentSet:    req.ParentSet,
+			Ancestors:    req.Ancestors,
+			Descendants:  req.Descendants,
+			Root:         req.Root,
+			Claimed:      req.Claimed,
+			Unclaimed:    req.Unclaimed,
+			Ready:        req.Ready,
+			NotReady:     req.NotReady,
+			CreatedBy:    req.CreatedBy,
+			CreatedBySet: req.CreatedBySet,
+		},
+		load:    hydrateOptions{includeChildren: true, includeClaims: true},
+		orderBy: req.OrderBy,
+	})
 }
 
 // QueryBlocked lists open tickets blocked directly or through an open ancestor (NP-CMD-QUERY-002).
 func (s *Service) QueryBlocked(ctx context.Context, req QueryBlockedRequest) ([]*TicketView, error) {
-	compiled, err := CompileTicketFilter(TicketFilter{
-		Labels:       req.Labels,
-		Parent:       req.Parent,
-		ParentSet:    req.ParentSet,
-		Ancestors:    req.Ancestors,
-		Descendants:  req.Descendants,
-		Priorities:   req.Priorities,
-		Claimed:      req.Claimed,
-		Unclaimed:    req.Unclaimed,
-		CreatedBy:    req.CreatedBy,
-		CreatedBySet: req.CreatedBySet,
+	return s.listTickets(ctx, req.Shared, ticketListing{
+		filter: TicketFilter{
+			Labels:       req.Labels,
+			Parent:       req.Parent,
+			ParentSet:    req.ParentSet,
+			Ancestors:    req.Ancestors,
+			Descendants:  req.Descendants,
+			Priorities:   req.Priorities,
+			Claimed:      req.Claimed,
+			Unclaimed:    req.Unclaimed,
+			CreatedBy:    req.CreatedBy,
+			CreatedBySet: req.CreatedBySet,
+		},
+		restrict: func(tq *TicketQuery) {
+			tq.States = []crdt.State{crdt.StateOpen}
+		},
+		anyReason: []string{"blocked", "ancestor_blocked"},
+		load:      hydrateOptions{includeChildren: true, includeClaims: true},
+		orderBy:   req.OrderBy,
 	})
-	if err != nil {
-		return nil, err
-	}
-	sorts, err := parseSortSpecs(req.OrderBy)
-	if err != nil {
-		return nil, err
-	}
-
-	var out []*TicketView
-	err = s.openRead(ctx, req.Shared, compiled.IDPrefixes(), func(_ WorkspaceInfo, rm ReadModel, _ WorkspaceReader) error {
-		if err := compiled.ValidateAgainstReadModel(rm); err != nil {
-			return err
-		}
-		for _, tid := range rm.OrderedIDs {
-			tv := rm.Tickets[tid]
-			if tv.State != crdt.StateOpen {
-				continue
-			}
-			if !slices.Contains(tv.ReasonsNotReady, "blocked") && !slices.Contains(tv.ReasonsNotReady, "ancestor_blocked") {
-				continue
-			}
-			if !compiled.Matches(tv, rm) {
-				continue
-			}
-			out = append(out, tv)
-		}
-		SortTickets(out, sorts)
-		return nil
-	})
-	return out, err
 }
 
 // QueryClosable lists open parent tickets whose non-deleted descendants are all closed (NP-CMD-QUERY-003).
 func (s *Service) QueryClosable(ctx context.Context, req QueryClosableRequest) ([]*TicketView, error) {
-	compiled, err := CompileTicketFilter(TicketFilter{
-		Labels:       req.Labels,
-		Parent:       req.Parent,
-		ParentSet:    req.ParentSet,
-		Ancestors:    req.Ancestors,
-		Priorities:   req.Priorities,
-		Claimed:      req.Claimed,
-		Unclaimed:    req.Unclaimed,
-		CreatedBy:    req.CreatedBy,
-		CreatedBySet: req.CreatedBySet,
+	return s.listTickets(ctx, req.Shared, ticketListing{
+		filter: TicketFilter{
+			Labels:       req.Labels,
+			Parent:       req.Parent,
+			ParentSet:    req.ParentSet,
+			Ancestors:    req.Ancestors,
+			Priorities:   req.Priorities,
+			Claimed:      req.Claimed,
+			Unclaimed:    req.Unclaimed,
+			CreatedBy:    req.CreatedBy,
+			CreatedBySet: req.CreatedBySet,
+		},
+		restrict: func(tq *TicketQuery) {
+			tq.States = []crdt.State{crdt.StateOpen}
+			tq.Descendants = PresenceSome
+		},
+		anyReason: []string{"descendants_closed"},
+		load:      hydrateOptions{includeChildren: true, includeClaims: true},
+		orderBy:   req.OrderBy,
 	})
-	if err != nil {
-		return nil, err
-	}
-	sorts, err := parseSortSpecs(req.OrderBy)
-	if err != nil {
-		return nil, err
-	}
-
-	var out []*TicketView
-	err = s.openRead(ctx, req.Shared, compiled.IDPrefixes(), func(_ WorkspaceInfo, rm ReadModel, _ WorkspaceReader) error {
-		if err := compiled.ValidateAgainstReadModel(rm); err != nil {
-			return err
-		}
-		for _, tid := range rm.OrderedIDs {
-			tv := rm.Tickets[tid]
-			if tv.State != crdt.StateOpen || !slices.Contains(tv.ReasonsNotReady, "descendants_closed") {
-				continue
-			}
-			if !compiled.Matches(tv, rm) {
-				continue
-			}
-			out = append(out, tv)
-		}
-		SortTickets(out, sorts)
-		return nil
-	})
-	return out, err
 }
 
 // QuerySearch searches non-deleted tickets across text fields and optionally comments (NP-CMD-QUERY-004).
@@ -273,61 +303,39 @@ func (s *Service) QuerySearch(ctx context.Context, req QuerySearchRequest) ([]Qu
 	if err := validateSearchQuery(req.Query); err != nil {
 		return nil, err
 	}
-	compiled, err := CompileTicketFilter(TicketFilter{
-		States:       req.States,
-		Labels:       req.Labels,
-		Priorities:   req.Priorities,
-		Parent:       req.Parent,
-		ParentSet:    req.ParentSet,
-		Ancestors:    req.Ancestors,
-		Descendants:  req.Descendants,
-		Claimed:      req.Claimed,
-		Unclaimed:    req.Unclaimed,
-		Ready:        req.Ready,
-		NotReady:     req.NotReady,
-		CreatedBy:    req.CreatedBy,
-		CreatedBySet: req.CreatedBySet,
+	matched, err := s.listTickets(ctx, req.Shared, ticketListing{
+		filter: TicketFilter{
+			States:       req.States,
+			Labels:       req.Labels,
+			Priorities:   req.Priorities,
+			Parent:       req.Parent,
+			ParentSet:    req.ParentSet,
+			Ancestors:    req.Ancestors,
+			Descendants:  req.Descendants,
+			Claimed:      req.Claimed,
+			Unclaimed:    req.Unclaimed,
+			Ready:        req.Ready,
+			NotReady:     req.NotReady,
+			CreatedBy:    req.CreatedBy,
+			CreatedBySet: req.CreatedBySet,
+		},
+		restrict: func(tq *TicketQuery) {
+			tq.SearchQuery = new(req.Query)
+			tq.IncludeComments = req.IncludeComments
+		},
+		load: hydrateOptions{includeComments: req.IncludeComments, includeClaims: true},
 	})
 	if err != nil {
 		return nil, err
 	}
-
-	var hits []QuerySearchHit
-	err = s.openRead(ctx, req.Shared, compiled.IDPrefixes(), func(_ WorkspaceInfo, rm ReadModel, r WorkspaceReader) error {
-		if err := compiled.ValidateAgainstReadModel(rm); err != nil {
-			return err
+	hits := make([]QuerySearchHit, len(matched))
+	for i, tv := range matched {
+		hits[i] = QuerySearchHit{
+			Ticket:        tv,
+			MatchedAuthor: matchesUnicode61Query(req.Query, tv.Author),
 		}
-		matchedIDs, err := r.SearchTickets(req.Query, req.IncludeComments)
-		if err != nil {
-			return err
-		}
-		matchedSet := make(map[string]bool, len(matchedIDs))
-		for _, id := range matchedIDs {
-			matchedSet[id] = true
-		}
-
-		qFold := strings.ToLower(req.Query)
-		var matchedTickets []*TicketView
-		for _, tid := range rm.OrderedIDs {
-			tv := rm.Tickets[tid]
-			if !compiled.Matches(tv, rm) {
-				continue
-			}
-			if matchedSet[tid] || ticketMatchesQuerySubstring(tv, qFold, req.IncludeComments) {
-				matchedTickets = append(matchedTickets, tv)
-			}
-		}
-		SortTickets(matchedTickets, nil)
-		hits = make([]QuerySearchHit, len(matchedTickets))
-		for i, tv := range matchedTickets {
-			hits[i] = QuerySearchHit{
-				Ticket:        tv,
-				MatchedAuthor: strings.Contains(strings.ToLower(tv.Author), qFold),
-			}
-		}
-		return nil
-	})
-	return hits, err
+	}
+	return hits, nil
 }
 
 // QueryTally computes aggregate workspace counts (NP-CMD-QUERY-005).
@@ -346,31 +354,64 @@ func (s *Service) QueryTally(ctx context.Context, shared SharedOptions) (TallyRe
 		"deferred":             0,
 		"closed":               0,
 	}
-	var res TallyResult
-	res.ReasonsNotReady = reasons
+	res := TallyResult{ReasonsNotReady: reasons}
 
-	err := s.openRead(ctx, shared, nil, func(_ WorkspaceInfo, rm ReadModel, _ WorkspaceReader) error {
-		res.Total = len(rm.OrderedIDs)
-		for _, tid := range rm.OrderedIDs {
-			tv := rm.Tickets[tid]
-			commentCount := len(tv.Comments)
-			res.Comments.Total += commentCount
-			switch tv.State {
-			case crdt.StateOpen:
-				res.Open++
-				res.Comments.Open += commentCount
-			case crdt.StateDeferred:
-				res.Deferred++
-				res.Comments.Deferred += commentCount
-			case crdt.StateClosed:
-				res.Closed++
-				res.Comments.Closed += commentCount
+	err := s.openRead(ctx, shared, nil, func(r ReadSession) error {
+		tallies, err := r.ReadTallies()
+		if err != nil {
+			return err
+		}
+		openTally := tallies.ByState[crdt.StateOpen]
+		defTally := tallies.ByState[crdt.StateDeferred]
+		closedTally := tallies.ByState[crdt.StateClosed]
+
+		res.Open = openTally.Tickets
+		res.Deferred = defTally.Tickets
+		res.Closed = closedTally.Tickets
+		res.Total = res.Open + res.Deferred + res.Closed
+		res.Comments = TallyComments{
+			Total:    openTally.Comments + defTally.Comments + closedTally.Comments,
+			Open:     openTally.Comments,
+			Deferred: defTally.Comments,
+			Closed:   closedTally.Comments,
+		}
+		res.ReasonsNotReady["deferred"] = res.Deferred
+		res.ReasonsNotReady["closed"] = res.Closed
+
+		claims, err := r.ListClaims()
+		if err != nil {
+			return err
+		}
+		if len(claims) > 0 {
+			claimedIDs := make([]string, len(claims))
+			for i, cl := range claims {
+				claimedIDs[i] = cl.TicketID
 			}
+			liveClaimed, err := r.GetTickets(claimedIDs)
+			if err != nil {
+				return err
+			}
+			res.Claimed = len(liveClaimed)
+		}
+
+		if res.Open == 0 {
+			return nil
+		}
+
+		openTickets, err := r.QueryTickets(TicketQuery{States: []crdt.State{crdt.StateOpen}})
+		if err != nil {
+			return err
+		}
+		views, err := hydrateTicketViews(r, openTickets, hydrateOptions{
+			includeReadiness: true,
+		})
+		if err != nil {
+			return err
+		}
+		for _, st := range openTickets {
+			tv := views[st.TicketID]
 			if tv.Ready {
 				res.Ready++
-			}
-			if tv.Claimed {
-				res.Claimed++
 			}
 			for _, reason := range tv.ReasonsNotReady {
 				if _, ok := res.ReasonsNotReady[reason]; ok {
@@ -380,7 +421,29 @@ func (s *Service) QueryTally(ctx context.Context, shared SharedOptions) (TallyRe
 		}
 		return nil
 	})
-	return res, err
+	if err != nil {
+		return TallyResult{}, err
+	}
+	return res, nil
+}
+
+func narrowReadyTicketQuery(tq TicketQuery, ready, notReady bool) (TicketQuery, bool) {
+	if !ready || notReady {
+		return tq, true
+	}
+	if len(tq.States) > 0 && !slices.Contains(tq.States, crdt.StateOpen) {
+		return tq, false
+	}
+	tq.States = []crdt.State{crdt.StateOpen}
+	if tq.Claimed != nil && *tq.Claimed {
+		return tq, false
+	}
+	tq.Claimed = new(false)
+	if tq.Descendants == PresenceSome {
+		return tq, false
+	}
+	tq.Descendants = PresenceNone
+	return tq, true
 }
 
 func validateSearchQuery(q string) error {
@@ -396,19 +459,56 @@ func validateSearchQuery(q string) error {
 		fmt.Sprintf("search query %q must contain at least one non-whitespace character", q))
 }
 
-func ticketMatchesQuerySubstring(tv *TicketView, qFold string, includeComments bool) bool {
-	if strings.Contains(strings.ToLower(tv.Title), qFold) ||
-		strings.Contains(strings.ToLower(tv.Description), qFold) ||
-		strings.Contains(strings.ToLower(tv.AcceptanceCriteria), qFold) ||
-		strings.Contains(strings.ToLower(tv.Author), qFold) {
-		return true
+// matchesUnicode61Query reports whether field matches at least one whitespace-delimited
+// token phrase in rawQuery under SQLite FTS5 unicode61 tokenization semantics.
+func matchesUnicode61Query(rawQuery, field string) bool {
+	fields := strings.Fields(rawQuery)
+	if len(fields) == 0 {
+		return false
 	}
-	if includeComments {
-		for _, c := range tv.Comments {
-			if strings.Contains(strings.ToLower(c.Body), qFold) ||
-				strings.Contains(strings.ToLower(c.Author), qFold) {
-				return true
-			}
+	var phrases [][]string
+	for _, f := range fields {
+		toks := tokenizeUnicode61(f)
+		if len(toks) > 0 {
+			phrases = append(phrases, toks)
+		}
+	}
+	if len(phrases) == 0 {
+		return false
+	}
+	fieldTokens := tokenizeUnicode61(field)
+	for _, phrase := range phrases {
+		if containsTokenPhrase(fieldTokens, phrase) {
+			return true
+		}
+	}
+	return false
+}
+
+func tokenizeUnicode61(s string) []string {
+	var tokens []string
+	var cur strings.Builder
+	for _, r := range strings.ToLower(s) {
+		if unicode.IsLetter(r) || unicode.IsNumber(r) {
+			cur.WriteRune(r)
+		} else if cur.Len() > 0 {
+			tokens = append(tokens, cur.String())
+			cur.Reset()
+		}
+	}
+	if cur.Len() > 0 {
+		tokens = append(tokens, cur.String())
+	}
+	return tokens
+}
+
+func containsTokenPhrase(tokens, phrase []string) bool {
+	if len(phrase) == 0 || len(phrase) > len(tokens) {
+		return false
+	}
+	for i := range len(tokens) - len(phrase) + 1 {
+		if slices.Equal(tokens[i:i+len(phrase)], phrase) {
+			return true
 		}
 	}
 	return false

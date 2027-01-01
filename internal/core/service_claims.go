@@ -72,43 +72,24 @@ type ClaimBreakResult struct {
 
 // ClaimList lists active local claims without exposing tokens (NP-CMD-CLAIM-001).
 func (s *Service) ClaimList(ctx context.Context, req ClaimListRequest) ([]*TicketView, error) {
-	filter, err := CompileTicketFilter(TicketFilter{
-		States:       req.States,
-		Labels:       req.Labels,
-		Priorities:   req.Priorities,
-		Parent:       req.Parent,
-		ParentSet:    req.ParentSet,
-		Ancestors:    req.Ancestors,
-		Descendants:  req.Descendants,
-		Ready:        req.Ready,
-		NotReady:     req.NotReady,
-		CreatedBy:    req.CreatedBy,
-		CreatedBySet: req.CreatedBySet,
+	return s.listTickets(ctx, req.Shared, ticketListing{
+		filter: TicketFilter{
+			States:       req.States,
+			Labels:       req.Labels,
+			Priorities:   req.Priorities,
+			Parent:       req.Parent,
+			ParentSet:    req.ParentSet,
+			Ancestors:    req.Ancestors,
+			Descendants:  req.Descendants,
+			Ready:        req.Ready,
+			NotReady:     req.NotReady,
+			CreatedBy:    req.CreatedBy,
+			CreatedBySet: req.CreatedBySet,
+		},
+		onlyClaimed: true,
+		load:        hydrateOptions{includeLabels: true, includeChildren: true, includeClaims: true},
+		orderBy:     req.OrderBy,
 	})
-	if err != nil {
-		return nil, err
-	}
-	sorts, err := parseSortSpecs(req.OrderBy)
-	if err != nil {
-		return nil, err
-	}
-
-	var out []*TicketView
-	err = s.openRead(ctx, req.Shared, filter.IDPrefixes(), func(_ WorkspaceInfo, rm ReadModel, _ WorkspaceReader) error {
-		if err := filter.ValidateAgainstReadModel(rm); err != nil {
-			return err
-		}
-		for _, tid := range rm.OrderedIDs {
-			tv := rm.Tickets[tid]
-			if !tv.Claimed || !filter.Matches(tv, rm) {
-				continue
-			}
-			out = append(out, tv)
-		}
-		SortTickets(out, sorts)
-		return nil
-	})
-	return out, err
 }
 
 // ClaimAcquire acquires an exclusive local claim on a specific ticket (NP-CMD-CLAIM-002).
@@ -141,19 +122,27 @@ func (s *Service) ClaimAcquire(ctx context.Context, req ClaimAcquireRequest) (Cl
 	prefixes := append([]string{pref}, filter.IDPrefixes()...)
 
 	var res ClaimReceipt
-	err = s.openWrite(ctx, req.Shared, prefixes, func(_ WorkspaceInfo, rm ReadModel, claims map[string]ClaimRecord, w WorkspaceWriter) error {
-		tv, ok := rm.Tickets[tid]
-		if !ok {
-			return ticketNotFoundErr(tid)
-		}
-		if err := filter.ValidateAgainstReadModel(rm); err != nil {
+	err = s.openWrite(ctx, req.Shared, prefixes, func(w WriteSession) error {
+		st, err := requireTicket(w, tid)
+		if err != nil {
 			return err
 		}
-		if !filter.Matches(tv, rm) {
+		if err := filter.ValidateParentExists(w); err != nil {
+			return err
+		}
+		matched, err := filter.MatchesTicket(w, st)
+		if err != nil {
+			return err
+		}
+		if !matched {
 			return NewError(CategoryValidationError, "guardrail_mismatch", "Ticket does not match guardrail filters",
 				fmt.Sprintf("ticket %s does not match all supplied guardrail filters", tid))
 		}
-		if existing, claimed := claims[tid]; claimed {
+		existing, claimed, err := w.GetClaim(tid)
+		if err != nil {
+			return err
+		}
+		if claimed {
 			cErr := NewError(CategoryClaimConflict, "already_claimed", "Ticket already claimed",
 				fmt.Sprintf("ticket %s is already claimed by %s", tid, existing.ClaimAuthor))
 			cErr.Context = &ErrorContext{
@@ -168,7 +157,10 @@ func (s *Service) ClaimAcquire(ctx context.Context, req ClaimAcquireRequest) (Cl
 		if err != nil {
 			return err
 		}
-		nowMS := s.clock.NowUTC().UTC().UnixMilli()
+		nowMS, err := s.nowMS()
+		if err != nil {
+			return err
+		}
 		cl := ClaimRecord{
 			TicketID:    tid,
 			TokenDigest: HashClaimToken(tid, token),
@@ -209,14 +201,31 @@ func (s *Service) ClaimNext(ctx context.Context, req ClaimNextRequest) (ClaimRec
 	}
 
 	var res ClaimReceipt
-	err = s.openWrite(ctx, req.Shared, filter.IDPrefixes(), func(_ WorkspaceInfo, rm ReadModel, _ map[string]ClaimRecord, w WorkspaceWriter) error {
-		if err := filter.ValidateAgainstReadModel(rm); err != nil {
+	err = s.openWrite(ctx, req.Shared, filter.IDPrefixes(), func(w WriteSession) error {
+		if err := filter.ValidateParentExists(w); err != nil {
 			return err
 		}
+		tq := filter.ToTicketQuery()
+		tq.States = []crdt.State{crdt.StateOpen}
+		tq.Descendants = PresenceNone
+		tq.Claimed = new(false)
+
+		matched, err := w.QueryTickets(tq)
+		if err != nil {
+			return err
+		}
+		views, err := hydrateTicketViews(w, matched, hydrateOptions{
+			includeClaims:    true,
+			includeReadiness: true,
+		})
+		if err != nil {
+			return err
+		}
+
 		var candidates []*TicketView
-		for _, tid := range rm.OrderedIDs {
-			tv := rm.Tickets[tid]
-			if tv.Ready && filter.Matches(tv, rm) {
+		for _, st := range matched {
+			tv := views[st.TicketID]
+			if tv.Ready {
 				candidates = append(candidates, tv)
 			}
 		}
@@ -231,7 +240,10 @@ func (s *Service) ClaimNext(ctx context.Context, req ClaimNextRequest) (ClaimRec
 		if err != nil {
 			return err
 		}
-		nowMS := s.clock.NowUTC().UTC().UnixMilli()
+		nowMS, err := s.nowMS()
+		if err != nil {
+			return err
+		}
 		cl := ClaimRecord{
 			TicketID:    target.TicketID,
 			TokenDigest: HashClaimToken(target.TicketID, token),
@@ -263,25 +275,28 @@ func (s *Service) ClaimRelease(ctx context.Context, shared SharedOptions, rawTic
 		return "", err
 	}
 
-	err = s.openWrite(ctx, shared, []string{pref}, func(_ WorkspaceInfo, rm ReadModel, claims map[string]ClaimRecord, w WorkspaceWriter) error {
-		if _, ok := rm.Tickets[tid]; !ok {
-			return ticketNotFoundErr(tid)
+	err = s.openWrite(ctx, shared, []string{pref}, func(w WriteSession) error {
+		if _, err := requireTicket(w, tid); err != nil {
+			return err
 		}
-		var clPtr *ClaimRecord
-		if cl, claimed := claims[tid]; claimed {
-			clPtr = &cl
+		claim, err := findClaim(w, tid)
+		if err != nil {
+			return err
 		}
-		if err := AuthorizeClaim(tid, clPtr, token); err != nil {
+		if err := AuthorizeClaim(tid, claim, token); err != nil {
 			return err
 		}
 		return w.DeleteClaim(tid)
 	})
-	return tid, err
+	if err != nil {
+		return "", err
+	}
+	return tid, nil
 }
 
 // ClaimBreak force-releases a stuck local claim without a token (NP-CMD-CLAIM-005).
 func (s *Service) ClaimBreak(ctx context.Context, shared SharedOptions, rawTicketID string) (ClaimBreakResult, error) {
-	if shared.Mode == ModeNit {
+	if shared.Mode != ModeNitpicking {
 		return ClaimBreakResult{}, NewError(CategoryValidationError, "unsupported_command", "Unsupported command",
 			"claim break is not available in nit")
 	}
@@ -291,11 +306,14 @@ func (s *Service) ClaimBreak(ctx context.Context, shared SharedOptions, rawTicke
 	}
 
 	var res ClaimBreakResult
-	err = s.openWrite(ctx, shared, []string{pref}, func(_ WorkspaceInfo, rm ReadModel, claims map[string]ClaimRecord, w WorkspaceWriter) error {
-		if _, ok := rm.Tickets[tid]; !ok {
-			return ticketNotFoundErr(tid)
+	err = s.openWrite(ctx, shared, []string{pref}, func(w WriteSession) error {
+		if _, err := requireTicket(w, tid); err != nil {
+			return err
 		}
-		cl, claimed := claims[tid]
+		cl, claimed, err := w.GetClaim(tid)
+		if err != nil {
+			return err
+		}
 		if !claimed {
 			res = ClaimBreakResult{TicketID: tid, WasClaimed: false}
 			return nil

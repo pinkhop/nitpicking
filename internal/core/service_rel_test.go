@@ -842,6 +842,18 @@ func TestService_RelSummary_And_RelGraph(t *testing.T) {
 			"APP-re1001", "APP-re1003", "APP-s00000",
 		}
 		requireSame(t, "open nodes", wantOpenNodes, openNodeIDs)
+		nodesByID := make(map[string]*core.TicketView, len(resOpen.Nodes))
+		for _, n := range resOpen.Nodes {
+			nodesByID[n.TicketID] = n
+		}
+		// APP-chd000's parent APP-c0s000 is closed (excluded from includeClosed=false),
+		// yet APP-chd000 must still evaluate Ready=false (ancestor_closed).
+		if nodesByID["APP-chd000"].Ready {
+			t.Fatalf("expected APP-chd000 under closed parent to report Ready=false, got Ready=true")
+		}
+		if !nodesByID["APP-s00000"].Ready {
+			t.Fatalf("expected standalone open leaf APP-s00000 to report Ready=true")
+		}
 		wantOpenEdges := []core.GraphEdge{
 			{EdgeType: "blocked_by", SourceID: "APP-bcyc01", TargetID: "APP-bcyc02"},
 			{EdgeType: "blocked_by", SourceID: "APP-bcyc02", TargetID: "APP-bcyc03"},
@@ -1063,6 +1075,40 @@ func TestService_RelTree_ExpandModesOrderingDanglingAndCycles(t *testing.T) {
 		}
 		if !resHang.CycleDetected || resHang.Root.TicketID != "APP-cccccc" || resHang.CycleParentID != "APP-aaaaaa" {
 			t.Fatalf("unexpected hanging metadata: %+v", resHang)
+		}
+	})
+
+	t.Run("unexpanded non-open sibling parent nodes report exact ChildCount", func(t *testing.T) {
+		t.Parallel()
+
+		// Given: root with a deferred sibling parent (2 kids), a closed sibling parent (1 kid), and open focused leaf.
+		svc, _ := newSeededWorkspace(
+			t,
+			seedTicket{ID: "APP-aaaaaa"},
+			seedTicket{ID: "APP-def000", Parent: "APP-aaaaaa", State: crdt.StateDeferred, Priority: crdt.PriorityP1},
+			seedTicket{ID: "APP-def001", Parent: "APP-def000", State: crdt.StateDeferred},
+			seedTicket{ID: "APP-def002", Parent: "APP-def000", State: crdt.StateClosed},
+			seedTicket{ID: "APP-c0s000", Parent: "APP-aaaaaa", State: crdt.StateClosed, Priority: crdt.PriorityP2},
+			seedTicket{ID: "APP-c0s001", Parent: "APP-c0s000", State: crdt.StateClosed},
+			seedTicket{ID: "APP-tgt000", Parent: "APP-aaaaaa", Priority: crdt.PriorityP3},
+		)
+
+		// When: RelTree focuses APP-tgt000 with ExpandTarget (leaving non-open siblings compact).
+		res, err := svc.RelTree(t.Context(), human(), "APP-tgt000", core.ExpandTarget)
+		// Then: deferred sibling reports ChildCount=2 and closed sibling reports ChildCount=1.
+		if err != nil {
+			t.Fatalf("RelTree: %v", err)
+		}
+		if len(res.Root.Children) != 3 {
+			t.Fatalf("expected 3 children under root, got %d", len(res.Root.Children))
+		}
+		defSib := res.Root.Children[0]
+		clsSib := res.Root.Children[1]
+		if defSib.TicketID != "APP-def000" || defSib.Expanded || defSib.ChildCount != 2 || len(defSib.Children) != 0 {
+			t.Fatalf("expected compact deferred sibling with ChildCount=2, got %+v", defSib)
+		}
+		if clsSib.TicketID != "APP-c0s000" || clsSib.Expanded || clsSib.ChildCount != 1 || len(clsSib.Children) != 0 {
+			t.Fatalf("expected compact closed sibling with ChildCount=1, got %+v", clsSib)
 		}
 	})
 

@@ -95,10 +95,10 @@ func (s *Service) LabelSet(ctx context.Context, shared SharedOptions, rawLabel, 
 		return "", "", "", err
 	}
 
-	err = s.openWrite(ctx, shared, []string{pref}, func(info WorkspaceInfo, rm ReadModel, _ map[string]ClaimRecord, w WorkspaceWriter) error {
-		mt, ok := rm.Reduced.Tickets[tid]
-		if !ok {
-			return ticketNotFoundErr(tid)
+	err = s.openWrite(ctx, shared, []string{pref}, func(w WriteSession) error {
+		mt, err := requireMaterializedTicket(w, tid)
+		if err != nil {
+			return err
 		}
 		kl := crdt.ASCIILower(key)
 		if existingKey, exists := mt.LabelKeysLower[kl]; exists {
@@ -107,17 +107,19 @@ func (s *Service) LabelSet(ctx context.Context, shared SharedOptions, rawLabel, 
 				return nil
 			}
 		}
-		nowMS := s.clock.NowUTC().UTC().UnixMilli()
-		emitter := newOpEmitter(info, author, nowMS, s.rng)
+		emitter := s.newEmitter(w, author)
 		if _, err := emitter.emitTicketOp(tid, slotWinningParent(mt.LabelSlots[kl], mt.CreateOpID), crdt.OpLabelSet, crdt.Payload{
 			LabelKey:   key,
 			LabelValue: val,
 		}); err != nil {
 			return err
 		}
-		return w.AppendOperations(emitter.ops, emitter.hlc)
+		return emitter.appendTo(w)
 	})
-	return tid, key, val, err
+	if err != nil {
+		return "", "", "", err
+	}
+	return tid, key, val, nil
 }
 
 // LabelRemove removes a label key from a ticket ASCII case-insensitively (NP-CMD-LABEL-002).
@@ -135,26 +137,28 @@ func (s *Service) LabelRemove(ctx context.Context, shared SharedOptions, rawKey,
 		return "", "", err
 	}
 
-	err = s.openWrite(ctx, shared, []string{pref}, func(info WorkspaceInfo, rm ReadModel, _ map[string]ClaimRecord, w WorkspaceWriter) error {
-		mt, ok := rm.Reduced.Tickets[tid]
-		if !ok {
-			return ticketNotFoundErr(tid)
+	err = s.openWrite(ctx, shared, []string{pref}, func(w WriteSession) error {
+		mt, err := requireMaterializedTicket(w, tid)
+		if err != nil {
+			return err
 		}
 		kl := crdt.ASCIILower(key)
 		storedKey, exists := mt.LabelKeysLower[kl]
 		if !exists {
 			return nil // Idempotent no-op.
 		}
-		nowMS := s.clock.NowUTC().UTC().UnixMilli()
-		emitter := newOpEmitter(info, author, nowMS, s.rng)
+		emitter := s.newEmitter(w, author)
 		if _, err := emitter.emitTicketOp(tid, slotWinningParent(mt.LabelSlots[kl], mt.CreateOpID), crdt.OpLabelRemove, crdt.Payload{
 			LabelKey: storedKey,
 		}); err != nil {
 			return err
 		}
-		return w.AppendOperations(emitter.ops, emitter.hlc)
+		return emitter.appendTo(w)
 	})
-	return tid, key, err
+	if err != nil {
+		return "", "", err
+	}
+	return tid, key, nil
 }
 
 // LabelPropagate propagates a parent ticket's label down to descendants (NP-CMD-LABEL-003).
@@ -173,8 +177,19 @@ func (s *Service) LabelPropagate(ctx context.Context, shared SharedOptions, rawK
 	}
 
 	var res LabelPropagateResult
-	err = s.openWrite(ctx, shared, []string{pref}, func(info WorkspaceInfo, rm ReadModel, _ map[string]ClaimRecord, w WorkspaceWriter) error {
-		mt, ok := rm.Reduced.Tickets[tid]
+	err = s.openWrite(ctx, shared, []string{pref}, func(w WriteSession) error {
+		subtree, err := requireSubtree(w, tid)
+		if err != nil {
+			return err
+		}
+		childrenMap := computeStoredChildrenMap(subtree)
+		desc := CollectDescendants(tid, childrenMap)
+
+		reduced, err := reduceScopedTickets(w, append([]string{tid}, desc...), false)
+		if err != nil {
+			return err
+		}
+		mt, ok := reduced.Tickets[tid]
 		if !ok {
 			return ticketNotFoundErr(tid)
 		}
@@ -186,16 +201,13 @@ func (s *Service) LabelPropagate(ctx context.Context, shared SharedOptions, rawK
 		}
 		val := mt.Labels[storedKey]
 
-		childrenMap := ComputeChildrenMap(rm.Reduced.Tickets)
-		desc := CollectDescendants(tid, childrenMap)
 		updated := []string{}
 		skipped := []string{}
 
-		nowMS := s.clock.NowUTC().UTC().UnixMilli()
-		emitter := newOpEmitter(info, author, nowMS, s.rng)
+		emitter := s.newEmitter(w, author)
 
 		for _, dID := range desc {
-			dMT := rm.Reduced.Tickets[dID]
+			dMT := reduced.Tickets[dID]
 			if dKey, dHas := dMT.LabelKeysLower[kl]; dHas && dMT.Labels[dKey] == val {
 				skipped = append(skipped, dID)
 				continue
@@ -209,10 +221,8 @@ func (s *Service) LabelPropagate(ctx context.Context, shared SharedOptions, rawK
 			}
 		}
 
-		if len(emitter.ops) > 0 {
-			if err := w.AppendOperations(emitter.ops, emitter.hlc); err != nil {
-				return err
-			}
+		if err := emitter.appendTo(w); err != nil {
+			return err
 		}
 		res = LabelPropagateResult{
 			Key:        storedKey,
@@ -237,35 +247,20 @@ func (s *Service) LabelList(ctx context.Context, req LabelListRequest) ([]LabelL
 	}
 
 	var out []LabelListGroup
-	err = s.openRead(ctx, req.Shared, nil, func(_ WorkspaceInfo, rm ReadModel, _ WorkspaceReader) error {
-		byKey := make(map[string]map[string]*LabelValueStat)
-		for _, tid := range rm.OrderedIDs {
-			tv := rm.Tickets[tid]
-			if !MatchesHierarchyPresence(tv, rm, ancestors, descendants) {
-				continue
-			}
-			for k, v := range tv.Labels {
-				kl := crdt.ASCIILower(k)
-				vals := byKey[kl]
-				if vals == nil {
-					vals = make(map[string]*LabelValueStat)
-					byKey[kl] = vals
-				}
-				st := vals[v]
-				if st == nil {
-					st = &LabelValueStat{Value: v}
-					vals[v] = st
-				}
-				st.Total++
-				switch tv.State {
-				case crdt.StateOpen:
-					st.Open++
-				case crdt.StateDeferred:
-					st.Deferred++
-				case crdt.StateClosed:
-					st.Closed++
-				}
-			}
+	err = s.openRead(ctx, req.Shared, nil, func(r ReadSession) error {
+		counts, err := r.ListLabels(toPresenceFilter(ancestors), toPresenceFilter(descendants))
+		if err != nil {
+			return err
+		}
+		byKey := make(map[string][]LabelValueStat)
+		for _, sc := range counts {
+			byKey[sc.KeyLower] = append(byKey[sc.KeyLower], LabelValueStat{
+				Value:    sc.Value,
+				Total:    sc.Total,
+				Open:     sc.Open,
+				Deferred: sc.Deferred,
+				Closed:   sc.Closed,
+			})
 		}
 
 		keys := make([]string, 0, len(byKey))
@@ -276,11 +271,7 @@ func (s *Service) LabelList(ctx context.Context, req LabelListRequest) ([]LabelL
 
 		out = make([]LabelListGroup, 0, len(keys))
 		for _, k := range keys {
-			valsMap := byKey[k]
-			vals := make([]LabelValueStat, 0, len(valsMap))
-			for _, st := range valsMap {
-				vals = append(vals, *st)
-			}
+			vals := byKey[k]
 			slices.SortFunc(vals, func(a, b LabelValueStat) int {
 				if c := cmp.Compare(b.Total, a.Total); c != 0 {
 					return c
@@ -309,33 +300,20 @@ func (s *Service) CommentAdd(ctx context.Context, shared SharedOptions, rawTicke
 	}
 
 	var res CommentAddResult
-	err = s.openWrite(ctx, shared, []string{pref}, func(info WorkspaceInfo, rm ReadModel, _ map[string]ClaimRecord, w WorkspaceWriter) error {
-		mt, ok := rm.Reduced.Tickets[tid]
-		if !ok {
-			return ticketNotFoundErr(tid)
-		}
-		existingCIDs := make(map[string]bool, len(mt.Comments))
-		for _, c := range mt.Comments {
-			existingCIDs[c.CommentID] = true
-		}
-		cid, err := GenerateCommentID(tid, existingCIDs, s.rng)
+	err = s.openWrite(ctx, shared, []string{pref}, func(w WriteSession) error {
+		mt, observedSlotOps, err := requireTicketForComment(w, tid)
 		if err != nil {
 			return err
 		}
-
-		nowMS := s.clock.NowUTC().UTC().UnixMilli()
-		emitter := newOpEmitter(info, author, nowMS, s.rng)
-		if _, err := emitter.emitTicketOp(tid, &mt.CreateOpID, crdt.OpCommentAdd, crdt.Payload{
-			CommentID:       cid,
-			CommentBody:     body,
-			ObservedSlotOps: observedSlotOpsForComment(tid, mt, rm.Reduced),
-		}); err != nil {
+		emitter := s.newEmitter(w, author)
+		cid, err := emitter.emitComment(mt, body, observedSlotOps)
+		if err != nil {
 			return err
 		}
-		if err := w.AppendOperations(emitter.ops, emitter.hlc); err != nil {
+		if err := emitter.appendTo(w); err != nil {
 			return err
 		}
-		res = CommentAddResult{CommentID: cid, CreatedAtMS: nowMS}
+		res = CommentAddResult{CommentID: cid, CreatedAtMS: emitter.nowMS}
 		return nil
 	})
 	return res, err
@@ -349,18 +327,36 @@ func (s *Service) CommentShow(ctx context.Context, shared SharedOptions, rawComm
 	}
 
 	var res CommentMatch
-	err = s.openRead(ctx, shared, []string{pref}, func(_ WorkspaceInfo, rm ReadModel, _ WorkspaceReader) error {
-		tv, ok := rm.Tickets[tid]
-		if !ok {
+	err = s.openRead(ctx, shared, []string{pref}, func(r ReadSession) error {
+		c, found, err := r.GetComment(cid)
+		if err != nil {
+			return err
+		}
+		if !found || c.TicketID != tid {
 			return commentNotFoundErr(cid)
 		}
-		for _, c := range tv.Comments {
-			if c.CommentID == cid {
-				res = CommentMatch{TicketID: tid, Comment: c}
-				return nil
-			}
+		tickets, err := r.GetTickets([]string{tid})
+		if err != nil {
+			return err
 		}
-		return commentNotFoundErr(cid)
+		if _, ok := tickets[tid]; !ok {
+			return commentNotFoundErr(cid)
+		}
+		divs := slices.Clone(c.PossiblyDivergedSlots)
+		if divs == nil {
+			divs = []string{}
+		}
+		res = CommentMatch{
+			TicketID: tid,
+			Comment: CommentView{
+				CommentID:             c.CommentID,
+				Author:                c.Author,
+				Body:                  c.Body,
+				CreatedAtMS:           int64(c.CreatedAtMS), // #nosec G115 -- validated <= MaxSafeUint
+				PossiblyDivergedSlots: divs,
+			},
+		}
+		return nil
 	})
 	return res, err
 }
@@ -425,74 +421,142 @@ func (s *Service) CommentSearch(ctx context.Context, req CommentSearchRequest) (
 	}
 
 	var matches []CommentMatch
-	err = s.openRead(ctx, req.Shared, idPrefixes, func(_ WorkspaceInfo, rm ReadModel, r WorkspaceReader) error {
-		if err := compiled.ValidateAgainstReadModel(rm); err != nil {
+	err = s.openRead(ctx, req.Shared, idPrefixes, func(r ReadSession) error {
+		if err := compiled.ValidateParentExists(r); err != nil {
 			return err
 		}
-		if ticketFilter != "" && rm.Tickets[ticketFilter] == nil {
-			return ticketNotFoundErr(ticketFilter)
-		}
-		var treeSet map[string]bool
-		if treeFilter != "" {
-			if rm.Tickets[treeFilter] == nil {
-				return ticketNotFoundErr(treeFilter)
+
+		var scopedSet map[string]bool
+		hasScope := false
+		intersectScope := func(next map[string]bool) {
+			if !hasScope {
+				scopedSet = next
+				hasScope = true
+				return
 			}
-			childrenMap := ComputeChildrenMap(rm.Reduced.Tickets)
-			desc := CollectDescendants(treeFilter, childrenMap)
-			treeSet = make(map[string]bool, 1+len(desc))
-			treeSet[treeFilter] = true
-			for _, id := range desc {
-				treeSet[id] = true
-			}
-		}
-		var relSet map[string]bool
-		if relFilter != "" {
-			rtv := rm.Tickets[relFilter]
-			if rtv == nil {
-				return ticketNotFoundErr(relFilter)
-			}
-			relSet = make(map[string]bool, len(rtv.RelatedTo))
-			for _, id := range rtv.RelatedTo {
-				relSet[id] = true
+			for id := range scopedSet {
+				if !next[id] {
+					delete(scopedSet, id)
+				}
 			}
 		}
 
-		matchedCIDs, err := r.SearchComments(req.Query)
+		if ticketFilter != "" {
+			got, err := r.GetTickets([]string{ticketFilter})
+			if err != nil {
+				return err
+			}
+			if _, ok := got[ticketFilter]; !ok {
+				return ticketNotFoundErr(ticketFilter)
+			}
+			intersectScope(map[string]bool{ticketFilter: true})
+		}
+		if treeFilter != "" {
+			subtree, err := r.LoadSubtrees([]string{treeFilter}, 0)
+			if err != nil {
+				return err
+			}
+			if _, ok := subtree[treeFilter]; !ok {
+				return ticketNotFoundErr(treeFilter)
+			}
+			treeSet := make(map[string]bool, len(subtree))
+			for id := range subtree {
+				treeSet[id] = true
+			}
+			intersectScope(treeSet)
+		}
+		if relFilter != "" {
+			got, err := r.GetTickets([]string{relFilter})
+			if err != nil {
+				return err
+			}
+			if _, ok := got[relFilter]; !ok {
+				return ticketNotFoundErr(relFilter)
+			}
+			rels, err := r.LoadRelationships([]string{relFilter})
+			if err != nil {
+				return err
+			}
+			relSet := make(map[string]bool, len(rels[relFilter].RelatedTo))
+			for _, id := range rels[relFilter].RelatedTo {
+				relSet[id] = true
+			}
+			intersectScope(relSet)
+		}
+
+		tq, possible := narrowReadyTicketQuery(compiled.ToTicketQuery(), req.Ready, req.NotReady)
+		if !possible {
+			return nil
+		}
+
+		cq := CommentQuery{
+			SearchQuery:  req.Query,
+			TicketFilter: tq,
+		}
+		if authorLower != "" {
+			cq.CommentAuthorLower = new(authorLower)
+		}
+		if hasScope {
+			scopedIDs := sortedKeys(scopedSet)
+			if len(scopedIDs) == 0 {
+				return nil
+			}
+			cq.TicketIDs = scopedIDs
+		}
+
+		storedComments, err := r.SearchComments(cq)
 		if err != nil {
 			return err
 		}
-		matchedSet := make(map[string]bool, len(matchedCIDs))
-		for _, id := range matchedCIDs {
-			matchedSet[id] = true
+		if len(storedComments) == 0 {
+			return nil
 		}
 
-		qFold := strings.ToLower(req.Query)
-		for _, tid := range rm.OrderedIDs {
-			tv := rm.Tickets[tid]
-			if ticketFilter != "" && tid != ticketFilter {
-				continue
+		var ownerViews map[string]*TicketView
+		if req.Ready || req.NotReady {
+			ownerIDSet := make(map[string]bool, len(storedComments))
+			for _, c := range storedComments {
+				ownerIDSet[c.TicketID] = true
 			}
-			if treeSet != nil && !treeSet[tid] {
-				continue
+			ownersMap, err := r.GetTickets(sortedKeys(ownerIDSet))
+			if err != nil {
+				return err
 			}
-			if relSet != nil && !relSet[tid] {
-				continue
+			ownerSlice := make([]StoredTicket, 0, len(ownersMap))
+			for _, st := range ownersMap {
+				ownerSlice = append(ownerSlice, st)
 			}
-			if !compiled.Matches(tv, rm) {
-				continue
+			ownerViews, err = hydrateTicketViews(r, ownerSlice, hydrateOptions{
+				includeClaims:    true,
+				includeReadiness: true,
+			})
+			if err != nil {
+				return err
 			}
-			for _, c := range tv.Comments {
-				if authorLower != "" && crdt.ASCIILower(c.Author) != authorLower {
+		}
+
+		for _, c := range storedComments {
+			if ownerViews != nil {
+				tv := ownerViews[c.TicketID]
+				if tv == nil || !compiled.MatchesReady(tv) {
 					continue
 				}
-				if matchedSet[c.CommentID] || strings.Contains(strings.ToLower(c.Body), qFold) || strings.Contains(strings.ToLower(c.Author), qFold) {
-					matches = append(matches, CommentMatch{
-						TicketID:      tid,
-						Comment:       c,
-						MatchedAuthor: strings.Contains(strings.ToLower(c.Author), qFold),
-					})
-				}
 			}
+			divs := slices.Clone(c.PossiblyDivergedSlots)
+			if divs == nil {
+				divs = []string{}
+			}
+			matches = append(matches, CommentMatch{
+				TicketID: c.TicketID,
+				Comment: CommentView{
+					CommentID:             c.CommentID,
+					Author:                c.Author,
+					Body:                  c.Body,
+					CreatedAtMS:           int64(c.CreatedAtMS), // #nosec G115 -- validated <= MaxSafeUint
+					PossiblyDivergedSlots: divs,
+				},
+				MatchedAuthor: matchesUnicode61Query(req.Query, c.Author),
+			})
 		}
 		slices.SortFunc(matches, func(a, b CommentMatch) int {
 			if c := cmp.Compare(a.Comment.CreatedAtMS, b.Comment.CreatedAtMS); c != 0 {

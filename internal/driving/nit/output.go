@@ -70,7 +70,7 @@ func formatErrorJSON(ce *core.Error) []byte {
 func marshalJSONLine(v any) ([]byte, error) {
 	b, err := json.Marshal(v)
 	if err != nil {
-		return nil, core.TranslateStorageError(&core.StorageError{Kind: core.StorageIOError, Message: "marshal JSON response", Cause: err})
+		return nil, core.NewIOError("marshal JSON response", err)
 	}
 	return append(b, '\n'), nil
 }

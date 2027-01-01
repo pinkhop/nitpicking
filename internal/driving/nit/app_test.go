@@ -2,8 +2,10 @@ package nit_test
 
 import (
 	"bytes"
+	"context"
 	"crypto/rand"
 	"encoding/json/v2"
+	"errors"
 	"io"
 	"strings"
 	"testing"
@@ -50,7 +52,7 @@ func TestNit_BareInvocation_PrintsMarkdownOrientation(t *testing.T) {
 
 	// Given
 	mem := memory.NewStore()
-	svc := core.NewService(mem, mem, fixedClock{time.Now()}, cryptoRNG{})
+	svc := core.NewService(mem, mem, mem, mem, mem, fixedClock{time.Now()}, cryptoRNG{})
 
 	// When
 	code, out, errOut := runNit(t, svc, "", false)
@@ -79,7 +81,7 @@ func TestNit_TicketCreateAndShow_JSONFloorContract(t *testing.T) {
 	// Given
 	mem := memory.NewStore()
 	mem.SeedDir("/repo")
-	svc := core.NewService(mem, mem, fixedClock{time.Date(2026, 12, 10, 9, 0, 0, 0, time.UTC)}, cryptoRNG{})
+	svc := core.NewService(mem, mem, mem, mem, mem, fixedClock{time.Date(2026, 12, 10, 9, 0, 0, 0, time.UTC)}, cryptoRNG{})
 	if _, err := svc.WorkspaceInit(t.Context(), core.SharedOptions{Mode: core.ModeNitpicking, CWD: "/repo"}, "APP"); err != nil {
 		t.Fatalf("init: %v", err)
 	}
@@ -125,7 +127,7 @@ func TestNit_TTYStdin_FailsWithHint(t *testing.T) {
 	// Given
 	mem := memory.NewStore()
 	mem.SeedDir("/repo")
-	svc := core.NewService(mem, mem, fixedClock{time.Now()}, cryptoRNG{})
+	svc := core.NewService(mem, mem, mem, mem, mem, fixedClock{time.Now()}, cryptoRNG{})
 	if _, err := svc.WorkspaceInit(t.Context(), core.SharedOptions{Mode: core.ModeNitpicking, CWD: "/repo"}, "APP"); err != nil {
 		t.Fatalf("init: %v", err)
 	}
@@ -152,7 +154,7 @@ func TestNit_ExcludedCommandAndFixAllowlist(t *testing.T) {
 	// Given
 	mem := memory.NewStore()
 	mem.SeedDir("/repo")
-	svc := core.NewService(mem, mem, fixedClock{time.Now()}, cryptoRNG{})
+	svc := core.NewService(mem, mem, mem, mem, mem, fixedClock{time.Now()}, cryptoRNG{})
 	if _, err := svc.WorkspaceInit(t.Context(), core.SharedOptions{Mode: core.ModeNitpicking, CWD: "/repo"}, "APP"); err != nil {
 		t.Fatalf("init: %v", err)
 	}
@@ -180,7 +182,7 @@ func TestNit_HelpAndGroupHelp_OmitNitpicking(t *testing.T) {
 
 	// Given
 	mem := memory.NewStore()
-	svc := core.NewService(mem, mem, fixedClock{time.Now()}, cryptoRNG{})
+	svc := core.NewService(mem, mem, mem, mem, mem, fixedClock{time.Now()}, cryptoRNG{})
 
 	invocations := [][]string{
 		{"--help"},
@@ -254,7 +256,7 @@ func TestNit_DoctorAndStorageErrors_OmitNitpicking(t *testing.T) {
 	// Given: workspace with closable_parent, closable_blocker, and drifted search_index
 	mem := memory.NewStore()
 	mem.SeedDir("/repo")
-	svc := core.NewService(mem, mem, fixedClock{time.Date(2026, 12, 10, 9, 0, 0, 0, time.UTC)}, cryptoRNG{})
+	svc := core.NewService(mem, mem, mem, mem, mem, fixedClock{time.Date(2026, 12, 10, 9, 0, 0, 0, time.UTC)}, cryptoRNG{})
 	sh := core.SharedOptions{Mode: core.ModeNitpicking, Author: "alice", CWD: "/repo"}
 	wsInfo, err := svc.WorkspaceInit(t.Context(), sh, "APP")
 	if err != nil {
@@ -307,10 +309,11 @@ func TestNit_DoctorAndStorageErrors_OmitNitpicking(t *testing.T) {
 		t.Fatalf("expected search_index, closable_parent, and closable_blocker findings in: %s", out)
 	}
 
-	// When: workspace fails with corrupt, tampered, and incompatible storage errors
+	// When: workspace fails with corrupt, tampered, upgrade-required, and incompatible storage errors
 	for _, kind := range []core.StorageFailureKind{
 		core.StorageWorkspaceCorrupt,
 		core.StorageWorkspaceTampered,
+		core.StorageWorkspaceUpgradeRequired,
 		core.StorageWorkspaceIncompatible,
 	} {
 		mem.MarkCorrupt(wsInfo.Path, &core.StorageError{Kind: kind, Message: "simulated failure"})
@@ -318,8 +321,83 @@ func TestNit_DoctorAndStorageErrors_OmitNitpicking(t *testing.T) {
 		if eCode != 1 || eOut != "" {
 			t.Fatalf("kind %v: expected exit 1 and empty stdout, got code=%d stdout=%q", kind, eCode, eOut)
 		}
-		if strings.Contains(strings.ToLower(eErr), "nitpicking") {
+		lowerErr := strings.ToLower(eErr)
+		if strings.Contains(lowerErr, "nitpicking") {
 			t.Fatalf("kind %v: nit storage error must not mention nitpicking: %s", kind, eErr)
 		}
+		if strings.Contains(lowerErr, "workspace upgrade") {
+			t.Fatalf("kind %v: nit storage error must not mention workspace upgrade: %s", kind, eErr)
+		}
+	}
+}
+
+func TestNit_SchemaV1Workspace_RejectsUpgradeCommandAndPreservesIsolation(t *testing.T) {
+	t.Parallel()
+
+	// Given: a Schema v1 workspace.
+	mem := memory.NewStore()
+	mem.SeedDir("/repo")
+	svc := core.NewService(mem, mem, mem, mem, mem, fixedClock{time.Date(2026, 12, 10, 9, 0, 0, 0, time.UTC)}, cryptoRNG{})
+	wsInfo, err := svc.WorkspaceInit(t.Context(), core.SharedOptions{Mode: core.ModeNitpicking, Author: "alice", CWD: "/repo"}, "APP")
+	if err != nil {
+		t.Fatalf("given init: %v", err)
+	}
+	mem.SetSchemaVersion(wsInfo.Path, 1)
+
+	// When: invoke nit workspace upgrade, nit workspace info, and nit workspace doctor.
+	upgCode, upgOut, upgErr := runNit(t, svc, "", false, "workspace", "upgrade")
+	infoCode, infoOut, infoErr := runNit(t, svc, "", false, "workspace", "info")
+	docCode, docOut, docErr := runNit(t, svc, "", false, "workspace", "doctor")
+
+	// Then: upgrade is absent (exit 2), info fails exit 1 workspace_upgrade_required (retryable:false),
+	// doctor exits 0 with non-fixable workspace_integrity, and none mention nitpicking or workspace upgrade.
+	if upgCode != 2 || upgOut != "" {
+		t.Fatalf("expected exit 2 for disallowed nit workspace upgrade, got code=%d out=%q err=%q", upgCode, upgOut, upgErr)
+	}
+	if infoCode != 1 || infoOut != "" || !strings.Contains(infoErr, `"reason":"workspace_upgrade_required"`) || !strings.Contains(infoErr, `"retryable":false`) {
+		t.Fatalf("expected exit 1 workspace_upgrade_required retryable:false, got code=%d out=%q err=%q", infoCode, infoOut, infoErr)
+	}
+	if docCode != 0 || docErr != "" || !strings.Contains(docOut, `"healthy":false`) || !strings.Contains(docOut, `"check_id":"workspace_integrity"`) || !strings.Contains(docOut, `"fixable":false`) {
+		t.Fatalf("expected exit 0 unhealthy workspace_integrity doctor report, got code=%d out=%q err=%q", docCode, docOut, docErr)
+	}
+	for name, payload := range map[string]string{"upgrade_err": upgErr, "info_err": infoErr, "doctor_out": docOut} {
+		lower := strings.ToLower(payload)
+		if strings.Contains(lower, "nitpicking") || strings.Contains(lower, "workspace upgrade") {
+			t.Fatalf("%s leaked forbidden NP-NIT-011 wording: %s", name, payload)
+		}
+	}
+}
+
+// brokenReader is a workspace reader that reports an error of no known type.
+type brokenReader struct{}
+
+func (brokenReader) OpenRead(context.Context, core.DiscoveryOptions, func(core.ReadSession) error) error {
+	return errors.New("disk on fire")
+}
+
+func TestNit_UnrecognizedStorageError_ExitsAsStorageError(t *testing.T) {
+	t.Parallel()
+
+	// Given
+	mem := memory.NewStore()
+	svc := core.NewService(mem, mem, brokenReader{}, mem, mem, fixedClock{time.Now()}, cryptoRNG{})
+
+	// When
+	code, out, errOut := runNit(t, svc, "", false, "workspace", "info")
+
+	// Then
+	if code != 1 || out != "" {
+		t.Fatalf("expected exit 1 and empty stdout, got code=%d stdout=%q stderr=%q", code, out, errOut)
+	}
+	var envelope struct {
+		Category string `json:"category"`
+		Reason   string `json:"reason"`
+		Detail   string `json:"detail"`
+	}
+	if err := json.Unmarshal([]byte(errOut), &envelope); err != nil {
+		t.Fatalf("expected a JSON error envelope, got %q: %v", errOut, err)
+	}
+	if envelope.Category != "storage_error" || envelope.Reason != "io_error" || !strings.Contains(envelope.Detail, "disk on fire") {
+		t.Fatalf("unexpected error envelope: %+v", envelope)
 	}
 }

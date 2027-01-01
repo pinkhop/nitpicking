@@ -132,43 +132,162 @@ func (f CompiledTicketFilter) IDPrefixes() []string {
 	return []string{f.parentPrefix}
 }
 
-// ValidateAgainstReadModel checks read-model-dependent preconditions such as
-// verifying that an explicitly supplied --parent ticket exists and is not deleted.
-func (f CompiledTicketFilter) ValidateAgainstReadModel(rm ReadModel) error {
-	if f.parentID != "" && rm.Tickets[f.parentID] == nil {
+// ValidateParentExists checks that any explicitly supplied --parent ticket exists in storage.
+func (f CompiledTicketFilter) ValidateParentExists(r ReadSession) error {
+	if f.parentID == "" {
+		return nil
+	}
+	got, err := r.GetTickets([]string{f.parentID})
+	if err != nil {
+		return err
+	}
+	if _, ok := got[f.parentID]; !ok {
 		return ticketNotFoundErr(f.parentID)
 	}
 	return nil
 }
 
-// Matches reports whether tv satisfies all compiled filter dimensions under AND semantics.
-func (f CompiledTicketFilter) Matches(tv *TicketView, rm ReadModel) bool {
-	if len(f.states) > 0 && !f.states[tv.State] {
-		return false
+func toPresenceFilter(p HierarchyPresence) PresenceFilter {
+	switch p {
+	case HierarchyPresenceNone:
+		return PresenceNone
+	case HierarchyPresenceSome:
+		return PresenceSome
+	case HierarchyPresenceUnset:
+		return PresenceAny
+	default:
+		return PresenceAny
 	}
-	if len(f.priorities) > 0 && !f.priorities[tv.Priority] {
-		return false
+}
+
+// ToTicketQuery converts all structural filter dimensions into a storage TicketQuery
+// (excluding core-owned readiness predicates --ready / --not-ready).
+func (f CompiledTicketFilter) ToTicketQuery() TicketQuery {
+	var q TicketQuery
+	if len(f.states) > 0 {
+		for _, st := range []crdt.State{crdt.StateOpen, crdt.StateDeferred, crdt.StateClosed} {
+			if f.states[st] {
+				q.States = append(q.States, st)
+			}
+		}
 	}
-	if f.parentID != "" && (tv.Parent == nil || *tv.Parent != f.parentID) {
-		return false
+	if len(f.priorities) > 0 {
+		for _, p := range []crdt.Priority{crdt.PriorityP0, crdt.PriorityP1, crdt.PriorityP2, crdt.PriorityP3, crdt.PriorityP4} {
+			if f.priorities[p] {
+				q.Priorities = append(q.Priorities, p)
+			}
+		}
 	}
-	if !MatchesHierarchyPresence(tv, rm, f.ancestors, f.descendants) {
-		return false
+	if len(f.labels) > 0 {
+		q.Labels = make([]LabelPredicate, len(f.labels))
+		for i, lf := range f.labels {
+			lp := LabelPredicate{KeyLower: lf.KeyLower}
+			if !lf.Wildcard {
+				lp.Value = new(lf.Value)
+			}
+			q.Labels[i] = lp
+		}
 	}
-	if f.claimed && !tv.Claimed {
-		return false
+	if f.parentID != "" {
+		q.ParentID = new(f.parentID)
 	}
-	if f.unclaimed && tv.Claimed {
-		return false
+	q.Ancestors = toPresenceFilter(f.ancestors)
+	q.Descendants = toPresenceFilter(f.descendants)
+	if f.claimed {
+		q.Claimed = new(true)
+	} else if f.unclaimed {
+		q.Claimed = new(false)
 	}
+	if f.createdByLower != "" {
+		q.CreatedByLower = new(f.createdByLower)
+	}
+	return q
+}
+
+// MatchesReady reports whether tv satisfies any --ready or --not-ready filter.
+func (f CompiledTicketFilter) MatchesReady(tv *TicketView) bool {
 	if f.ready && !tv.Ready {
 		return false
 	}
 	if f.notReady && tv.Ready {
 		return false
 	}
-	if f.createdByLower != "" && crdt.ASCIILower(tv.Author) != f.createdByLower {
-		return false
+	return true
+}
+
+// MatchesTicket evaluates all compiled filter dimensions against one StoredTicket
+// using strictly bounded ReadSession queries (used by claim acquire guardrails).
+func (f CompiledTicketFilter) MatchesTicket(r ReadSession, st StoredTicket) (bool, error) {
+	if len(f.states) > 0 && !f.states[st.State] {
+		return false, nil
 	}
-	return matchesLabelFilters(tv, f.labels)
+	if len(f.priorities) > 0 && !f.priorities[st.Priority] {
+		return false, nil
+	}
+	if f.parentID != "" && (st.Parent == nil || *st.Parent != f.parentID) {
+		return false, nil
+	}
+	if f.createdByLower != "" && crdt.ASCIILower(st.Author) != f.createdByLower {
+		return false, nil
+	}
+
+	switch f.ancestors {
+	case HierarchyPresenceUnset:
+	case HierarchyPresenceNone:
+		if st.Parent != nil {
+			return false, nil
+		}
+	case HierarchyPresenceSome:
+		if st.Parent == nil {
+			return false, nil
+		}
+		pGot, err := r.GetTickets([]string{*st.Parent})
+		if err != nil {
+			return false, err
+		}
+		if _, ok := pGot[*st.Parent]; !ok {
+			return false, nil
+		}
+	}
+
+	needLabels := len(f.labels) > 0
+	needChildren := f.descendants != HierarchyPresenceUnset
+	needClaims := f.claimed || f.unclaimed
+	needReadiness := f.ready || f.notReady
+	if !needLabels && !needChildren && !needClaims && !needReadiness {
+		return true, nil
+	}
+
+	views, err := hydrateTicketViews(r, []StoredTicket{st}, hydrateOptions{
+		includeLabels:    needLabels,
+		includeChildren:  needChildren,
+		includeClaims:    needClaims,
+		includeReadiness: needReadiness,
+	})
+	if err != nil {
+		return false, err
+	}
+	tv := views[st.TicketID]
+
+	switch f.descendants {
+	case HierarchyPresenceUnset:
+	case HierarchyPresenceNone:
+		if tv.ChildCount > 0 {
+			return false, nil
+		}
+	case HierarchyPresenceSome:
+		if tv.ChildCount == 0 {
+			return false, nil
+		}
+	}
+	if f.claimed && !tv.Claimed {
+		return false, nil
+	}
+	if f.unclaimed && tv.Claimed {
+		return false, nil
+	}
+	if !f.MatchesReady(tv) {
+		return false, nil
+	}
+	return matchesLabelFilters(tv, f.labels), nil
 }

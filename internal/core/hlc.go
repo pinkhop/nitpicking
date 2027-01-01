@@ -6,13 +6,23 @@ import (
 	"github.com/pinkhop/nitpicking/internal/crdt"
 )
 
-// AdvanceLocal advances the workspace HLC for a local write operation (NP-WRITES-001, 37_IMPLEMENTATION_APPROACHES).
-func AdvanceLocal(cur crdt.HLC, nowMS int64) (crdt.HLC, error) {
+// validateWallClock returns a local clock reading as an unsigned timestamp. It rejects a
+// reading that cannot be stored as one (NP-TYPES-005).
+func validateWallClock(nowMS int64) (uint64, error) {
 	if nowMS < 0 || nowMS > MaxSupportedTimestampMS {
-		return crdt.HLC{}, TranslateStorageError(&StorageError{
+		return 0, TranslateStorageError(&StorageError{
 			Kind:    StorageIOError,
 			Message: fmt.Sprintf("local wall clock %d ms is outside supported range 0..%d", nowMS, MaxSupportedTimestampMS),
 		})
+	}
+	return uint64(nowMS), nil
+}
+
+// AdvanceLocal advances the workspace HLC for a local write operation (NP-WRITES-001, 37_IMPLEMENTATION_APPROACHES).
+func AdvanceLocal(cur crdt.HLC, nowMS int64) (crdt.HLC, error) {
+	nowU, err := validateWallClock(nowMS)
+	if err != nil {
+		return crdt.HLC{}, err
 	}
 	if cur.PhysicalMS > uint64(MaxSupportedTimestampMS) {
 		return crdt.HLC{}, TranslateStorageError(&StorageError{
@@ -20,7 +30,6 @@ func AdvanceLocal(cur crdt.HLC, nowMS int64) (crdt.HLC, error) {
 			Message: fmt.Sprintf("workspace HLC physical_ms %d exceeds supported ceiling %d", cur.PhysicalMS, MaxSupportedTimestampMS),
 		})
 	}
-	nowU := uint64(nowMS)
 	if nowU > cur.PhysicalMS {
 		return crdt.HLC{PhysicalMS: nowU, LogicalCounter: 0}, nil
 	}

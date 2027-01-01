@@ -99,15 +99,20 @@ func GenerateOpID(rng ForGeneratingRandomness) (string, error) {
 	return "op-" + hex.EncodeToString(raw[:]), nil
 }
 
-// GenerateTicketID generates a random canonical TicketID not colliding with existingAllIDs.
-func GenerateTicketID(prefix string, existingAllIDs map[string]bool, rng ForGeneratingRandomness) (string, error) {
+// GenerateScopedTicketID generates a random canonical TicketID verified unused in
+// both active tickets and historical operations via HasTicketIDInHistory (NP-RANDOMNESS-003).
+func GenerateScopedTicketID(prefix string, r ReadSession, rng ForGeneratingRandomness) (string, error) {
 	for range 64 {
 		suffix, err := randomCrockford6(rng)
 		if err != nil {
 			return "", err
 		}
 		id := prefix + "-" + suffix
-		if !existingAllIDs[id] {
+		used, err := r.HasTicketIDInHistory(id)
+		if err != nil {
+			return "", err
+		}
+		if !used {
 			return id, nil
 		}
 	}

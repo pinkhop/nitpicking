@@ -9,16 +9,10 @@ import (
 
 // DiscoveryOptions configures workspace discovery per NP-FLAGS-003..006.
 type DiscoveryOptions struct {
-	ExplicitWorkspace string // --workspace / NP_WORKSPACE
-	ExplicitPrefix    string // --prefix / NP_PREFIX
-	InferredPrefix    string // From supplied ticket/comment IDs
+	ExplicitWorkspace string   // --workspace / NP_WORKSPACE
+	ExplicitPrefix    string   // --prefix / NP_PREFIX
+	IDPrefixes        []string // Supplied ticket/comment ID prefixes checked per NP-FLAGS-004..005 & NP-ERRORS-004
 	CWD               string
-}
-
-// WorkspaceLocation identifies a resolved .np/ directory.
-type WorkspaceLocation struct {
-	Path   string // Canonical absolute path to .np/
-	Prefix string
 }
 
 // WorkspaceInfo holds local workspace metadata.
@@ -44,12 +38,213 @@ type IntegrityTableFailure struct {
 	FailingBuckets int
 }
 
-// IntegrityReport is returned by InspectIntegrity for workspace doctor.
+// MaterializedTableDrift describes a materialized table that passes verification but
+// differs from the reduction of the verified operations.
+type MaterializedTableDrift struct {
+	TableName   string
+	MissingRows int      // Required by the operations but not stored.
+	ExtraRows   int      // Stored but not required by the operations.
+	ChangedRows int      // Stored with other values than the operations require.
+	TicketIDs   []string // Tickets that the differing rows belong to, sorted ascending.
+}
+
+// StateTallyDrift describes a state whose counts in the verified workspace_tallies table
+// differ from the tickets and comments that the verified tables hold.
+type StateTallyDrift struct {
+	State  string
+	Stored *StateTally // Nil if the state has no stored row.
+	Actual *StateTally // Nil if State is not a ticket state, so no row should exist.
+}
+
+// IntegrityReport is returned by InspectWorkspace for workspace doctor.
 type IntegrityReport struct {
-	OpenError      *StorageError
-	MetadataFailed bool
-	TableFailures  []IntegrityTableFailure
-	FTSDrifted     bool
+	WorkspacePath      string
+	OpenError          *StorageError
+	WorkspaceMissing   bool // OpenError is set because there is no workspace.
+	MetadataFailed     bool
+	TableFailures      []IntegrityTableFailure
+	MaterializedDrift  []MaterializedTableDrift // Sorted by table name.
+	TallyDrift         []StateTallyDrift        // Open, deferred, closed, then unknown states by name.
+	SearchIndexDrifted bool                     // A search index is missing, damaged, or out of date.
+}
+
+// WorkspaceUpgradePlan summarizes a read-only pre-flight schema upgrade inspection.
+type WorkspaceUpgradePlan struct {
+	WorkspacePath  string
+	Prefix         string
+	FromVersion    int
+	ToVersion      int
+	OperationCount int
+	ActiveClaims   int
+	AlreadyCurrent bool
+}
+
+// WorkspaceUpgradeResult reports the outcome of a workspace schema upgrade.
+type WorkspaceUpgradeResult struct {
+	Info           WorkspaceInfo
+	FromVersion    int
+	ToVersion      int
+	OperationCount int
+	BrokenClaims   int
+	AlreadyCurrent bool
+}
+
+// StoredTicket is a materialized, non-deleted ticket record from workspace storage.
+type StoredTicket struct {
+	TicketID           string
+	Title              string
+	Description        string
+	AcceptanceCriteria string
+	Priority           crdt.Priority
+	State              crdt.State
+	Author             string
+	Parent             *string
+	CreatedAtMS        uint64
+}
+
+// StoredComment is a materialized comment belonging to a non-deleted ticket.
+type StoredComment struct {
+	CommentID             string
+	TicketID              string
+	Ord                   int
+	Author                string
+	Body                  string
+	CreatedAtMS           uint64
+	PossiblyDivergedSlots []string
+}
+
+// TicketRelationships holds sorted incident relationship peer IDs for one ticket.
+type TicketRelationships struct {
+	BlockedBy []string
+	Blocks    []string
+	RelatedTo []string
+}
+
+// ActiveGraph holds all non-deleted tickets and active relationships in a workspace.
+type ActiveGraph struct {
+	Tickets   map[string]StoredTicket
+	BlockedBy [][2]string
+	Related   [][2]string
+}
+
+// StateTally holds non-deleted ticket and comment counts for one lifecycle state.
+type StateTally struct {
+	Tickets  int
+	Comments int
+}
+
+// WorkspaceTallies holds non-deleted ticket and comment counts keyed by lifecycle state.
+type WorkspaceTallies struct {
+	ByState map[crdt.State]StateTally
+}
+
+// StoredLabelCount holds aggregate label usage counts for one lowercase key and value.
+type StoredLabelCount struct {
+	KeyLower string
+	Value    string
+	Total    int
+	Open     int
+	Deferred int
+	Closed   int
+}
+
+// PresenceFilter filters tickets by structural ancestor or descendant presence.
+type PresenceFilter int
+
+const (
+	// PresenceAny imposes no presence restriction.
+	PresenceAny PresenceFilter = iota
+	// PresenceNone matches tickets with zero ancestors or zero descendants.
+	PresenceNone
+	// PresenceSome matches tickets with one or more ancestors or descendants.
+	PresenceSome
+)
+
+// LabelPredicate matches one ticket label by lowercase key and optional exact value.
+type LabelPredicate struct {
+	KeyLower string
+	Value    *string // nil matches any value for KeyLower (key:*)
+}
+
+// TicketQuery specifies structural and full-text predicates over non-deleted tickets.
+type TicketQuery struct {
+	States          []crdt.State
+	Priorities      []crdt.Priority
+	Labels          []LabelPredicate
+	ParentID        *string
+	Ancestors       PresenceFilter
+	Descendants     PresenceFilter
+	Claimed         *bool
+	CreatedByLower  *string
+	SearchQuery     *string
+	IncludeComments bool
+}
+
+// CommentQuery specifies full-text and structural predicates over comments of non-deleted tickets.
+type CommentQuery struct {
+	SearchQuery        string
+	TicketIDs          []string // nil means unfiltered; non-nil empty matches no comments
+	CommentAuthorLower *string
+	TicketFilter       TicketQuery
+}
+
+// ReadSession provides consistent, selective read access inside one workspace snapshot.
+type ReadSession interface {
+	Metadata() WorkspaceInfo
+	GetTickets(ticketIDs []string) (map[string]StoredTicket, error)
+	HasTicketIDInHistory(ticketID string) (bool, error)
+	QueryTickets(q TicketQuery) ([]StoredTicket, error)
+	LoadAncestors(ticketIDs []string) (map[string]StoredTicket, error)
+	LoadSubtrees(rootIDs []string, maxDepth int) (map[string]StoredTicket, error)
+	LoadRelationships(ticketIDs []string) (map[string]TicketRelationships, error)
+	LoadActiveGraph() (ActiveGraph, error)
+	LoadLabels(ticketIDs []string) (map[string]map[string]string, error)
+	ListLabels(ancestors, descendants PresenceFilter) ([]StoredLabelCount, error)
+	GetComment(commentID string) (StoredComment, bool, error)
+	LoadComments(ticketIDs []string) (map[string][]StoredComment, error)
+	SearchComments(q CommentQuery) ([]StoredComment, error)
+	GetClaim(ticketID string) (ClaimRecord, bool, error)
+	LoadClaims(ticketIDs []string) (map[string]ClaimRecord, error)
+	ListClaims() ([]ClaimRecord, error)
+	ReadTallies() (WorkspaceTallies, error)
+	OperationsForTickets(ticketIDs []string) ([]crdt.Operation, error)
+	AllOperations() ([]crdt.Operation, error)
+}
+
+// WriteSession provides atomic read-write access inside one exclusive write transaction.
+type WriteSession interface {
+	ReadSession
+	AppendOperations(ops []crdt.Operation, newHLC crdt.HLC) error
+	ReplaceAllOperations(ops []crdt.Operation, newReplicaID string, newHLC crdt.HLC) error
+	PutClaim(claim ClaimRecord) error
+	DeleteClaim(ticketID string) error
+	ClearAllClaims() error
+}
+
+// ForManagingWorkspaces is the driven port for workspace lifecycle and administrative storage operations.
+// Its writes treat locks on other workspaces as ForWritingWorkspaces does.
+type ForManagingWorkspaces interface {
+	InitWorkspace(ctx context.Context, rootDir, prefix, replicaID string, salt []byte) (WorkspaceInfo, error)
+	Reset(ctx context.Context, opts DiscoveryOptions, newReplicaID string, newSalt []byte) (WorkspaceInfo, error)
+	PlanWorkspaceUpgrade(ctx context.Context, opts DiscoveryOptions) (WorkspaceUpgradePlan, error)
+	Upgrade(ctx context.Context, opts DiscoveryOptions, newReplicaID string, newSalt []byte, minHLCPhysicalMS uint64) (WorkspaceUpgradeResult, error)
+	RepairSearchIndex(ctx context.Context, opts DiscoveryOptions, dryRun bool) (WorkspaceInfo, error)
+}
+
+// ForInspectingWorkspaces is the driven port for single-snapshot workspace integrity inspection.
+type ForInspectingWorkspaces interface {
+	InspectWorkspace(ctx context.Context, opts DiscoveryOptions, fn func(IntegrityReport, ReadSession) error) error
+}
+
+// ForReadingWorkspaces is the driven port for single-open read-only workspace sessions.
+type ForReadingWorkspaces interface {
+	OpenRead(ctx context.Context, opts DiscoveryOptions, fn func(ReadSession) error) error
+}
+
+// ForWritingWorkspaces is the driven port for read-write workspace sessions. A write
+// lock held on a workspace whose prefix does not match opts must not delay or fail discovery.
+type ForWritingWorkspaces interface {
+	OpenWrite(ctx context.Context, opts DiscoveryOptions, fn func(WriteSession) error) error
 }
 
 // FileStat describes an existing filesystem path.
@@ -58,42 +253,13 @@ type FileStat struct {
 	IsDir  bool
 }
 
-// WorkspaceReader provides consistent read access inside a transaction.
-type WorkspaceReader interface {
-	Metadata() WorkspaceInfo
-	AllOperations() ([]crdt.Operation, error)
-	ListClaims() ([]ClaimRecord, error)
-	SearchTickets(query string, includeComments bool) ([]string, error)
-	SearchComments(query string) ([]string, error)
-}
-
-// WorkspaceWriter provides atomic read-write access inside a BEGIN IMMEDIATE transaction.
-type WorkspaceWriter interface {
-	WorkspaceReader
-	AppendOperations(ops []crdt.Operation, newHLC crdt.HLC) error
-	ReplaceAllOperations(ops []crdt.Operation, newReplicaID string, newHLC crdt.HLC) error
-	PutClaim(claim ClaimRecord) error
-	DeleteClaim(ticketID string) error
-	ClearAllClaims() error
-}
-
-// ForStoringWorkspace is the driven port for .np/ workspace persistence.
-type ForStoringWorkspace interface {
-	DiscoverWorkspace(ctx context.Context, opts DiscoveryOptions) (WorkspaceLocation, error)
-	DiscoverForDoctor(ctx context.Context, opts DiscoveryOptions) (targetPath string, unreadableErr *StorageError, err error)
-	InitWorkspace(ctx context.Context, rootDir, prefix, replicaID string, salt []byte) (WorkspaceInfo, error)
-	Read(ctx context.Context, wsPath string, fn func(WorkspaceReader) error) error
-	Write(ctx context.Context, wsPath string, fn func(WorkspaceWriter) error) error
-	ResetWorkspace(ctx context.Context, wsPath, newReplicaID string, newSalt []byte) (WorkspaceInfo, error)
-	InspectIntegrity(ctx context.Context, wsPath string) (IntegrityReport, error)
-	RebuildSearchIndex(ctx context.Context, wsPath string) error
-}
-
 // ForAccessingBundleFiles is the driven port for reading and atomically writing .npb files.
 type ForAccessingBundleFiles interface {
 	ReadFile(path string) ([]byte, error)
 	Stat(path string) (FileStat, error)
-	WriteFileAtomic(path string, data []byte) error
+	// WriteFileAtomic replaces the file at path with data. If it fails, or ctx is done before the
+	// replacement, the file stays as it was and no temporary file remains.
+	WriteFileAtomic(ctx context.Context, path string, data []byte) error
 }
 
 // ForTellingTime provides the current UTC wall clock.

@@ -1,6 +1,9 @@
 package core
 
-import "fmt"
+import (
+	"context"
+	"fmt"
+)
 
 // Category identifies one of the seven canonical CLI error categories (NP-ERRORS-001).
 type Category int
@@ -68,6 +71,7 @@ const (
 	StorageLockTimeout
 	StorageWorkspaceTampered
 	StorageWorkspaceCorrupt
+	StorageWorkspaceUpgradeRequired
 	StorageWorkspaceIncompatible
 	StorageIOError
 )
@@ -81,6 +85,8 @@ func (k StorageFailureKind) Reason() string {
 		return "workspace_tampered"
 	case StorageWorkspaceCorrupt:
 		return "workspace_corrupt"
+	case StorageWorkspaceUpgradeRequired:
+		return "workspace_upgrade_required"
 	case StorageWorkspaceIncompatible:
 		return "workspace_incompatible"
 	case StorageIOError:
@@ -107,6 +113,26 @@ func (e *StorageError) Error() string {
 
 func (e *StorageError) Unwrap() error {
 	return e.Cause
+}
+
+// CanceledError returns a StorageError that wraps ctx's error if ctx is done, and nil otherwise.
+func CanceledError(ctx context.Context) error {
+	if err := ctx.Err(); err != nil {
+		return &StorageError{Kind: StorageIOError, Message: "storage operation canceled", Cause: err}
+	}
+	return nil
+}
+
+// ReplaceErrorIfCanceled replaces an error in err by CanceledError if ctx is done, and leaves nil
+// alone. Every driven port method that takes a context defers it. Cancellation can make any step of
+// an operation fail, and the error of that step could be taken for damage to the workspace.
+func ReplaceErrorIfCanceled(ctx context.Context, err *error) {
+	if *err == nil {
+		return
+	}
+	if canceled := CanceledError(ctx); canceled != nil {
+		*err = canceled
+	}
 }
 
 // ErrorContext holds optional structured context for a core Error.
@@ -158,6 +184,36 @@ func NewError(cat Category, reason, title, detail string) *Error {
 	}
 }
 
+// NewWorkspaceNotFoundError reports that there is no workspace at npPath.
+func NewWorkspaceNotFoundError(npPath string) *Error {
+	return NewError(CategoryNotFound, "workspace_not_found", "Workspace not found",
+		fmt.Sprintf("no .np workspace found at %s", npPath))
+}
+
+// NewNoMatchingWorkspaceError reports that neither the current directory nor any directory
+// above it holds a workspace that the caller asked for.
+func NewNoMatchingWorkspaceError() *Error {
+	return NewError(CategoryNotFound, "workspace_not_found", "Workspace not found",
+		"no matching .np workspace found")
+}
+
+// NewWorkspaceAlreadyExistsError reports that npPath already holds a workspace.
+func NewWorkspaceAlreadyExistsError(npPath string) *Error {
+	return NewError(CategoryAlreadyExists, "workspace_already_exists", "Workspace already exists",
+		fmt.Sprintf("workspace already initialized at %s", npPath))
+}
+
+// NewBundleFileNotFoundError reports that there is no bundle file at path.
+func NewBundleFileNotFoundError(path string) *Error {
+	return NewError(CategoryNotFound, "file_not_found", "Bundle file not found",
+		fmt.Sprintf("bundle file %q does not exist", path))
+}
+
+// NewIOError reports that the operation described by message failed because of cause.
+func NewIOError(message string, cause error) *Error {
+	return TranslateStorageError(&StorageError{Kind: StorageIOError, Message: message, Cause: cause})
+}
+
 // TranslateStorageError converts a driven-port StorageError into a *core.Error
 // using mode-safe hints that do not reference nitpicking.
 func TranslateStorageError(se *StorageError) *Error {
@@ -181,6 +237,13 @@ func TranslateStorageErrorForMode(se *StorageError, mode ClientMode) *Error {
 		title = "Workspace integrity check failed"
 	case StorageWorkspaceCorrupt:
 		title = "Workspace storage is corrupted"
+	case StorageWorkspaceUpgradeRequired:
+		title = "Workspace schema upgrade required"
+		if mode == ModeNitpicking {
+			hint = "Run nitpicking workspace upgrade to upgrade this workspace to the current schema."
+		} else {
+			hint = "Ask the person who initialized or administers this workspace to upgrade its storage schema."
+		}
 	case StorageWorkspaceIncompatible:
 		title = "Workspace schema version is unsupported"
 		if mode == ModeNitpicking {

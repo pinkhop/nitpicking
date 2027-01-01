@@ -47,7 +47,7 @@ func TestRenderTicketCreate_ClaimIncludesClaimAuthor(t *testing.T) {
 	}
 
 	// When
-	out := ui.RenderTicketCreate(res, ui.NewTheme(false))
+	out := ui.RenderTicketCreate(res, ui.DisplayConfig{}, ui.NewTheme(false))
 
 	// Then
 	if !strings.Contains(out, "alice") || !strings.Contains(out, "npt_secret123") || !strings.Contains(out, "APP-000001") {

@@ -2,6 +2,8 @@ package ui
 
 import (
 	"fmt"
+	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -23,7 +25,7 @@ func BareOrientation(theme Theme) string {
 		{"rel", "Add, remove, summarize, graph, and tree relationships"},
 		{"label", "Set, remove, propagate, and list labels"},
 		{"comment", "Add, show, and search comments"},
-		{"workspace", "Initialize, inspect, diagnose, fix, and reset workspaces"},
+		{"workspace", "Initialize, inspect, diagnose, fix, upgrade, and reset workspaces"},
 		{"bundle", "Create, restore, merge, combine, and compare CRDT bundles"},
 		{"author", "Generate a valid session author name"},
 		{"version", "Show CLI, spec, and bundle version metadata"},
@@ -40,18 +42,18 @@ func BareOrientation(theme Theme) string {
 }
 
 // RenderTicketCreate renders ticket create confirmation (+ claim_author, claimed_at, claim_token if --claim).
-func RenderTicketCreate(res core.TicketCreateResult, theme Theme) string {
+func RenderTicketCreate(res core.TicketCreateResult, cfg DisplayConfig, theme Theme) string {
+	res.TicketID = sanitizeIdentifier(res.TicketID)
 	var sb strings.Builder
 	fmt.Fprintf(&sb, "%s %s  %s\n",
 		theme.S(theme.GreenBold, "Created"),
 		theme.S(theme.CyanBold, res.TicketID),
 		theme.S(theme.Dim, "·  "+formatUTCSecond(res.CreatedAtMS)))
 	if res.Claimed {
-		fmt.Fprintf(&sb, "  %s %s %s %s\n",
-			theme.S(theme.MagentaBold, "● claimed by"),
-			theme.S(theme.WhiteBold, res.ClaimAuthor),
-			theme.S(theme.Dim, "·"),
-			theme.S(theme.Dim, formatUTCSecond(res.ClaimedAtMS)))
+		claimLine := new(fieldLine).text("  ").styled(theme.MagentaBold, "● claimed by").
+			text(" ").startField().styled(theme.WhiteBold, cfg.storedLine(res.ClaimAuthor)).
+			text(" ").styled(theme.Dim, "· "+formatUTCSecond(res.ClaimedAtMS))
+		sb.WriteString(claimLine.render(cfg, theme))
 		sb.WriteString(theme.S(theme.Yellow, "Claim token (shown once — cannot be retrieved later):") + "\n")
 		fmt.Fprintf(&sb, "  %s\n", theme.S(theme.WhiteBold, res.ClaimToken))
 		sb.WriteString(theme.S(theme.Dim, "Hint: Pass --claim-token <token> to state close, state defer, state undefer,\n      claim release, or ticket delete. If lost, use nitpicking claim break.") + "\n")
@@ -60,40 +62,46 @@ func RenderTicketCreate(res core.TicketCreateResult, theme Theme) string {
 }
 
 // RenderTicketUpdate renders ticket update confirmation.
-func RenderTicketUpdate(res core.TicketUpdateResult, theme Theme) string {
+func RenderTicketUpdate(res core.TicketUpdateResult, cfg DisplayConfig, theme Theme) string {
+	res.TicketID = sanitizeIdentifier(res.TicketID)
+	res.Changes = sanitizeFieldChanges(res.Changes)
 	if len(res.Changes) == 0 {
 		return fmt.Sprintf("%s %s  %s\n",
 			theme.S(theme.GreenBold, "Updated"),
 			theme.S(theme.CyanBold, res.TicketID),
 			theme.S(theme.Dim, "(no changes)"))
 	}
-	parts := make([]string, len(res.Changes))
+	line := new(fieldLine).styled(theme.GreenBold, "Updated").text(" ").styled(theme.CyanBold, res.TicketID).
+		text("  ").startField().styled(theme.Dim, "(")
 	for i, ch := range res.Changes {
-		val := ch.Value
-		if ch.Field == crdt.FieldPriority {
-			val = theme.Priority(crdt.Priority(val))
-		} else if ch.Field == crdt.FieldParent && !ch.IsNil {
-			val = theme.S(theme.Cyan, val)
-		} else if ch.IsNil {
-			val = theme.S(theme.Dim, "cleared")
+		if i > 0 {
+			line.styled(theme.Dim, ", ")
 		}
-		parts[i] = fmt.Sprintf("%s: %s", ch.Field, val)
+		line.styled(theme.Dim, string(ch.Field)+": ")
+		switch {
+		case ch.IsNil:
+			line.styled(theme.Dim, "cleared")
+		case ch.Field == crdt.FieldPriority:
+			line.priority(crdt.Priority(ch.Value), theme)
+		case ch.Field == crdt.FieldParent:
+			line.styled(theme.Cyan, ch.Value)
+		default:
+			line.styled(theme.Dim, cfg.storedLine(ch.Value))
+		}
 	}
-	return fmt.Sprintf("%s %s  %s\n",
-		theme.S(theme.GreenBold, "Updated"),
-		theme.S(theme.CyanBold, res.TicketID),
-		theme.S(theme.Dim, "("+strings.Join(parts, ", ")+")"))
+	return line.styled(theme.Dim, ")").render(cfg, theme)
 }
 
 // RenderTicketDelete renders leaf confirmation or parent action-delta table.
 func RenderTicketDelete(res core.TicketDeleteResult, cfg DisplayConfig, theme Theme) string {
+	res.TicketID = sanitizeIdentifier(res.TicketID)
 	if !res.HadChildren {
 		return fmt.Sprintf("%s %s\n", theme.S(theme.WhiteBold, "Deleted"), theme.S(theme.CyanBold, res.TicketID))
 	}
 	if !cfg.IsTTY {
 		var sb strings.Builder
 		for _, o := range res.TicketOutcomes {
-			fmt.Fprintf(&sb, "%s\t%s\n", o.TicketID, o.Outcome)
+			fmt.Fprintf(&sb, "%s\t%s\n", sanitizeIdentifier(o.TicketID), o.Outcome)
 		}
 		return sb.String()
 	}
@@ -110,7 +118,7 @@ func RenderTicketDelete(res core.TicketDeleteResult, cfg DisplayConfig, theme Th
 		case "deleted_descendant":
 			outStr = theme.S(theme.Dim, "deleted (descendant)")
 		}
-		fmt.Fprintf(&sb, "%s  %s\n", theme.S(theme.CyanBold, padRight(o.TicketID, idW)), outStr)
+		fmt.Fprintf(&sb, "%s  %s\n", theme.S(theme.CyanBold, padRight(sanitizeIdentifier(o.TicketID), idW)), outStr)
 	}
 	if res.ChildrenMode == core.ChildrenDetach {
 		fmt.Fprintf(&sb, "\n%s\n", theme.S(theme.Dim, fmt.Sprintf("%d deleted  ·  %d children detached", res.DeletedCount, res.DetachedCount)))
@@ -122,16 +130,18 @@ func RenderTicketDelete(res core.TicketDeleteResult, cfg DisplayConfig, theme Th
 
 // RenderStateTransition renders single-line or cascade/batch action-delta table for state close/defer/undefer.
 func RenderStateTransition(res core.StateTransitionResult, targetState crdt.State, cascadeOrBatch bool, cfg DisplayConfig, theme Theme) string {
+	res.TransitionedIDs = sanitizeIdentifiers(res.TransitionedIDs)
+	res.SkippedClaimedIDs = sanitizeIdentifiers(res.SkippedClaimedIDs)
 	if !cascadeOrBatch && len(res.TransitionedIDs) == 1 && len(res.SkippedClaimedIDs) == 0 {
 		id := res.TransitionedIDs[0]
 		if targetState == crdt.StateClosed && len(res.Items) == 1 {
 			it := res.Items[0]
 			return fmt.Sprintf("%s  %s %s %s  %s\n",
 				theme.S(theme.CyanBold, id),
-				theme.State(it.OldState),
+				theme.State(sanitizeIdentifier(it.OldState)),
 				theme.S(theme.Green, "→"),
 				theme.S(theme.Dim, "closed"),
-				theme.S(theme.Dim, "·  comment "+it.CommentID))
+				theme.S(theme.Dim, "·  comment "+sanitizeIdentifier(it.CommentID)))
 		}
 		return fmt.Sprintf("%s  %s %s\n",
 			theme.S(theme.CyanBold, id),
@@ -175,6 +185,10 @@ func RenderStateTransition(res core.StateTransitionResult, targetState crdt.Stat
 
 // RenderStateCloseCompleted renders action-delta table for state close-completed.
 func RenderStateCloseCompleted(res core.StateCloseCompletedResult, cfg DisplayConfig, theme Theme) string {
+	res.Entries = slices.Clone(res.Entries)
+	for i := range res.Entries {
+		res.Entries[i].TicketID = sanitizeIdentifier(res.Entries[i].TicketID)
+	}
 	if !cfg.IsTTY {
 		var sb strings.Builder
 		for _, e := range res.Entries {
@@ -226,6 +240,7 @@ func RenderStateCloseCompleted(res core.StateCloseCompletedResult, cfg DisplayCo
 
 // RenderClaimReceipt renders claim acquire and claim next one-time secret token output.
 func RenderClaimReceipt(rec core.ClaimReceipt, theme Theme) string {
+	rec.TicketID = sanitizeIdentifier(rec.TicketID)
 	var sb strings.Builder
 	fmt.Fprintf(&sb, "%s %s  %s\n",
 		theme.S(theme.MagentaBold, "Claimed"),
@@ -239,24 +254,27 @@ func RenderClaimReceipt(rec core.ClaimReceipt, theme Theme) string {
 
 // RenderClaimRelease renders claim release confirmation.
 func RenderClaimRelease(tid string, theme Theme) string {
+	tid = sanitizeIdentifier(tid)
 	return fmt.Sprintf("%s %s\n", theme.S(theme.GreenBold, "Released"), theme.S(theme.CyanBold, tid))
 }
 
 // RenderClaimBreak renders claim break confirmation.
-func RenderClaimBreak(res core.ClaimBreakResult, theme Theme) string {
+func RenderClaimBreak(res core.ClaimBreakResult, cfg DisplayConfig, theme Theme) string {
+	res.TicketID = sanitizeIdentifier(res.TicketID)
 	if !res.WasClaimed {
 		return fmt.Sprintf("%s %s%s\n", theme.S(theme.Dim, "No active claim on"), theme.S(theme.CyanBold, res.TicketID), theme.S(theme.Dim, "."))
 	}
-	return fmt.Sprintf("%s %s  %s %s %s\n",
-		theme.S(theme.MagentaBold, "Claim broken"),
-		theme.S(theme.CyanBold, res.TicketID),
-		theme.S(theme.Dim, "(was"),
-		theme.S(theme.WhiteBold, res.ClaimAuthor),
-		theme.S(theme.Dim, fmt.Sprintf("· %s)", formatUTCSecond(res.ClaimedAtMS))))
+	line := new(fieldLine).styled(theme.MagentaBold, "Claim broken").text(" ").styled(theme.CyanBold, res.TicketID).
+		text("  ").styled(theme.Dim, "(was").
+		text(" ").startField().styled(theme.WhiteBold, cfg.storedLine(res.ClaimAuthor)).
+		text(" ").styled(theme.Dim, fmt.Sprintf("· %s)", formatUTCSecond(res.ClaimedAtMS)))
+	return line.render(cfg, theme)
 }
 
 // RenderRelMutate renders rel add / rel remove confirmation.
 func RenderRelMutate(verb string, res core.RelMutateResult, theme Theme) string {
+	res.SourceID = sanitizeIdentifier(res.SourceID)
+	res.TargetID = sanitizeIdentifier(res.TargetID)
 	typeStyled := string(res.Type)
 	switch res.Type {
 	case core.RelBlockedBy:
@@ -274,15 +292,22 @@ func RenderRelMutate(verb string, res core.RelMutateResult, theme Theme) string 
 }
 
 // RenderLabelSet / RenderLabelRemove / RenderLabelPropagate
-func RenderLabelSet(tid, key, val string, theme Theme) string {
-	return fmt.Sprintf("%s %s  %s\n", theme.S(theme.GreenBold, "Set"), theme.S(theme.CyanBold, tid), theme.S(theme.Blue, key+":"+val))
+func RenderLabelSet(tid, key, val string, cfg DisplayConfig, theme Theme) string {
+	tid, key = sanitizeIdentifier(tid), sanitizeIdentifier(key)
+	line := new(fieldLine).styled(theme.GreenBold, "Set").text(" ").styled(theme.CyanBold, tid).
+		text("  ").startField().styled(theme.Blue, key+":"+cfg.storedLine(val))
+	return line.render(cfg, theme)
 }
 
 func RenderLabelRemove(tid, key string, theme Theme) string {
+	tid, key = sanitizeIdentifier(tid), sanitizeIdentifier(key)
 	return fmt.Sprintf("%s %s  %s\n", theme.S(theme.GreenBold, "Removed"), theme.S(theme.CyanBold, tid), theme.S(theme.Blue, key))
 }
 
 func RenderLabelPropagate(res core.LabelPropagateResult, cfg DisplayConfig, theme Theme) string {
+	res.Key = sanitizeIdentifier(res.Key)
+	res.UpdatedIDs = sanitizeIdentifiers(res.UpdatedIDs)
+	res.SkippedIDs = sanitizeIdentifiers(res.SkippedIDs)
 	if !cfg.IsTTY {
 		var sb strings.Builder
 		for _, id := range res.UpdatedIDs {
@@ -300,7 +325,9 @@ func RenderLabelPropagate(res core.LabelPropagateResult, cfg DisplayConfig, them
 	idW := 11
 	sb.WriteString(theme.S(theme.Dim, fmt.Sprintf("%s  OUTCOME", padRight("ID", idW))) + "\n")
 	for _, id := range res.UpdatedIDs {
-		fmt.Fprintf(&sb, "%s  %s\n", theme.S(theme.CyanBold, padRight(id, idW)), theme.S(theme.Green, "updated ("+res.Key+":"+res.Value+")"))
+		line := new(fieldLine).styled(theme.CyanBold, padRight(id, idW)).
+			text("  ").startField().styled(theme.Green, "updated ("+res.Key+":"+cfg.storedLine(res.Value)+")")
+		sb.WriteString(line.render(cfg, theme))
 	}
 	for _, id := range res.SkippedIDs {
 		fmt.Fprintf(&sb, "%s  %s\n", theme.S(theme.CyanBold, padRight(id, idW)), theme.S(theme.Dim, "skipped (already matched)"))
@@ -311,6 +338,7 @@ func RenderLabelPropagate(res core.LabelPropagateResult, cfg DisplayConfig, them
 
 // RenderCommentAdd renders comment add confirmation.
 func RenderCommentAdd(res core.CommentAddResult, theme Theme) string {
+	res.CommentID = sanitizeIdentifier(res.CommentID)
 	return fmt.Sprintf("%s %s\n",
 		theme.S(theme.GreenBold, "Added"),
 		theme.S(theme.Dim, fmt.Sprintf("comment %s  ·  %s", res.CommentID, formatUTCSecond(res.CreatedAtMS))))
@@ -318,8 +346,9 @@ func RenderCommentAdd(res core.CommentAddResult, theme Theme) string {
 
 // RenderWorkspaceInit / Info / Reset
 func RenderWorkspaceInit(info core.WorkspaceInfo, theme Theme) string {
+	info = sanitizeWorkspaceInfo(info)
 	var sb strings.Builder
-	fmt.Fprintf(&sb, "%s  %s\n", theme.S(theme.GreenBold, "Initialized"), info.Path)
+	fmt.Fprintf(&sb, "%s  %s\n", theme.S(theme.GreenBold, "Initialized"), sanitizePath(info.Path))
 	fmt.Fprintf(&sb, "%s      %s  %s  %s %s\n",
 		theme.S(theme.Dim, "Prefix:"), info.Prefix,
 		theme.S(theme.Dim, "·"),
@@ -328,8 +357,9 @@ func RenderWorkspaceInit(info core.WorkspaceInfo, theme Theme) string {
 }
 
 func RenderWorkspaceInfo(info core.WorkspaceInfo, theme Theme) string {
+	info = sanitizeWorkspaceInfo(info)
 	var sb strings.Builder
-	fmt.Fprintf(&sb, "%s   %s\n", theme.S(theme.Dim, "Workspace:"), info.Path)
+	fmt.Fprintf(&sb, "%s   %s\n", theme.S(theme.Dim, "Workspace:"), sanitizePath(info.Path))
 	fmt.Fprintf(&sb, "%s      %s  %s  %s %s\n",
 		theme.S(theme.Dim, "Prefix:"), info.Prefix,
 		theme.S(theme.Dim, "·"),
@@ -338,13 +368,44 @@ func RenderWorkspaceInfo(info core.WorkspaceInfo, theme Theme) string {
 }
 
 func RenderWorkspaceReset(info core.WorkspaceInfo, theme Theme) string {
+	info = sanitizeWorkspaceInfo(info)
 	var sb strings.Builder
-	fmt.Fprintf(&sb, "%s        %s\n", theme.S(theme.WhiteBold, "Reset"), info.Path)
+	fmt.Fprintf(&sb, "%s        %s\n", theme.S(theme.WhiteBold, "Reset"), sanitizePath(info.Path))
 	fmt.Fprintf(&sb, "%s      %s  %s  %s %s\n",
 		theme.S(theme.Dim, "Prefix:"), info.Prefix,
 		theme.S(theme.Dim, "·"),
 		theme.S(theme.Dim, "Replica ID:"), info.ReplicaID)
 	fmt.Fprintf(&sb, "%s cleared (all tickets, operations, and tombstones removed)\n", theme.S(theme.Dim, "Local claims:"))
+	return sb.String()
+}
+
+// RenderWorkspaceUpgradeAlreadyCurrent renders the idempotent no-op message when
+// a workspace is already at the latest schema version (docs/NITPICKING_UI_DESIGN.html).
+func RenderWorkspaceUpgradeAlreadyCurrent(workspacePath string, version int, theme Theme) string {
+	return theme.S(theme.Dim, fmt.Sprintf("Already at schema v%d: %s (no upgrade needed)", version, sanitizePath(workspacePath))) + "\n"
+}
+
+// RenderWorkspaceUpgrade renders the 13-character aligned upgrade confirmation receipt
+// matching docs/NITPICKING_UI_DESIGN.html.
+func RenderWorkspaceUpgrade(res core.WorkspaceUpgradeResult, theme Theme) string {
+	if res.AlreadyCurrent {
+		return RenderWorkspaceUpgradeAlreadyCurrent(res.Info.Path, res.ToVersion, theme)
+	}
+	res.Info = sanitizeWorkspaceInfo(res.Info)
+	var sb strings.Builder
+	fmt.Fprintf(&sb, "%s     %s\n", theme.S(theme.GreenBold, "Upgraded"), sanitizePath(res.Info.Path))
+	fmt.Fprintf(&sb, "%s      %s  %s  %s v%d → v%d  %s  %s %d\n",
+		theme.S(theme.Dim, "Prefix:"), res.Info.Prefix,
+		theme.S(theme.Dim, "·"),
+		theme.S(theme.Dim, "Schema:"), res.FromVersion, res.ToVersion,
+		theme.S(theme.Dim, "·"),
+		theme.S(theme.Dim, "Operations:"), res.OperationCount)
+	fmt.Fprintf(&sb, "%s  %s\n", theme.S(theme.Dim, "Replica ID:"), res.Info.ReplicaID)
+	if res.BrokenClaims > 0 {
+		fmt.Fprintf(&sb, "%s cleared (%d broken)\n", theme.S(theme.Dim, "Local claims:"), res.BrokenClaims)
+	} else {
+		fmt.Fprintf(&sb, "%s cleared\n", theme.S(theme.Dim, "Local claims:"))
+	}
 	return sb.String()
 }
 
@@ -371,7 +432,7 @@ func RenderWorkspaceDoctor(rep core.DoctorReport, cfg DisplayConfig, theme Theme
 	if len(rep.Findings) > 0 {
 		counts = fmt.Sprintf("%d error, %d warning, %d info", errCount, warnCount, infoCount)
 	}
-	fmt.Fprintf(&sb, "%s  %s  %s\n", banner, rep.WorkspacePath, theme.S(theme.Dim, "("+counts+")"))
+	fmt.Fprintf(&sb, "%s  %s  %s\n", banner, sanitizePath(rep.WorkspacePath), theme.S(theme.Dim, "("+counts+")"))
 	if len(rep.Findings) == 0 {
 		return sb.String()
 	}
@@ -401,29 +462,39 @@ func RenderWorkspaceDoctor(rep core.DoctorReport, cfg DisplayConfig, theme Theme
 	sb.WriteByte('\n')
 	sb.WriteString(theme.SectionHeader(fmt.Sprintf("Findings (%d)", len(rep.Findings)), min(cfg.Width, 100)) + "\n")
 	for i, f := range rep.Findings {
-		var sev string
+		severityStyle := theme.Dim
 		switch f.Severity {
 		case "error":
-			sev = theme.S(theme.RedBold, f.Severity)
+			severityStyle = theme.RedBold
 		case "warning":
-			sev = theme.S(theme.YellowBold, f.Severity)
-		default:
-			sev = theme.S(theme.Dim, f.Severity)
+			severityStyle = theme.YellowBold
 		}
-		idPart := ""
+		heading := new(fieldLine).styled(theme.Dim, fmt.Sprintf("#%d", i+1)).
+			text("  ").styled(severityStyle, f.Severity).
+			text("  ").styled(theme.WhiteBold, f.CheckID)
 		if len(f.TicketIDs) > 0 {
-			idPart = "  " + theme.S(theme.Dim, "·") + " " + formatCyanIDList(f.TicketIDs, theme)
+			heading.text("  ").styled(theme.Dim, "·").text(" ").startField().ids(f.TicketIDs, theme)
 		}
-		fmt.Fprintf(&sb, "%s  %s  %s%s\n", theme.S(theme.Dim, fmt.Sprintf("#%d", i+1)), sev, theme.S(theme.WhiteBold, f.CheckID), idPart)
-		fmt.Fprintf(&sb, "    %s %s\n", theme.S(theme.Dim, "Message:"), f.Message)
-		fmt.Fprintf(&sb, "    %s     %s\n", theme.S(theme.Dim, "Why:"), f.WhyItMatters)
-		fmt.Fprintf(&sb, "    %s     %s\n", theme.S(theme.Dim, "Fix:"), f.Remediation)
+		sb.WriteString(heading.render(cfg, theme))
+		message := new(fieldLine).text("    ").styled(theme.Dim, "Message:").text(" ").startField().text(sanitizeLine(f.Message))
+		sb.WriteString(message.render(cfg, theme))
+		why := new(fieldLine).text("    ").styled(theme.Dim, "Why:").text("     ").startField().text(sanitizeLine(f.WhyItMatters))
+		sb.WriteString(why.render(cfg, theme))
+		// The remediation holds commands to copy. A line break inside one would run part of it, so
+		// leave wrapping to the terminal, which joins the parts again when they are copied.
+		fmt.Fprintf(&sb, "    %s     %s\n", theme.S(theme.Dim, "Fix:"), sanitizeLine(f.Remediation))
 	}
 	return sb.String()
 }
 
 // RenderWorkspaceFix renders action-delta table for workspace fix.
 func RenderWorkspaceFix(res core.FixResult, cfg DisplayConfig, theme Theme) string {
+	res.ModifiedTickets = slices.Clone(res.ModifiedTickets)
+	for i := range res.ModifiedTickets {
+		modified := &res.ModifiedTickets[i]
+		modified.TicketID = sanitizeIdentifier(modified.TicketID)
+		modified.ClearedParentID = sanitizeIdentifier(modified.ClearedParentID)
+	}
 	if res.IndexRebuilt {
 		if res.DryRun {
 			return fmt.Sprintf("%s would rebuild FTS5 search index\n%s %s\n",
@@ -475,8 +546,9 @@ func RenderWorkspaceFix(res core.FixResult, cfg DisplayConfig, theme Theme) stri
 
 // RenderBundleCreate / RenderBundleRestore
 func RenderBundleCreate(res core.BundleCreateResult, theme Theme) string {
+	res.Prefix = sanitizeIdentifier(res.Prefix)
 	var sb strings.Builder
-	fmt.Fprintf(&sb, "%s      %s\n", theme.S(theme.GreenBold, "Created"), res.OutputPath)
+	fmt.Fprintf(&sb, "%s      %s\n", theme.S(theme.GreenBold, "Created"), sanitizePath(res.OutputPath))
 	fmt.Fprintf(&sb, "%s      %s  %s  %s %d  %s  %s %d\n",
 		theme.S(theme.Dim, "Prefix:"), res.Prefix,
 		theme.S(theme.Dim, "·"),
@@ -487,8 +559,9 @@ func RenderBundleCreate(res core.BundleCreateResult, theme Theme) string {
 }
 
 func RenderBundleRestore(res core.BundleRestoreResult, theme Theme) string {
+	res.Prefix = sanitizeIdentifier(res.Prefix)
 	var sb strings.Builder
-	fmt.Fprintf(&sb, "%s     %s\n", theme.S(theme.GreenBold, "Restored"), res.WorkspacePath)
+	fmt.Fprintf(&sb, "%s     %s\n", theme.S(theme.GreenBold, "Restored"), sanitizePath(res.WorkspacePath))
 	fmt.Fprintf(&sb, "%s      %s  %s  %s %d  %s  %s cleared\n",
 		theme.S(theme.Dim, "Prefix:"), res.Prefix,
 		theme.S(theme.Dim, "·"),
@@ -506,36 +579,38 @@ type mergeReportRenderOptions struct {
 // RenderBundleMerge / RenderBundleCombine
 func RenderBundleMerge(res core.BundleMergeResult, cfg DisplayConfig, theme Theme) string {
 	var sb strings.Builder
-	renderMergeReportBody(&sb, res.Report, res.InputPath, "workspace", mergeReportRenderOptions{
+	renderMergeReportBody(&sb, res.Report, sanitizePath(res.InputPath), "workspace", mergeReportRenderOptions{
 		includeTicketsChanged: true,
 		includeDoctorHint:     true,
 	}, cfg, theme)
 	if res.DryRun {
 		fmt.Fprintf(&sb, "%s %s\n", theme.S(theme.BannerDryRun, "[DRY RUN]"), theme.S(theme.Yellow, "No workspace state or local claims were modified."))
 	} else {
-		fmt.Fprintf(&sb, "%s %s\n", theme.S(theme.BannerOK, "[MERGED]"), theme.S(theme.Green, "Workspace updated from "+res.InputPath+"."))
+		fmt.Fprintf(&sb, "%s %s\n", theme.S(theme.BannerOK, "[MERGED]"), theme.S(theme.Green, "Workspace updated from "+sanitizePath(res.InputPath)+"."))
 	}
 	return sb.String()
 }
 
 func RenderBundleCombine(res core.BundleCombineResult, cfg DisplayConfig, theme Theme) string {
+	res.Prefix = sanitizeIdentifier(res.Prefix)
 	var sb strings.Builder
-	fmt.Fprintf(&sb, "%s     %s\n", theme.S(theme.Dim, "Output:"), res.OutputPath)
+	fmt.Fprintf(&sb, "%s     %s\n", theme.S(theme.Dim, "Output:"), sanitizePath(res.OutputPath))
 	fmt.Fprintf(&sb, "%s     %s  %s  %s %d  %s  %s %d\n\n",
 		theme.S(theme.Dim, "Prefix:"), res.Prefix,
 		theme.S(theme.Dim, "·"),
 		theme.S(theme.Dim, "Bundle version:"), res.BundleVersion,
 		theme.S(theme.Dim, "·"),
 		theme.S(theme.Dim, "Total operations:"), res.Report.TotalCombinedOps)
-	renderMergeReportBody(&sb, res.Report, "other inputs", res.FirstInput, mergeReportRenderOptions{
+	renderMergeReportBody(&sb, res.Report, "other inputs", sanitizePath(res.FirstInput), mergeReportRenderOptions{
 		includeTicketsChanged: false,
 		includeDoctorHint:     false,
 	}, cfg, theme)
-	fmt.Fprintf(&sb, "%s %s\n", theme.S(theme.BannerOK, "[COMBINED]"), theme.S(theme.Green, "Wrote "+res.OutputPath+"; no workspace was modified."))
+	fmt.Fprintf(&sb, "%s %s\n", theme.S(theme.BannerOK, "[COMBINED]"), theme.S(theme.Green, "Wrote "+sanitizePath(res.OutputPath)+"; no workspace was modified."))
 	return sb.String()
 }
 
 func renderMergeReportBody(sb *strings.Builder, rep core.MergeReport, incomingLabel, baseLabel string, opts mergeReportRenderOptions, cfg DisplayConfig, theme Theme) {
+	rep = sanitizeMergeReport(rep)
 	ruleW := min(cfg.Width, 80)
 	if len(rep.Conflicts) > 0 {
 		sb.WriteString(theme.SectionHeader(fmt.Sprintf("Conflicts (%d)", len(rep.Conflicts)), ruleW) + "\n")
@@ -554,14 +629,17 @@ func renderMergeReportBody(sb *strings.Builder, rep core.MergeReport, incomingLa
 			}
 			fmt.Fprintf(sb, "  %s  %s%s\n", theme.S(theme.CyanBold, idText), theme.S(catStyle, c.Category), fieldPart)
 			for _, l := range c.Losers {
-				fmt.Fprintf(sb, "    %s\n", theme.S(theme.Dim, fmt.Sprintf("%-9s %s  %s  %s  (%s)",
-					l.Side+":", l.OpID, l.Author, formatUTCMillis(int64(l.WallTimeMS)), l.Value))) // #nosec G115 -- bounded by MaxSafeUint
+				loser := new(fieldLine).text("    ").styled(theme.Dim, fmt.Sprintf("%-9s ", l.Side+":")).
+					startField().styled(theme.Dim, fmt.Sprintf("%s  %s  %s  (%s)",
+					l.OpID, cfg.storedLine(l.Author), formatUTCMillis(int64(l.WallTimeMS)), cfg.storedLine(l.Value))) // #nosec G115 -- bounded by MaxSafeUint
+				sb.WriteString(loser.render(cfg, theme))
 			}
-			fmt.Fprintf(sb, "    %s  %s  %s  %s\n",
-				theme.S(theme.Dim, fmt.Sprintf("%-9s %s", c.Winner.Side+":", c.Winner.OpID)),
-				theme.S(theme.WhiteBold, c.Winner.Author),
-				theme.S(theme.Dim, formatUTCMillis(int64(c.Winner.WallTimeMS))+"  ("+c.Winner.Value+")"), // #nosec G115 -- bounded by MaxSafeUint
-				theme.S(theme.WhiteBold, "[won]"))
+			winner := new(fieldLine).text("    ").styled(theme.Dim, fmt.Sprintf("%-9s ", c.Winner.Side+":")).
+				startField().styled(theme.Dim, c.Winner.OpID).
+				text("  ").styled(theme.WhiteBold, cfg.storedLine(c.Winner.Author)).
+				text("  ").styled(theme.Dim, formatUTCMillis(int64(c.Winner.WallTimeMS))+"  ("+cfg.storedLine(c.Winner.Value)+")"). // #nosec G115 -- bounded by MaxSafeUint
+				text("  ").styled(theme.WhiteBold, "[won]")
+			sb.WriteString(winner.render(cfg, theme))
 		}
 		sb.WriteByte('\n')
 	}
@@ -569,11 +647,11 @@ func renderMergeReportBody(sb *strings.Builder, rep core.MergeReport, incomingLa
 	if len(rep.DivergedComments) > 0 {
 		sb.WriteString(theme.SectionHeader(fmt.Sprintf("Possibly Diverged Comments (%d)", len(rep.DivergedComments)), ruleW) + "\n")
 		for _, dc := range rep.DivergedComments {
-			fmt.Fprintf(sb, "  %s  %s  %s %s\n",
-				theme.S(theme.CyanBold, dc.TicketID),
-				theme.S(theme.Dim, dc.CommentID),
-				theme.S(theme.Yellow, "possibly diverged:"),
-				strings.Join(dc.NewSlots, ", "))
+			diverged := new(fieldLine).text("  ").styled(theme.CyanBold, dc.TicketID).
+				text("  ").styled(theme.Dim, dc.CommentID).
+				text("  ").styled(theme.Yellow, "possibly diverged:").
+				text(" ").startField().text(strings.Join(dc.NewSlots, ", "))
+			sb.WriteString(diverged.render(cfg, theme))
 		}
 		sb.WriteByte('\n')
 	}
@@ -585,7 +663,8 @@ func renderMergeReportBody(sb *strings.Builder, rep core.MergeReport, incomingLa
 			if a.CheckID == "parent_cycle" {
 				st = theme.RedBold
 			}
-			fmt.Fprintf(sb, "  %s  %s\n", theme.S(st, "["+a.CheckID+"]"), formatCyanIDList(a.TicketIDs, theme))
+			anomaly := new(fieldLine).text("  ").styled(st, "["+a.CheckID+"]").text("  ").startField().ids(a.TicketIDs, theme)
+			sb.WriteString(anomaly.render(cfg, theme))
 		}
 		sb.WriteByte('\n')
 	}
@@ -610,15 +689,19 @@ func renderMergeReportBody(sb *strings.Builder, rep core.MergeReport, incomingLa
 	}
 }
 
+// pathSafeToPaste matches a path that a shell reads as one literal argument, without quoting.
+var pathSafeToPaste = regexp.MustCompile(`^[A-Za-z0-9_./][A-Za-z0-9_./-]*$`)
+
 // RenderBundleCompare renders two-sided comparison table for bundle compare.
 func RenderBundleCompare(res core.BundleCompareResult, now time.Time, cfg DisplayConfig, theme Theme) string {
+	res.Result.Prefix = sanitizeIdentifier(res.Result.Prefix)
 	var sb strings.Builder
 	firstKind := "bundle"
 	if res.FirstIsWS {
 		firstKind = "workspace"
 	}
-	fmt.Fprintf(&sb, "%s      %s  %s\n", theme.S(theme.Dim, "First:"), res.FirstLabel, theme.S(theme.Dim, "("+firstKind+")"))
-	fmt.Fprintf(&sb, "%s     %s  %s\n", theme.S(theme.Dim, "Second:"), res.SecondLabel, theme.S(theme.Dim, "(bundle)"))
+	fmt.Fprintf(&sb, "%s      %s  %s\n", theme.S(theme.Dim, "First:"), sanitizePath(res.FirstLabel), theme.S(theme.Dim, "("+firstKind+")"))
+	fmt.Fprintf(&sb, "%s     %s  %s\n", theme.S(theme.Dim, "Second:"), sanitizePath(res.SecondLabel), theme.S(theme.Dim, "(bundle)"))
 	fmt.Fprintf(&sb, "%s     %s\n\n", theme.S(theme.Dim, "Prefix:"), res.Result.Prefix)
 
 	ruleW := min(cfg.Width, 68)
@@ -656,7 +739,12 @@ func RenderBundleCompare(res core.BundleCompareResult, now time.Time, cfg Displa
 	}
 	fmt.Fprintf(&sb, "%s   %s — %s\n", theme.S(theme.Dim, "Relation:"), theme.S(theme.WhiteBold, relation), expl)
 	if res.FirstIsWS && res.Result.SecondOnlyCount > 0 {
-		sb.WriteString(theme.S(theme.Dim, "Hint: Run nitpicking bundle merge "+res.SecondLabel+" --dry-run to preview integrating new operations.") + "\n")
+		pathInCommand := res.SecondLabel
+		if !pathSafeToPaste.MatchString(res.SecondLabel) {
+			// A shell could run part of this path, and an escaped path names a different file.
+			pathInCommand = "<input_path>"
+		}
+		sb.WriteString(theme.S(theme.Dim, "Hint: Run nitpicking bundle merge "+pathInCommand+" --dry-run to preview integrating new operations.") + "\n")
 	}
 	return sb.String()
 }

@@ -11,6 +11,7 @@ import (
 // DisplayConfig captures terminal capabilities and color/width settings for nitpicking.
 type DisplayConfig struct {
 	IsTTY      bool
+	ErrIsTTY   bool
 	Color      bool
 	Color256   bool
 	ErrColor   bool
@@ -57,6 +58,7 @@ func ResolveDisplayConfig(streams shared.IOStreams, env shared.EnvLookup) Displa
 
 	return DisplayConfig{
 		IsTTY:      isTTY,
+		ErrIsTTY:   streams.StderrIsTTY,
 		Color:      color,
 		Color256:   color256,
 		ErrColor:   errColor,

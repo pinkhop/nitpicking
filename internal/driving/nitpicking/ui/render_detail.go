@@ -2,10 +2,10 @@ package ui
 
 import (
 	"fmt"
+	"math"
 	"slices"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	"charm.land/lipgloss/v2"
 
@@ -15,10 +15,13 @@ import (
 
 // RenderTicketShow renders the editorial document view for ticket show.
 func RenderTicketShow(tv *core.TicketView, includeComments bool, now time.Time, cfg DisplayConfig, theme Theme) string {
+	tv = sanitizeTicket(tv)
 	var sb strings.Builder
 	ruleW := min(cfg.Width, 100)
 
-	fmt.Fprintf(&sb, "%s  %s\n", theme.S(theme.CyanBold, tv.TicketID), theme.S(theme.WhiteBold, tv.Title))
+	header := new(fieldLine).styled(theme.CyanBold, tv.TicketID).
+		text("  ").startField().styled(theme.WhiteBold, cfg.storedLine(tv.Title))
+	sb.WriteString(header.render(cfg, theme))
 	sb.WriteString(theme.Rule(ruleW) + "\n")
 
 	if cfg.Width >= 68 {
@@ -35,26 +38,25 @@ func RenderTicketShow(tv *core.TicketView, includeComments bool, now time.Time, 
 	if tv.Ready {
 		fmt.Fprintf(&sb, "%s    %s\n", theme.S(theme.Dim, "Ready:"), theme.S(theme.GreenBold, "✓ yes"))
 	} else {
-		fmt.Fprintf(&sb, "%s    %s\n", theme.S(theme.Dim, "Ready:"), theme.S(theme.Dim, "no ("+strings.Join(tv.ReasonsNotReady, ", ")+")"))
+		notReady := new(fieldLine).styled(theme.Dim, "Ready:").text("    ").startField().
+			styled(theme.Dim, "no ("+strings.Join(tv.ReasonsNotReady, ", ")+")")
+		sb.WriteString(notReady.render(cfg, theme))
 	}
 
 	cTS := formatUTCSecond(tv.CreatedAtMS)
 	cAge := formatRelativeAge(tv.CreatedAtMS, now)
-	fmt.Fprintf(&sb, "%s  %s %s %s\n",
-		theme.S(theme.Dim, "Created:"),
-		theme.S(theme.Dim, "by"),
-		theme.S(theme.WhiteBold, tv.Author),
-		theme.S(theme.Dim, fmt.Sprintf("· %s (%s)", cTS, cAge)))
+	created := new(fieldLine).styled(theme.Dim, "Created:").text("  ").styled(theme.Dim, "by").
+		text(" ").startField().styled(theme.WhiteBold, cfg.storedLine(tv.Author)).
+		text(" ").styled(theme.Dim, fmt.Sprintf("· %s (%s)", cTS, cAge))
+	sb.WriteString(created.render(cfg, theme))
 
 	if tv.Claimed && tv.ClaimAuthor != nil && tv.ClaimedAtMS != nil {
 		clTS := formatUTCSecond(*tv.ClaimedAtMS)
 		clAge := formatRelativeAge(*tv.ClaimedAtMS, now)
-		fmt.Fprintf(&sb, "%s  %s %s %s %s\n",
-			theme.S(theme.Dim, "Claimed:"),
-			theme.S(theme.MagentaBold, "● by"),
-			theme.S(theme.WhiteBold, *tv.ClaimAuthor),
-			theme.S(theme.Dim, "·"),
-			theme.S(theme.Dim, fmt.Sprintf("%s (%s)", clTS, clAge)))
+		claimed := new(fieldLine).styled(theme.Dim, "Claimed:").text("  ").styled(theme.MagentaBold, "● by").
+			text(" ").startField().styled(theme.WhiteBold, cfg.storedLine(*tv.ClaimAuthor)).
+			text(" ").styled(theme.Dim, fmt.Sprintf("· %s (%s)", clTS, clAge))
+		sb.WriteString(claimed.render(cfg, theme))
 	} else {
 		fmt.Fprintf(&sb, "%s  %s\n", theme.S(theme.Dim, "Claimed:"), theme.S(theme.Dim, "no"))
 	}
@@ -65,11 +67,14 @@ func RenderTicketShow(tv *core.TicketView, includeComments bool, now time.Time, 
 			keys = append(keys, k)
 		}
 		slices.Sort(keys)
-		parts := make([]string, len(keys))
+		labels := new(fieldLine).styled(theme.Dim, "Labels:").text("   ").startField()
 		for i, k := range keys {
-			parts[i] = theme.S(theme.Blue, k+":"+tv.Labels[k])
+			if i > 0 {
+				labels.text("  ")
+			}
+			labels.styled(theme.Blue, k+":"+cfg.storedLine(tv.Labels[k]))
 		}
-		fmt.Fprintf(&sb, "%s   %s\n", theme.S(theme.Dim, "Labels:"), strings.Join(parts, "  "))
+		sb.WriteString(labels.render(cfg, theme))
 	}
 
 	if tv.Description != "" {
@@ -91,16 +96,22 @@ func RenderTicketShow(tv *core.TicketView, includeComments bool, now time.Time, 
 	if tv.ChildCount == 0 {
 		fmt.Fprintf(&sb, "  %s    %s\n", theme.S(theme.Dim, "children:"), theme.S(theme.Dim, "0"))
 	} else {
-		fmt.Fprintf(&sb, "  %s    %s %s\n", theme.S(theme.Dim, "children:"), formatCyanIDList(tv.Children, theme), theme.S(theme.Dim, fmt.Sprintf("(%d)", tv.ChildCount)))
+		children := new(fieldLine).text("  ").styled(theme.Dim, "children:").
+			text("    ").startField().ids(tv.Children, theme).
+			text(" ").styled(theme.Dim, fmt.Sprintf("(%d)", tv.ChildCount))
+		sb.WriteString(children.render(cfg, theme))
 	}
 	if len(tv.BlockedBy) > 0 {
-		fmt.Fprintf(&sb, "  %s  %s\n", theme.S(theme.Red, "blocked_by:"), formatCyanIDList(tv.BlockedBy, theme))
+		blockedBy := new(fieldLine).text("  ").styled(theme.Red, "blocked_by:").text("  ").startField().ids(tv.BlockedBy, theme)
+		sb.WriteString(blockedBy.render(cfg, theme))
 	}
 	if len(tv.Blocks) > 0 {
-		fmt.Fprintf(&sb, "  %s      %s\n", theme.S(theme.Yellow, "blocks:"), formatCyanIDList(tv.Blocks, theme))
+		blocks := new(fieldLine).text("  ").styled(theme.Yellow, "blocks:").text("      ").startField().ids(tv.Blocks, theme)
+		sb.WriteString(blocks.render(cfg, theme))
 	}
 	if len(tv.RelatedTo) > 0 {
-		fmt.Fprintf(&sb, "  %s  %s\n", theme.S(theme.Blue, "related_to:"), formatCyanIDList(tv.RelatedTo, theme))
+		relatedTo := new(fieldLine).text("  ").styled(theme.Blue, "related_to:").text("  ").startField().ids(tv.RelatedTo, theme)
+		sb.WriteString(relatedTo.render(cfg, theme))
 	}
 
 	if len(tv.Comments) > 0 {
@@ -108,30 +119,29 @@ func RenderTicketShow(tv *core.TicketView, includeComments bool, now time.Time, 
 		sb.WriteString(theme.SectionHeader(fmt.Sprintf("Comments (%d)", len(tv.Comments)), ruleW) + "\n")
 		if includeComments {
 			rail := theme.S(theme.Dim, "│")
-			elbow := theme.S(theme.Dim, "╭─")
 			for _, c := range tv.Comments {
 				sb.WriteByte('\n')
-				fmt.Fprintf(&sb, "%s %s %s\n",
-					elbow,
-					theme.S(theme.WhiteBold, c.Author),
-					theme.S(theme.Dim, fmt.Sprintf("· %s · %s", formatUTCSecond(c.CreatedAtMS), c.CommentID)))
+				commentHeader := new(fieldLine).styled(theme.Dim, "╭─").
+					text(" ").startField().styled(theme.WhiteBold, cfg.storedLine(c.Author)).
+					text(" ").styled(theme.Dim, fmt.Sprintf("· %s · %s", formatUTCSecond(c.CreatedAtMS), c.CommentID)).
+					withRail("│")
+				sb.WriteString(commentHeader.render(cfg, theme))
 				if len(c.PossiblyDivergedSlots) > 0 {
-					fmt.Fprintf(&sb, "%s %s %s\n",
-						rail,
-						theme.S(theme.Yellow, "possibly diverged:"),
-						strings.Join(c.PossiblyDivergedSlots, ", "))
+					slots := new(fieldLine).styled(theme.Dim, "│").add(divergedSlotsLine(" ", c.PossiblyDivergedSlots, theme).segments...)
+					slots.fieldColumn = displayWidth("│ possibly diverged: ")
+					sb.WriteString(slots.withRail("│").render(cfg, theme))
 				}
 				sb.WriteString(rail + "\n")
 				sb.WriteString(RenderMarkdown(c.Body, cfg, theme, rail+" ", rail))
 			}
 		} else {
 			for _, c := range tv.Comments {
-				fmt.Fprintf(&sb, "  %s  %s %s\n",
-					theme.S(theme.Dim, c.CommentID),
-					theme.S(theme.WhiteBold, c.Author),
-					theme.S(theme.Dim, "· "+formatUTCSecond(c.CreatedAtMS)))
+				commentLine := new(fieldLine).text("  ").styled(theme.Dim, c.CommentID).
+					text("  ").startField().styled(theme.WhiteBold, cfg.storedLine(c.Author)).
+					text(" ").styled(theme.Dim, "· "+formatUTCSecond(c.CreatedAtMS))
+				sb.WriteString(commentLine.render(cfg, theme))
 				if len(c.PossiblyDivergedSlots) > 0 {
-					fmt.Fprintf(&sb, "  %s %s\n", theme.S(theme.Yellow, "possibly diverged:"), strings.Join(c.PossiblyDivergedSlots, ", "))
+					sb.WriteString(divergedSlotsLine("  ", c.PossiblyDivergedSlots, theme).render(cfg, theme))
 				}
 			}
 			sb.WriteString("\n" + theme.S(theme.Dim, "Hint: Pass --include-comments to display full comment bodies.") + "\n")
@@ -142,20 +152,27 @@ func RenderTicketShow(tv *core.TicketView, includeComments bool, now time.Time, 
 
 // RenderTicketHistory renders the left-rail timeline (or --oneline) for ticket history (NP-CMD-TICKET-008).
 func RenderTicketHistory(entries []crdt.HistoryEntry, oneline bool, cfg DisplayConfig, theme Theme) string {
+	entries = sanitizeHistory(entries)
 	if oneline {
 		var sb strings.Builder
 		for _, e := range entries {
 			glyph, _ := historyEventStyle(e.OpType, theme)
-			summary := strings.Join(strings.Fields(historyOneLineSummary(e)), " ")
-			line := fmt.Sprintf("%s %s  %s  %s  %s  %s",
-				glyph, padRight(string(e.OpType), 14),
-				theme.S(theme.Dim, formatUTCSecond(int64(e.WallTimeMS))), // #nosec G115 -- bounded by MaxSafeUint
-				theme.S(theme.Dim, e.OpID),
-				theme.S(theme.WhiteBold, e.Author),
-				summary)
-			if cfg.IsTTY && !theme.Enabled {
-				line, _ = truncateDisplay(line, cfg.Width, true)
+			summary := cfg.storedLine(strings.Join(strings.Fields(historyOneLineSummary(e)), " "))
+			plain := lipgloss.NewStyle()
+			segments := []lineSegment{
+				{glyph + " " + padRight(string(e.OpType), 14) + "  ", plain},
+				{formatUTCSecond(int64(e.WallTimeMS)), theme.Dim}, // #nosec G115 -- bounded by MaxSafeUint
+				{"  ", plain},
+				{e.OpID, theme.Dim},
+				{"  ", plain},
+				{cfg.storedLine(e.Author), theme.WhiteBold},
+				{"  " + summary, plain},
 			}
+			maxColumns := math.MaxInt
+			if cfg.IsTTY {
+				maxColumns = cfg.Width
+			}
+			line := truncateSegments(segments, maxColumns, theme)
 			sb.WriteString(line + "\n")
 		}
 		return sb.String()
@@ -164,22 +181,31 @@ func RenderTicketHistory(entries []crdt.HistoryEntry, oneline bool, cfg DisplayC
 	var sb strings.Builder
 	for i, e := range entries {
 		last := i == len(entries)-1
-		rail := theme.S(theme.Dim, "│")
+		railText := "│"
 		if last {
-			rail = " "
+			railText = " "
 		}
+		rail := theme.S(theme.Dim, railText)
 		glyph, st := historyEventStyle(e.OpType, theme)
 		label := padRight(glyph+" "+string(e.OpType), 16)
-		fmt.Fprintf(&sb, "%s  %s  %s  %s\n",
-			theme.S(st, label),
-			theme.S(theme.Dim, formatUTCSecond(int64(e.WallTimeMS))), // #nosec G115 -- bounded by MaxSafeUint
-			theme.S(theme.Dim, e.OpID),
-			theme.S(theme.WhiteBold, e.Author))
+		eventLine := new(fieldLine).styled(st, label).
+			text("  ").styled(theme.Dim, formatUTCSecond(int64(e.WallTimeMS))). // #nosec G115 -- bounded by MaxSafeUint
+			text("  ").styled(theme.Dim, e.OpID).
+			text("  ").startField().styled(theme.WhiteBold, cfg.storedLine(e.Author)).
+			withRail(railText)
+		sb.WriteString(eventLine.render(cfg, theme))
 
 		prefix := rail + " "
+		// valueLine returns a line of this event that shows a value in full after its label.
+		valueLine := func(labelStyle lipgloss.Style, label string, valueStyle lipgloss.Style, value string) string {
+			line := new(fieldLine).styled(theme.Dim, railText).text(" ").styled(labelStyle, label).
+				text(" ").startField().styled(valueStyle, value).
+				withRail(railText)
+			return line.render(cfg, theme)
+		}
 		switch e.OpType {
 		case crdt.OpTicketCreate:
-			fmt.Fprintf(&sb, "%s%s %s\n", prefix, theme.S(theme.Dim, "title:"), e.Payload.Title)
+			sb.WriteString(valueLine(theme.Dim, "title:", lipgloss.NewStyle(), cfg.storedLine(e.Payload.Title)))
 			fmt.Fprintf(&sb, "%s%s %s  %s %s\n", prefix, theme.S(theme.Dim, "priority:"), theme.Priority(e.Payload.Priority), theme.S(theme.Dim, "state:"), theme.State(e.Payload.State))
 			if e.Payload.Parent != nil {
 				fmt.Fprintf(&sb, "%s%s %s\n", prefix, theme.S(theme.Dim, "parent:"), theme.S(theme.Cyan, *e.Payload.Parent))
@@ -205,12 +231,12 @@ func RenderTicketHistory(entries []crdt.HistoryEntry, oneline bool, cfg DisplayC
 			} else if e.Payload.Field == crdt.FieldPriority && e.Payload.FieldValue != nil {
 				fmt.Fprintf(&sb, "%s%s %s\n", prefix, theme.S(theme.Dim, "priority:"), theme.Priority(crdt.Priority(val)))
 			} else {
-				fmt.Fprintf(&sb, "%s%s %s\n", prefix, theme.S(theme.Dim, string(e.Payload.Field)+":"), val)
+				sb.WriteString(valueLine(theme.Dim, string(e.Payload.Field)+":", lipgloss.NewStyle(), cfg.storedLine(val)))
 			}
 		case crdt.OpStateSet:
 			fmt.Fprintf(&sb, "%s%s %s\n", prefix, theme.S(theme.Dim, "state:"), theme.State(e.Payload.State))
 		case crdt.OpLabelSet:
-			fmt.Fprintf(&sb, "%s%s %s\n", prefix, theme.S(theme.Green, "+"), theme.S(theme.Blue, e.Payload.LabelKey+":"+e.Payload.LabelValue))
+			sb.WriteString(valueLine(theme.Green, "+", theme.Blue, e.Payload.LabelKey+":"+cfg.storedLine(e.Payload.LabelValue)))
 		case crdt.OpLabelRemove:
 			fmt.Fprintf(&sb, "%s%s %s\n", prefix, theme.S(theme.Red, "-"), theme.S(theme.Blue, e.Payload.LabelKey))
 		case crdt.OpBlockingSet:
@@ -294,6 +320,7 @@ func historyOneLineSummary(e crdt.HistoryEntry) string {
 
 // RenderTicketProgress renders ticket progress with a 10-cell proportion bar.
 func RenderTicketProgress(res core.TicketProgressResult, theme Theme) string {
+	res.TicketID = sanitizeIdentifier(res.TicketID)
 	if res.Total == 0 {
 		return fmt.Sprintf("%s  %s 0 total (leaf ticket)  %s no\n",
 			theme.S(theme.CyanBold, res.TicketID),
@@ -321,13 +348,14 @@ func RenderTicketProgress(res core.TicketProgressResult, theme Theme) string {
 
 // RenderCommentShow renders a single comment detail view.
 func RenderCommentShow(m core.CommentMatch, cfg DisplayConfig, theme Theme) string {
+	m = sanitizeCommentMatch(m)
 	var sb strings.Builder
-	fmt.Fprintf(&sb, "%s  %s %s\n",
-		theme.S(theme.CyanBold, m.TicketID),
-		theme.S(theme.WhiteBold, m.Comment.Author),
-		theme.S(theme.Dim, fmt.Sprintf("· %s · %s", formatUTCSecond(m.Comment.CreatedAtMS), m.Comment.CommentID)))
+	header := new(fieldLine).styled(theme.CyanBold, m.TicketID).
+		text("  ").startField().styled(theme.WhiteBold, cfg.storedLine(m.Comment.Author)).
+		text(" ").styled(theme.Dim, fmt.Sprintf("· %s · %s", formatUTCSecond(m.Comment.CreatedAtMS), m.Comment.CommentID))
+	sb.WriteString(header.render(cfg, theme))
 	if len(m.Comment.PossiblyDivergedSlots) > 0 {
-		fmt.Fprintf(&sb, "  %s %s\n", theme.S(theme.Yellow, "possibly diverged:"), strings.Join(m.Comment.PossiblyDivergedSlots, ", "))
+		sb.WriteString(divergedSlotsLine("  ", m.Comment.PossiblyDivergedSlots, theme).render(cfg, theme))
 	}
 	sb.WriteString(theme.Rule(cfg.Width) + "\n")
 	sb.WriteString(RenderMarkdown(m.Comment.Body, cfg, theme, "  ", ""))
@@ -402,6 +430,7 @@ func RenderQueryTally(res core.TallyResult, cfg DisplayConfig, theme Theme) stri
 
 // RenderRelSummary renders grouped hierarchies, blocking chains, and related clusters.
 func RenderRelSummary(res core.RelSummaryResult, cfg DisplayConfig, theme Theme) string {
+	res = sanitizeRelSummary(res)
 	renderTheme := theme
 	if cfg.Accessible {
 		renderTheme = NewTheme(false)
@@ -418,11 +447,14 @@ func RenderRelSummary(res core.RelSummaryResult, cfg DisplayConfig, theme Theme)
 	sb.WriteByte('\n')
 	sb.WriteString(renderTheme.SectionHeader(fmt.Sprintf("Related Clusters (%d)", len(res.RelatedClusters)), ruleW) + "\n")
 	for i, c := range res.RelatedClusters {
-		parts := make([]string, len(c.MemberIDs))
+		cluster := new(fieldLine).text(fmt.Sprintf("  #%d  ", i+1)).startField()
 		for j, id := range c.MemberIDs {
-			parts[j] = renderTheme.S(renderTheme.Cyan, id)
+			if j > 0 {
+				cluster.text(" ").styled(renderTheme.Blue, "↔").text(" ")
+			}
+			cluster.styled(renderTheme.Cyan, id)
 		}
-		fmt.Fprintf(&sb, "  #%d  %s\n", i+1, strings.Join(parts, " "+renderTheme.S(renderTheme.Blue, "↔")+" "))
+		sb.WriteString(cluster.render(cfg, renderTheme))
 	}
 
 	scope := "Active tickets only (open, deferred)"
@@ -438,6 +470,7 @@ func RenderRelSummary(res core.RelSummaryResult, cfg DisplayConfig, theme Theme)
 
 // RenderRelGraph renders node-grouped adjacency list.
 func RenderRelGraph(res core.RelGraphResult, trunc bool, cfg DisplayConfig, theme Theme) string {
+	res = sanitizeRelGraph(res)
 	var sb strings.Builder
 	byNode := make(map[string][]core.GraphEdge)
 	for _, e := range res.Edges {
@@ -447,40 +480,43 @@ func RenderRelGraph(res core.RelGraphResult, trunc bool, cfg DisplayConfig, them
 		if i > 0 {
 			sb.WriteByte('\n')
 		}
-		cGlyph := theme.S(theme.Dim, "-")
-		if tv.Claimed {
-			cGlyph = theme.S(theme.MagentaBold, "●")
-		}
-		title, _ := truncateDisplay(tv.Title, max(16, cfg.Width-len(tv.TicketID)-20), trunc)
-		fmt.Fprintf(&sb, "%s  %s  %s  %s  %s\n",
-			theme.S(theme.CyanBold, tv.TicketID),
-			theme.Priority(tv.Priority),
-			theme.StatePadded(tv.State, 8),
-			cGlyph,
-			title)
-		var parents, blockedBy, related []string
+		title, _ := truncateDisplay(cfg.storedLine(tv.Title), max(16, cfg.Width-len(tv.TicketID)-20), trunc)
+		titleLine := new(fieldLine).styled(theme.CyanBold, tv.TicketID).
+			text("  ").priority(tv.Priority, theme).
+			text("  ").paddedState(tv.State, 8, theme).
+			text("  ").flag(tv.Claimed, theme.MagentaBold, "●", theme).
+			text("  ").startField().text(title)
+		sb.WriteString(titleLine.render(cfg, theme))
+		parents := new(fieldLine).text("  ").styled(theme.Dim, "parent:").text("      ").startField()
+		hasParent := false
+		var blockedBy, related []string
 		for _, e := range byNode[tv.TicketID] {
 			switch e.EdgeType {
 			case "parent":
-				s := theme.S(theme.Cyan, e.TargetID)
-				if e.Dangling {
-					s += "  " + theme.S(theme.YellowBold, "[dangling_parent]")
+				if hasParent {
+					parents.text(", ")
 				}
-				parents = append(parents, s)
+				hasParent = true
+				parents.styled(theme.Cyan, e.TargetID)
+				if e.Dangling {
+					parents.text("  ").styled(theme.YellowBold, "[dangling_parent]")
+				}
 			case "blocked_by":
-				blockedBy = append(blockedBy, theme.S(theme.Cyan, e.TargetID))
+				blockedBy = append(blockedBy, e.TargetID)
 			case "related_to":
-				related = append(related, theme.S(theme.Cyan, e.TargetID))
+				related = append(related, e.TargetID)
 			}
 		}
-		if len(parents) > 0 {
-			fmt.Fprintf(&sb, "  %s      %s\n", theme.S(theme.Dim, "parent:"), strings.Join(parents, ", "))
+		if hasParent {
+			sb.WriteString(parents.render(cfg, theme))
 		}
 		if len(blockedBy) > 0 {
-			fmt.Fprintf(&sb, "  %s  %s\n", theme.S(theme.Red, "blocked_by:"), strings.Join(blockedBy, ", "))
+			blockedByLine := new(fieldLine).text("  ").styled(theme.Red, "blocked_by:").text("  ").startField().ids(blockedBy, theme)
+			sb.WriteString(blockedByLine.render(cfg, theme))
 		}
 		if len(related) > 0 {
-			fmt.Fprintf(&sb, "  %s  %s\n", theme.S(theme.Blue, "related_to:"), strings.Join(related, ", "))
+			relatedLine := new(fieldLine).text("  ").styled(theme.Blue, "related_to:").text("  ").startField().ids(related, theme)
+			sb.WriteString(relatedLine.render(cfg, theme))
 		}
 	}
 	scope := "open, deferred"
@@ -496,6 +532,7 @@ func RenderRelGraph(res core.RelGraphResult, trunc bool, cfg DisplayConfig, them
 
 // RenderRelTree renders lsblk-style fixed left columns + hierarchy tree.
 func RenderRelTree(res core.RelTreeResult, trunc bool, cfg DisplayConfig, theme Theme) string {
+	res = sanitizeRelTree(res)
 	ascii := useASCIITree(cfg, theme)
 	glyphs := selectTreeGlyphs(ascii)
 	if ascii {
@@ -508,6 +545,8 @@ func RenderRelTree(res core.RelTreeResult, trunc bool, cfg DisplayConfig, theme 
 	}
 	sb.WriteString(theme.S(theme.Dim, "  PRI  STATE     HIERARCHY") + "\n")
 
+	const treeColumn = 16 // Where the tree starts, after the marker, priority, and state.
+
 	cycleParentID := ""
 	if res.CycleDetected {
 		cycleParentID = res.CycleParentID
@@ -516,51 +555,55 @@ func RenderRelTree(res core.RelTreeResult, trunc bool, cfg DisplayConfig, theme 
 	var anyCollapsed, anyTrunc bool
 	var walk func(n *core.TreeNode, prefix string, childPrefix string, isRoot bool)
 	walk = func(n *core.TreeNode, prefix, childPrefix string, isRoot bool) {
-		marker := " "
+		priorityStyle := theme.priorityStyle(n.Priority)
+		idStyle, titleStyle := theme.Cyan, lipgloss.NewStyle()
 		if n.Focused {
-			marker = theme.S(theme.BlueBold, glyphs.focus)
-		}
-		pri := theme.Priority(n.Priority)
-		st := theme.StatePadded(n.State, 8)
-		idStr := theme.S(theme.Cyan, n.TicketID)
-		titleStr := n.Title
-		if n.Focused {
-			idStr = theme.S(theme.CyanBold, n.TicketID)
-			titleStr = theme.S(theme.WhiteBold, n.Title)
+			idStyle, titleStyle = theme.CyanBold, theme.WhiteBold
 		} else if n.State == crdt.StateClosed {
-			pri = theme.S(theme.Dim, string(n.Priority))
-			titleStr = theme.S(theme.Dim, n.Title)
-		}
-		if trunc && cfg.IsTTY {
-			budget := max(12, cfg.Width-18-utf8.RuneCountInString(prefix)-len(n.TicketID)-2)
-			var t bool
-			titleStr, t = truncateDisplay(n.Title, budget, true)
-			if t {
-				anyTrunc = true
-			}
-			if n.Focused {
-				titleStr = theme.S(theme.WhiteBold, titleStr)
-			} else if n.State == crdt.StateClosed {
-				titleStr = theme.S(theme.Dim, titleStr)
-			}
+			priorityStyle, titleStyle = theme.Dim, theme.Dim
 		}
 		collapsedSuffix := ""
 		if !n.Expanded && n.ChildCount > 0 {
 			anyCollapsed = true
-			collapsedSuffix = " " + theme.S(theme.Dim, fmt.Sprintf("(+%d children)", n.ChildCount))
+			collapsedSuffix = fmt.Sprintf("(+%d children)", n.ChildCount)
 		}
-		treePart := ""
-		if !isRoot {
-			treePart = theme.S(theme.Dim, prefix)
+		title := cfg.storedLine(n.Title)
+		if trunc && cfg.IsTTY {
+			budget := max(12, cfg.Width-18-displayWidth(prefix)-len(n.TicketID)-2-displayWidth(" "+collapsedSuffix))
+			var t bool
+			title, t = truncateDisplay(title, budget, true)
+			if t {
+				anyTrunc = true
+			}
 		}
-		line := fmt.Sprintf("%s %s  %s  %s%s  %s%s", marker, pri, st, treePart, idStr, titleStr, collapsedSuffix)
-		sb.WriteString(line + "\n")
 
 		hasCycleGhost := res.CycleDetected && n.TicketID == cycleParentID
 		totalChildren := len(n.Children)
 		if hasCycleGhost {
 			totalChildren++
 		}
+
+		line := new(fieldLine)
+		if n.Focused {
+			line.styled(theme.BlueBold, glyphs.focus)
+		} else {
+			line.text(" ")
+		}
+		line.text(" ").styled(priorityStyle, string(n.Priority)).text("  ").paddedState(n.State, 8, theme).text("  ")
+		// Continuation lines keep the rails that lead to later siblings and to children.
+		rail := strings.Repeat(" ", treeColumn) + childPrefix
+		if totalChildren > 0 {
+			rail += glyphs.pipe
+		}
+		if !isRoot {
+			line.styled(theme.Dim, prefix)
+		}
+		line.styled(idStyle, n.TicketID).text("  ").startField().styled(titleStyle, title).withRail(rail)
+		if collapsedSuffix != "" {
+			line.text(" ").styled(theme.Dim, collapsedSuffix)
+		}
+		sb.WriteString(line.render(cfg, theme))
+
 		for i, c := range n.Children {
 			last := i == totalChildren-1
 			branch := glyphs.branch
@@ -573,7 +616,7 @@ func RenderRelTree(res core.RelTreeResult, trunc bool, cfg DisplayConfig, theme 
 		}
 		if hasCycleGhost {
 			fmt.Fprintf(&sb, "%s%s%s %s\n",
-				strings.Repeat(" ", 16),
+				strings.Repeat(" ", treeColumn),
 				theme.S(theme.Dim, childPrefix+glyphs.last),
 				theme.S(theme.Cyan, res.Root.TicketID),
 				theme.S(theme.RedBold, "[cycle]"))

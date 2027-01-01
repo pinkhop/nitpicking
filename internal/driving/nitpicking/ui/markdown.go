@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"strings"
 
-	"charm.land/lipgloss/v2"
 	"github.com/yuin/goldmark"
 	"github.com/yuin/goldmark/ast"
 	"github.com/yuin/goldmark/extension"
@@ -15,6 +14,7 @@ import (
 // RenderMarkdown renders GFM prose for TTY display using Codex-style layout,
 // full available TTY width, depth-prefixed headings, ANSI-styled inline spans,
 // hanging-indent lists, and width-aware row-ruled tables.
+// On a TTY, it escapes control and bidirectional characters in src but keeps its line breaks.
 // When !cfg.IsTTY, it returns src verbatim without wrapping.
 func RenderMarkdown(src string, cfg DisplayConfig, theme Theme, basePrefix, blankLine string) string {
 	if src == "" {
@@ -37,11 +37,11 @@ func RenderMarkdown(src string, cfg DisplayConfig, theme Theme, basePrefix, blan
 	}
 
 	md := goldmark.New(goldmark.WithExtensions(extension.GFM))
-	srcBytes := []byte(src)
+	srcBytes := []byte(sanitizeProse(src))
 	doc := md.Parser().Parse(text.NewReader(srcBytes))
 
 	wrapWidth := max(40, cfg.Width)
-	contentWidth := max(20, wrapWidth-lipgloss.Width(basePrefix))
+	contentWidth := max(20, wrapWidth-displayWidth(basePrefix))
 
 	r := &mdTTYRenderer{
 		src:          srcBytes,
@@ -107,7 +107,7 @@ func (r *mdTTYRenderer) renderBlock(n ast.Node, indent string) {
 	case *ast.List:
 		r.renderList(node, indent)
 	case *ast.ThematicBreak:
-		avail := max(10, r.contentWidth-lipgloss.Width(indent))
+		avail := max(10, r.contentWidth-displayWidth(indent))
 		r.writeLine(indent, r.theme.S(r.theme.Dim, strings.Repeat("─", min(40, avail))))
 	case *ast.HTMLBlock:
 		// Render raw HTML-like lines literally (e.g. <ticket_id>) instead of stripping.
@@ -193,7 +193,7 @@ func (r *mdTTYRenderer) renderList(list *ast.List, indent string) {
 			markerStyled = r.theme.S(r.theme.MDBullet, markerRaw)
 		}
 
-		hangIndent := indent + strings.Repeat(" ", lipgloss.Width(markerRaw))
+		hangIndent := indent + strings.Repeat(" ", displayWidth(markerRaw))
 		firstChild := li.FirstChild()
 		if firstChild == nil {
 			r.writeLine(indent, markerStyled)
@@ -234,8 +234,8 @@ func (r *mdTTYRenderer) renderInlineParagraph(node ast.Node, firstIndent, contIn
 }
 
 func (r *mdTTYRenderer) writeWrappedSpans(firstIndent, contIndent string, spans []mdSpan, spaceStyle mdInlineStyle) {
-	availFirst := max(15, r.contentWidth-lipgloss.Width(firstIndent))
-	availCont := max(15, r.contentWidth-lipgloss.Width(contIndent))
+	availFirst := max(15, r.contentWidth-displayWidth(firstIndent))
+	availCont := max(15, r.contentWidth-displayWidth(contIndent))
 
 	wrapped := wrapStyledSpans(spans, availFirst, availCont, spaceStyle, r.theme)
 	for i, wl := range wrapped {

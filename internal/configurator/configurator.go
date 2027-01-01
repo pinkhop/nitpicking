@@ -42,7 +42,7 @@ func New() *App {
 	clk := systemClock{}
 	rng := cryptoRandom{}
 	return &App{
-		service: core.NewService(store, bundles, clk, rng),
+		service: core.NewService(store, store, store, store, bundles, clk, rng),
 		clock:   clk,
 		rng:     rng,
 	}

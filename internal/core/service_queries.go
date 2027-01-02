@@ -323,7 +323,7 @@ func (s *Service) QuerySearch(ctx context.Context, req QuerySearchRequest) ([]Qu
 			tq.SearchQuery = new(req.Query)
 			tq.IncludeComments = req.IncludeComments
 		},
-		load: hydrateOptions{includeComments: req.IncludeComments, includeClaims: true},
+		load: hydrateOptions{includeComments: req.IncludeComments, includeChildren: true, includeClaims: true},
 	})
 	if err != nil {
 		return nil, err

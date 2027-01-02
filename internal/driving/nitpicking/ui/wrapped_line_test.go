@@ -52,7 +52,7 @@ func longFieldCases() []longFieldCase {
 		{"ready title", 17, "", func(s string, cfg DisplayConfig, th Theme) string {
 			return RenderReady(titled(s), nil, false, cfg, th)
 		}},
-		{"query list title", 32, "", func(s string, cfg DisplayConfig, th Theme) string {
+		{"query list title", 34, "", func(s string, cfg DisplayConfig, th Theme) string {
 			return RenderQueryList(titled(s), nil, false, "", cfg, th)
 		}},
 		{"query blocked title", 20, "", func(s string, cfg DisplayConfig, th Theme) string {
@@ -64,7 +64,7 @@ func longFieldCases() []longFieldCase {
 		{"claim list author", 15, "", func(s string, cfg DisplayConfig, th Theme) string {
 			return RenderClaimList(claimedBy(s), nil, now, cfg, th)
 		}},
-		{"query search title", 32, "", func(s string, cfg DisplayConfig, th Theme) string {
+		{"query search title", 34, "", func(s string, cfg DisplayConfig, th Theme) string {
 			return RenderQuerySearch([]core.QuerySearchHit{{Ticket: titled(s)[0]}}, "zz", false, cfg, th)
 		}},
 		{"query search author", 15, "", func(s string, cfg DisplayConfig, th Theme) string {

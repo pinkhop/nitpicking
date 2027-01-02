@@ -49,13 +49,13 @@ func RenderReady(tickets []*core.TicketView, orderBy []string, trunc bool, cfg D
 	return sb.String()
 }
 
-// RenderQueryList renders query list and query closable (TTY 6-col table or piped TSV).
+// RenderQueryList renders query list and query closable (TTY 7-col table or piped TSV).
 func RenderQueryList(tickets []*core.TicketView, orderBy []string, trunc bool, emptyMsg string, cfg DisplayConfig, theme Theme) string {
 	tickets = sanitizeTickets(tickets)
 	if !cfg.IsTTY {
 		var sb strings.Builder
 		for _, tv := range tickets {
-			fmt.Fprintf(&sb, "%s\t%s\t%s\t%t\t%t\t%s\n", tv.TicketID, tv.Priority, tv.State, tv.Ready, tv.Claimed, tv.Title)
+			fmt.Fprintf(&sb, "%s\t%s\t%s\t%t\t%t\t%t\t%s\n", tv.TicketID, tv.Priority, tv.State, tv.Ready, tv.Claimed, tv.ChildCount > 0, tv.Title)
 		}
 		return sb.String()
 	}
@@ -64,10 +64,10 @@ func RenderQueryList(tickets []*core.TicketView, orderBy []string, trunc bool, e
 	}
 
 	idWidth := maxIDWidth(tickets)
-	titleBudget := max(14, cfg.Width-idWidth-2-3-2-8-2-3-2)
+	titleBudget := max(14, cfg.Width-idWidth-2-3-2-8-2-5-2)
 
 	var sb strings.Builder
-	sb.WriteString(theme.S(theme.Dim, fmt.Sprintf("%s  PRI  %s  R C  TITLE", padRight("ID", idWidth), padRight("STATE", 8))) + "\n")
+	sb.WriteString(theme.S(theme.Dim, fmt.Sprintf("%s  PRI  %s  R C D  TITLE", padRight("ID", idWidth), padRight("STATE", 8))) + "\n")
 	anyTrunc := false
 	for _, tv := range tickets {
 		title, t := truncateDisplay(cfg.storedLine(tv.Title), titleBudget, trunc)
@@ -83,10 +83,11 @@ func RenderQueryList(tickets []*core.TicketView, orderBy []string, trunc bool, e
 			text("  ").paddedState(tv.State, 8, theme).
 			text("  ").flag(tv.Ready, theme.GreenBold, "✓", theme).
 			text(" ").flag(tv.Claimed, theme.MagentaBold, "●", theme).
+			text(" ").flag(tv.ChildCount > 0, theme.CyanBold, "+", theme).
 			text("  ").startField().styled(titleStyle, title)
 		sb.WriteString(line.render(cfg, theme))
 	}
-	fmt.Fprintf(&sb, "\n%s\n", theme.S(theme.Dim, fmt.Sprintf("%d ticket(s)  ·  R: ✓ ready, C: ● claimed%s", len(tickets), orderByFooterSuffix(orderBy))))
+	fmt.Fprintf(&sb, "\n%s\n", theme.S(theme.Dim, fmt.Sprintf("%d ticket(s)  ·  R: ✓ ready, C: ● claimed, D: + has descendants%s", len(tickets), orderByFooterSuffix(orderBy))))
 	if anyTrunc {
 		sb.WriteString(theme.S(theme.Dim, "Hint: Pass --no-trunc to display full titles.") + "\n")
 	}
@@ -191,8 +192,8 @@ func RenderQuerySearch(hits []core.QuerySearchHit, query string, includeComments
 		var sb strings.Builder
 		for _, h := range hits {
 			tv := h.Ticket
-			fmt.Fprintf(&sb, "%s\t%s\t%s\t%t\t%t\t%s\t%t\t%s\n",
-				tv.TicketID, tv.Priority, tv.State, tv.Ready, tv.Claimed, tv.Author, h.MatchedAuthor, tv.Title)
+			fmt.Fprintf(&sb, "%s\t%s\t%s\t%t\t%t\t%t\t%s\t%t\t%s\n",
+				tv.TicketID, tv.Priority, tv.State, tv.Ready, tv.Claimed, tv.ChildCount > 0, tv.Author, h.MatchedAuthor, tv.Title)
 		}
 		return sb.String()
 	}
@@ -218,6 +219,7 @@ func RenderQuerySearch(hits []core.QuerySearchHit, query string, includeComments
 			text("  ").paddedState(tv.State, 8, theme).
 			text("  ").flag(tv.Ready, theme.GreenBold, "✓", theme).
 			text(" ").flag(tv.Claimed, theme.MagentaBold, "●", theme).
+			text(" ").flag(tv.ChildCount > 0, theme.CyanBold, "+", theme).
 			text("  ").startField().add(highlightedSegments(cfg.storedLine(tv.Title), cfg.storedLine(query), theme)...)
 		sb.WriteString(titleLine.render(cfg, theme))
 		if strings.Contains(strings.ToLower(tv.Description), qFold) {
@@ -240,7 +242,7 @@ func RenderQuerySearch(hits []core.QuerySearchHit, query string, includeComments
 			sb.WriteString(authorLine.render(cfg, theme))
 		}
 	}
-	fmt.Fprintf(&sb, "\n%s\n", theme.S(theme.Dim, fmt.Sprintf("%d matching ticket(s)  ·  R: ✓ ready, C: ● claimed", len(hits))))
+	fmt.Fprintf(&sb, "\n%s\n", theme.S(theme.Dim, fmt.Sprintf("%d matching ticket(s)  ·  R: ✓ ready, C: ● claimed, D: + has descendants", len(hits))))
 	return sb.String()
 }
 

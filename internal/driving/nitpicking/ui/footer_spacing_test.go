@@ -357,7 +357,7 @@ func TestFooterBlankLine_NonTTYAndOnelineUnchanged(t *testing.T) {
 		want string
 	}{
 		{"ready TSV", ui.RenderReady(tickets, nil, true, cfg, theme), "APP-aaaaaa\tP1\tTask A\n"},
-		{"query list TSV", ui.RenderQueryList(tickets, nil, true, "empty", cfg, theme), "APP-aaaaaa\tP1\topen\ttrue\tfalse\tTask A\n"},
+		{"query list TSV", ui.RenderQueryList(tickets, nil, true, "empty", cfg, theme), "APP-aaaaaa\tP1\topen\ttrue\tfalse\tfalse\tTask A\n"},
 		{"ticket delete TSV", ui.RenderTicketDelete(core.TicketDeleteResult{
 			TicketID: "APP-aaaaaa", HadChildren: true, ChildrenMode: core.ChildrenDetach,
 			TicketOutcomes: []core.TicketDeleteOutcome{{TicketID: "APP-aaaaaa", Outcome: "deleted"}},

@@ -1,6 +1,7 @@
-ID          PRI  STATE     R C  TITLE
-APP-111111  P1   open      ✓ -  Ready leaf
-APP-222222  P2   open      - ●  Claimed task
-APP-333333  P3   closed    - -  Done task
+ID          PRI  STATE     R C D  TITLE
+APP-111111  P1   open      ✓ - -  Ready leaf
+APP-222222  P2   open      - ● -  Claimed task
+APP-333333  P3   closed    - - -  Done task
+APP-444444  P4   open      - - +  Open parent
 
-3 ticket(s)  ·  R: ✓ ready, C: ● claimed
+4 ticket(s)  ·  R: ✓ ready, C: ● claimed, D: + has descendants

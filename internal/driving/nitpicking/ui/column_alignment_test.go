@@ -83,6 +83,8 @@ func alignmentTickets() []*core.TicketView {
 				State:    state,
 				Ready:    n%4 == 0,
 				Claimed:  n%4 == 1,
+				// Sets and clears the marker in every combination with the other two flags.
+				ChildCount: n % 3,
 			})
 		}
 	}
@@ -102,6 +104,7 @@ func TestTableViews_TerminalOutput_AlignsValuesUnderHeadersWithinWidth(t *testin
 			{"STATE", string(tv.State)},
 			{"R", flagGlyph(tv.Ready, "✓")},
 			{"C", flagGlyph(tv.Claimed, "●")},
+			{"D", flagGlyph(tv.ChildCount > 0, "+")},
 			{"TITLE", "Title"},
 		}
 	}
@@ -249,7 +252,7 @@ func TestHeaderlessViews_TerminalOutput_PadPriorityLikeTables(t *testing.T) {
 	}{
 		{"claim list", RenderClaimList(tickets, nil, time.UnixMilli(claimedAtMS), cfg, theme), "APP-111111  P1   open      Rotate keys"},
 		{"query blocked", RenderQueryBlocked(tickets, nil, true, cfg, theme), "APP-111111  P1   ●  Rotate keys"},
-		{"query search", RenderQuerySearch([]core.QuerySearchHit{{Ticket: tickets[0]}}, "rotate", false, cfg, theme), "APP-111111  P1   open      - ●  Rotate keys"},
+		{"query search", RenderQuerySearch([]core.QuerySearchHit{{Ticket: tickets[0]}}, "rotate", false, cfg, theme), "APP-111111  P1   open      - ● -  Rotate keys"},
 		{"rel graph", RenderRelGraph(core.RelGraphResult{Nodes: tickets}, true, cfg, theme), "APP-111111  P1   open      ●  Rotate keys"},
 	}
 	for _, tc := range cases {
@@ -529,7 +532,7 @@ func TestHeaderlessViews_PipedOutput_KeepPriorityUnpadded(t *testing.T) {
 	}{
 		{"claim list", RenderClaimList(tickets, nil, time.UnixMilli(claimedAtMS), cfg, theme), "APP-111111\tP1\topen\talice\t2026-12-15T11:30:00Z\tRotate keys\n"},
 		{"query blocked", RenderQueryBlocked(tickets, nil, true, cfg, theme), "APP-111111\tP1\ttrue\tAPP-222222\t\tRotate keys\n"},
-		{"query search", RenderQuerySearch([]core.QuerySearchHit{{Ticket: tickets[0]}}, "rotate", false, cfg, theme), "APP-111111\tP1\topen\tfalse\ttrue\tbob\tfalse\tRotate keys\n"},
+		{"query search", RenderQuerySearch([]core.QuerySearchHit{{Ticket: tickets[0]}}, "rotate", false, cfg, theme), "APP-111111\tP1\topen\tfalse\ttrue\tfalse\tbob\tfalse\tRotate keys\n"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

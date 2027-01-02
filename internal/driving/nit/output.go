@@ -163,24 +163,26 @@ func appendHexEscape4(dst []byte, r rune) []byte {
 }
 
 type ticketSummaryJSON struct {
-	TicketID string `json:"ticket_id"`
-	Title    string `json:"title"`
-	Priority string `json:"priority"`
-	State    string `json:"state"`
-	Ready    bool   `json:"ready"`
-	Claimed  bool   `json:"claimed"`
+	TicketID   string `json:"ticket_id"`
+	Title      string `json:"title"`
+	Priority   string `json:"priority"`
+	State      string `json:"state"`
+	Ready      bool   `json:"ready"`
+	Claimed    bool   `json:"claimed"`
+	ChildCount int    `json:"child_count"`
 }
 
 func toTicketSummariesJSON(list []*core.TicketView) []ticketSummaryJSON {
 	out := make([]ticketSummaryJSON, len(list))
 	for i, tv := range list {
 		out[i] = ticketSummaryJSON{
-			TicketID: tv.TicketID,
-			Title:    tv.Title,
-			Priority: string(tv.Priority),
-			State:    string(tv.State),
-			Ready:    tv.Ready,
-			Claimed:  tv.Claimed,
+			TicketID:   tv.TicketID,
+			Title:      tv.Title,
+			Priority:   string(tv.Priority),
+			State:      string(tv.State),
+			Ready:      tv.Ready,
+			Claimed:    tv.Claimed,
+			ChildCount: tv.ChildCount,
 		}
 	}
 	return out

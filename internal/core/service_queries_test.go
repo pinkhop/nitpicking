@@ -905,6 +905,188 @@ func TestService_QuerySearch_MatchesFallbackAndFilters(t *testing.T) {
 	})
 }
 
+// TestService_SummaryCommands_CountChildren covers every service method whose views show whether
+// a ticket has children, because loading child counts is optional in the code they share.
+func TestService_SummaryCommands_CountChildren(t *testing.T) {
+	t.Parallel()
+
+	const (
+		leaf             = "APP-aaaaaa"
+		openParent       = "APP-bbbbbb"
+		openChild        = "APP-cccccc"
+		mixedParent      = "APP-dddddd"
+		mixedOpen        = "APP-eeeeee"
+		mixedDeferred    = "APP-ffffff"
+		mixedClosed      = "APP-gggggg"
+		closableParent   = "APP-hhhhhh"
+		closableClosed1  = "APP-jjjjjj"
+		closableClosed2  = "APP-kkkkkk"
+		deferredParent   = "APP-mmmmmm"
+		deferredsClosed  = "APP-nnnnnn"
+		closedParent     = "APP-pppppp"
+		closedsClosed    = "APP-qqqqqq"
+		formerParent     = "APP-rrrrrr"
+		deletedChild     = "APP-ssssss"
+		grandparent      = "APP-tttttt"
+		middle           = "APP-vvvvvv"
+		grandchild       = "APP-wwwwww"
+		secondGrandchild = "APP-xxxxxx"
+	)
+	everyTicket := map[string]int{
+		leaf: 0, openParent: 1, openChild: 0,
+		mixedParent: 3, mixedOpen: 0, mixedDeferred: 0, mixedClosed: 0,
+		closableParent: 2, closableClosed1: 0, closableClosed2: 0,
+		deferredParent: 1, deferredsClosed: 0,
+		closedParent: 1, closedsClosed: 0,
+		formerParent: 0,
+		grandparent:  1, middle: 2, grandchild: 0, secondGrandchild: 0,
+	}
+	countViews := func(views []*core.TicketView) map[string]int {
+		counts := make(map[string]int, len(views))
+		for _, tv := range views {
+			counts[tv.TicketID] = tv.ChildCount
+		}
+		return counts
+	}
+
+	cases := []struct {
+		name string
+		run  func(t *testing.T, svc *core.Service) ([]*core.TicketView, error)
+		want map[string]int
+	}{
+		{
+			name: "query list",
+			run: func(t *testing.T, svc *core.Service) ([]*core.TicketView, error) {
+				t.Helper()
+				return svc.QueryList(t.Context(), core.QueryListRequest{Shared: human()})
+			},
+			want: everyTicket,
+		},
+		{
+			name: "query search",
+			run: func(t *testing.T, svc *core.Service) ([]*core.TicketView, error) {
+				t.Helper()
+				hits, err := svc.QuerySearch(t.Context(), core.QuerySearchRequest{Shared: human(), Query: "Ticket"})
+				views := make([]*core.TicketView, len(hits))
+				for i, hit := range hits {
+					views[i] = hit.Ticket
+				}
+				return views, err
+			},
+			want: everyTicket,
+		},
+		// The next cases match parents but none of their children, whose rows must then be loaded
+		// just to be counted. Without an open match, a different load does that.
+		{
+			name: "query list without the children, open and non-open parents",
+			run: func(t *testing.T, svc *core.Service) ([]*core.TicketView, error) {
+				t.Helper()
+				return svc.QueryList(t.Context(), core.QueryListRequest{Shared: human(), CreatedBy: "planner", CreatedBySet: true})
+			},
+			want: map[string]int{closableParent: 2, deferredParent: 1, closedParent: 1},
+		},
+		{
+			name: "query list without the children, non-open parent only",
+			run: func(t *testing.T, svc *core.Service) ([]*core.TicketView, error) {
+				t.Helper()
+				return svc.QueryList(t.Context(), core.QueryListRequest{
+					Shared: human(), CreatedBy: "planner", CreatedBySet: true, States: []string{"deferred"},
+				})
+			},
+			want: map[string]int{deferredParent: 1},
+		},
+		{
+			name: "query search without the children, open and non-open parents",
+			run: func(t *testing.T, svc *core.Service) ([]*core.TicketView, error) {
+				t.Helper()
+				hits, err := svc.QuerySearch(t.Context(), core.QuerySearchRequest{Shared: human(), Query: "planner"})
+				views := make([]*core.TicketView, len(hits))
+				for i, hit := range hits {
+					views[i] = hit.Ticket
+				}
+				return views, err
+			},
+			want: map[string]int{closableParent: 2, deferredParent: 1, closedParent: 1},
+		},
+		{
+			name: "query closable",
+			run: func(t *testing.T, svc *core.Service) ([]*core.TicketView, error) {
+				t.Helper()
+				return svc.QueryClosable(t.Context(), core.QueryClosableRequest{Shared: human()})
+			},
+			want: map[string]int{closableParent: 2},
+		},
+		{
+			name: "ready",
+			run: func(t *testing.T, svc *core.Service) ([]*core.TicketView, error) {
+				t.Helper()
+				return svc.Ready(t.Context(), core.ReadyRequest{Shared: human()})
+			},
+			want: map[string]int{leaf: 0, openChild: 0, mixedOpen: 0, formerParent: 0, grandchild: 0, secondGrandchild: 0},
+		},
+		{
+			name: "rel graph with closed tickets",
+			run: func(t *testing.T, svc *core.Service) ([]*core.TicketView, error) {
+				t.Helper()
+				graph, err := svc.RelGraph(t.Context(), human(), true)
+				return graph.Nodes, err
+			},
+			want: everyTicket,
+		},
+		{
+			name: "rel graph without closed tickets",
+			run: func(t *testing.T, svc *core.Service) ([]*core.TicketView, error) {
+				t.Helper()
+				graph, err := svc.RelGraph(t.Context(), human(), false)
+				return graph.Nodes, err
+			},
+			want: map[string]int{
+				leaf: 0, openParent: 1, openChild: 0, mixedParent: 3, mixedOpen: 0, mixedDeferred: 0,
+				closableParent: 2, deferredParent: 1, formerParent: 0,
+				grandparent: 1, middle: 2, grandchild: 0, secondGrandchild: 0,
+			},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			// Given
+			svc, _ := newSeededWorkspace(
+				t,
+				seedTicket{ID: leaf},
+				seedTicket{ID: openParent},
+				seedTicket{ID: openChild, Parent: openParent},
+				seedTicket{ID: mixedParent},
+				seedTicket{ID: mixedOpen, Parent: mixedParent},
+				seedTicket{ID: mixedDeferred, Parent: mixedParent, State: crdt.StateDeferred},
+				seedTicket{ID: mixedClosed, Parent: mixedParent, State: crdt.StateClosed},
+				seedTicket{ID: closableParent, Author: "planner"},
+				seedTicket{ID: closableClosed1, Parent: closableParent, State: crdt.StateClosed},
+				seedTicket{ID: closableClosed2, Parent: closableParent, State: crdt.StateClosed},
+				seedTicket{ID: deferredParent, Author: "planner", State: crdt.StateDeferred},
+				seedTicket{ID: deferredsClosed, Parent: deferredParent, State: crdt.StateClosed},
+				seedTicket{ID: closedParent, Author: "planner", State: crdt.StateClosed},
+				seedTicket{ID: closedsClosed, Parent: closedParent, State: crdt.StateClosed},
+				seedTicket{ID: formerParent},
+				seedTicket{ID: deletedChild, Parent: formerParent, Deleted: true},
+				seedTicket{ID: grandparent},
+				seedTicket{ID: middle, Parent: grandparent},
+				seedTicket{ID: grandchild, Parent: middle},
+				seedTicket{ID: secondGrandchild, Parent: middle},
+			)
+
+			// When
+			views, err := tc.run(t, svc)
+			// Then
+			if err != nil {
+				t.Fatalf("%s failed: %v", tc.name, err)
+			}
+			requireSame(t, "child counts", tc.want, countViews(views))
+		})
+	}
+}
+
 func TestService_QueryTally_CountsAndEmptyWorkspace(t *testing.T) {
 	t.Parallel()
 

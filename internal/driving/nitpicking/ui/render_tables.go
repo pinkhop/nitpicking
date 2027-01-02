@@ -42,7 +42,8 @@ func RenderReady(tickets []*core.TicketView, orderBy []string, trunc bool, cfg D
 			text("  ").startField().text(title)
 		sb.WriteString(line.render(cfg, theme))
 	}
-	fmt.Fprintf(&sb, "\n%s\n", theme.S(theme.Dim, fmt.Sprintf("%d ready ticket(s)%s", len(tickets), orderByFooterSuffix(orderBy))))
+	fmt.Fprintf(&sb, "\n%s\n", theme.S(theme.Dim, fmt.Sprintf("%d ready ticket(s)", len(tickets))))
+	sb.WriteString(orderByFooter(orderBy, cfg, theme))
 	if anyTrunc {
 		sb.WriteString(theme.S(theme.Dim, "Hint: Pass --no-trunc to display full titles.") + "\n")
 	}
@@ -87,7 +88,8 @@ func RenderQueryList(tickets []*core.TicketView, orderBy []string, trunc bool, e
 			text("  ").startField().styled(titleStyle, title)
 		sb.WriteString(line.render(cfg, theme))
 	}
-	fmt.Fprintf(&sb, "\n%s\n", theme.S(theme.Dim, fmt.Sprintf("%d ticket(s)  ·  R: ✓ ready, C: ● claimed, D: + has descendants%s", len(tickets), orderByFooterSuffix(orderBy))))
+	fmt.Fprintf(&sb, "\n%s\n", theme.S(theme.Dim, fmt.Sprintf("%d ticket(s)  ·  R: ✓ ready, C: ● claimed, D: + has descendants", len(tickets))))
+	sb.WriteString(orderByFooter(orderBy, cfg, theme))
 	if anyTrunc {
 		sb.WriteString(theme.S(theme.Dim, "Hint: Pass --no-trunc to display full titles.") + "\n")
 	}
@@ -128,7 +130,8 @@ func RenderClaimList(tickets []*core.TicketView, orderBy []string, now time.Time
 			text(" ").styled(theme.Dim, fmt.Sprintf("· %s (%s)", ts, age))
 		sb.WriteString(claimLine.render(cfg, theme))
 	}
-	fmt.Fprintf(&sb, "\n%s\n", theme.S(theme.Dim, fmt.Sprintf("%d active local claim(s)  ·  claim tokens redacted%s", len(tickets), orderByFooterSuffix(orderBy))))
+	fmt.Fprintf(&sb, "\n%s\n", theme.S(theme.Dim, fmt.Sprintf("%d active local claim(s)  ·  claim tokens redacted", len(tickets))))
+	sb.WriteString(orderByFooter(orderBy, cfg, theme))
 	sb.WriteString(theme.S(theme.Dim, "Hint: To release a stuck claim without its token, run:\n      nitpicking claim break <ticket_id>") + "\n")
 	return sb.String()
 }
@@ -177,7 +180,8 @@ func RenderQueryBlocked(tickets []*core.TicketView, orderBy []string, trunc bool
 			sb.WriteString(inherited.render(cfg, theme))
 		}
 	}
-	fmt.Fprintf(&sb, "\n%s\n", theme.S(theme.Dim, fmt.Sprintf("%d blocked ticket(s)  ·  ● claimed%s", len(tickets), orderByFooterSuffix(orderBy))))
+	fmt.Fprintf(&sb, "\n%s\n", theme.S(theme.Dim, fmt.Sprintf("%d blocked ticket(s)  ·  ● claimed", len(tickets))))
+	sb.WriteString(orderByFooter(orderBy, cfg, theme))
 	if anyTrunc {
 		sb.WriteString(theme.S(theme.Dim, "Hint: Pass --no-trunc to display full titles.") + "\n")
 	}

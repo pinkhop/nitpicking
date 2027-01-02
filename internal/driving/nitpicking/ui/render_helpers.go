@@ -330,9 +330,14 @@ func excerptWindow(clusters []graphemeCluster, matchStart, matchEnd, maxCols int
 	return start, end
 }
 
-func orderByFooterSuffix(orderBy []string) string {
+// orderByFooter renders the line below the summary line that lists the --order-by criteria and
+// the final tie-breaker, or nothing without criteria. A list that does not fit on the terminal
+// continues below, aligned with the first criterion.
+func orderByFooter(orderBy []string, cfg DisplayConfig, theme Theme) string {
 	if len(orderBy) == 0 {
 		return ""
 	}
-	return "  ·  ordered by " + strings.Join(orderBy, ", ") + ", ticket_id"
+	criteria := strings.Join(orderBy, ", ") + ", ticket_id"
+	line := new(fieldLine).styled(theme.Dim, "ordered by ").startField().styled(theme.Dim, criteria)
+	return line.render(cfg, theme)
 }

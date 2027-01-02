@@ -797,13 +797,15 @@ func (s *Service) BundleMerge(ctx context.Context, shared SharedOptions, inputPa
 		}
 
 		nowMS := s.clock.NowUTC().UTC().UnixMilli()
-		newHLC, err := ValidateAndAdvanceRemote(info.HLC, nowMS, newlyAdded, toleranceSeconds)
-		if err != nil {
+		// The tolerance covers the whole bundle, including operations that are
+		// already present (NP-CMD-BUNDLE-005). Checking it first lets the error name
+		// the furthest operation even if that one is not new. Only new operations
+		// advance the HLC.
+		if err := validateRemoteTimestamps(nowMS, validIncoming, toleranceSeconds); err != nil {
 			return err
 		}
-		// The tolerance covers the whole bundle, including operations that are
-		// already present (NP-CMD-BUNDLE-005). Only new operations advance the HLC.
-		if err := validateRemoteTimestamps(nowMS, validIncoming, toleranceSeconds); err != nil {
+		newHLC, err := ValidateAndAdvanceRemote(info.HLC, nowMS, newlyAdded, toleranceSeconds)
+		if err != nil {
 			return err
 		}
 

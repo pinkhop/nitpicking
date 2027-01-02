@@ -291,6 +291,31 @@ func TestValidateAndAdvanceRemote_ClockSkewBoundaries(t *testing.T) {
 		}
 	})
 
+	t.Run("furthest_operation_reported_in_any_order", func(t *testing.T) {
+		t.Parallel()
+		// Given
+		incoming := []crdt.Operation{
+			{OpID: "op-near", HLC: crdt.HLC{PhysicalMS: uint64(nowMS) + 120_000}, WallTimeMS: uint64(nowMS)},
+			{OpID: "op-furthest", HLC: crdt.HLC{PhysicalMS: uint64(nowMS) + 7_200_000}, WallTimeMS: uint64(nowMS)},
+			{OpID: "op-middle", HLC: crdt.HLC{PhysicalMS: uint64(nowMS) + 600_000}, WallTimeMS: uint64(nowMS)},
+		}
+
+		// When
+		_, err := core.ValidateAndAdvanceRemote(cur, nowMS, incoming, 60)
+
+		// Then
+		ce, ok := errors.AsType[*core.Error](err)
+		if !ok {
+			t.Fatalf("expected *core.Error, got %v", err)
+		}
+		if ce.Context == nil || ce.Context.OpID != "op-furthest" {
+			t.Fatalf("Context = %+v, want OpID %q", ce.Context, "op-furthest")
+		}
+		if ce.Context.AheadSeconds == nil || *ce.Context.AheadSeconds != 7200 {
+			t.Fatalf("AheadSeconds = %v, want 7200", ce.Context.AheadSeconds)
+		}
+	})
+
 	t.Run("positive_tolerance_exact_limit_accepted", func(t *testing.T) {
 		t.Parallel()
 		// Given
@@ -469,6 +494,32 @@ func TestValidateAndAdvanceRemote_TimestampCeilingBoundaries(t *testing.T) {
 			t.Fatalf("returned HLC = %+v, want unchanged %+v", got, cur)
 		}
 	})
+
+	for name, pastCeiling := range map[string]crdt.Operation{
+		"wall_time_ms": {OpID: "op-past-ceiling", HLC: crdt.HLC{PhysicalMS: 700_000}, WallTimeMS: ceiling + 1},
+		"physical_ms":  {OpID: "op-past-ceiling", HLC: crdt.HLC{PhysicalMS: ceiling + 1}, WallTimeMS: 1000},
+	} {
+		t.Run(name+"_past_ceiling_reported_over_earlier_clock_skew", func(t *testing.T) {
+			t.Parallel()
+			// Given
+			incoming := []crdt.Operation{
+				{OpID: "op-past-tolerance", HLC: crdt.HLC{PhysicalMS: 600_000}, WallTimeMS: 1000},
+				pastCeiling,
+			}
+
+			// When
+			_, err := core.ValidateAndAdvanceRemote(cur, 1000, incoming, 60)
+
+			// Then
+			ce, ok := errors.AsType[*core.Error](err)
+			if !ok {
+				t.Fatalf("expected *core.Error, got %v", err)
+			}
+			if ce.Category != core.CategoryValidationError || ce.Reason != "timestamp_out_of_range" {
+				t.Fatalf("got (%v, %q), want (validation_error, timestamp_out_of_range)", ce.Category, ce.Reason)
+			}
+		})
+	}
 
 	t.Run("prior_hlc_one_ms_past_ceiling_with_nonempty_incoming_rejected", func(t *testing.T) {
 		t.Parallel()

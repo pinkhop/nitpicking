@@ -557,6 +557,112 @@ func TestService_BundleMerge_FutureOperationAlreadyPresent_IsStillRefused(t *tes
 	}
 }
 
+func TestService_BundleAheadOfLocalClock_HintNamesToleranceFlag(t *testing.T) {
+	t.Parallel()
+
+	for _, reader := range bundleReaders {
+		t.Run(reader.name, func(t *testing.T) {
+			t.Parallel()
+
+			// Given
+			svc, store := newSeededWorkspace(t, seedTicket{ID: "APP-aaaaaa"})
+			future := seedOperations(seedTicket{ID: "APP-bbbbbb"})
+			future[0].HLC.PhysicalMS = nowMS + 2*60*60*1000
+			path := writeBundle(t, store, future...)
+
+			// When
+			err := reader.run(t, svc, human(), path, 60)
+
+			// Then
+			refusal := asRefusal(t, err)
+			if refusal.Reason != "clock_skew_exceeded" {
+				t.Fatalf("expected reason clock_skew_exceeded, got %q", refusal.Reason)
+			}
+			if !strings.Contains(refusal.Hint, "--tolerance-seconds") {
+				t.Errorf("hint: got %q, want it to name --tolerance-seconds", refusal.Hint)
+			}
+		})
+	}
+}
+
+func TestService_BundleAheadByDifferentAmounts_ReportsTheFurthestOperation(t *testing.T) {
+	t.Parallel()
+
+	for _, reader := range bundleReaders {
+		t.Run(reader.name, func(t *testing.T) {
+			t.Parallel()
+
+			// Given: the furthest operation is not a whole number of seconds ahead.
+			svc, store := newSeededWorkspace(t, seedTicket{ID: "APP-aaaaaa", ClaimToken: "token-a"})
+			incoming := seedOperations(seedTicket{ID: "APP-bbbbbb"}, seedTicket{ID: "APP-cccccc"}, seedTicket{ID: "APP-dddddd"})
+			incoming[0].HLC.PhysicalMS = nowMS + 120_000
+			incoming[1].HLC.PhysicalMS = nowMS + 600_000
+			incoming[2].HLC.PhysicalMS = nowMS + 7_200_001
+			path := writeBundle(t, store, incoming...)
+			before := takeSnapshot(t, store)
+
+			// When
+			err := reader.run(t, svc, human(), path, 60)
+
+			// Then
+			requireRefused(t, err, core.CategoryValidationError, before, takeSnapshot(t, store))
+			requireClockSkew(t, err, incoming[2].OpID, 7201, 60)
+			if err := reader.run(t, svc, human(), path, 7200); err == nil {
+				t.Error("expected a tolerance one second below the reported number to be refused")
+			}
+			if err := reader.run(t, svc, human(), path, 7201); err != nil {
+				t.Errorf("expected the reported number to be accepted as the tolerance, got %v", err)
+			}
+		})
+	}
+}
+
+func TestService_BundleMerge_FurthestOperationAlreadyPresent_IsReported(t *testing.T) {
+	t.Parallel()
+
+	for _, dryRun := range []bool{false, true} {
+		name := "committed"
+		if dryRun {
+			name = "dry run"
+		}
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			// Given: the bundle's new operation is also past the tolerance, but
+			// less far ahead than the one the workspace already holds.
+			svc, store := newSeededWorkspace(t, seedTicket{ID: "APP-aaaaaa", ClaimToken: "token-a"})
+			incoming := seedOperations(seedTicket{ID: "APP-bbbbbb"}, seedTicket{ID: "APP-cccccc"})
+			incoming[0].HLC.PhysicalMS = nowMS + 120_000
+			incoming[1].HLC.PhysicalMS = nowMS + 7_200_000
+			appendToWorkspace(t, store, incoming[1])
+			path := writeBundle(t, store, incoming...)
+			before := takeSnapshot(t, store)
+
+			// When
+			_, err := svc.BundleMerge(t.Context(), human(), path, dryRun, 60)
+
+			// Then
+			requireRefused(t, err, core.CategoryValidationError, before, takeSnapshot(t, store))
+			requireClockSkew(t, err, incoming[1].OpID, 7200, 60)
+			if _, err := svc.BundleMerge(t.Context(), human(), path, dryRun, 7200); err != nil {
+				t.Errorf("expected the reported number to be accepted as the tolerance, got %v", err)
+			}
+		})
+	}
+}
+
+// requireClockSkew fails the test unless the refusal is for clock skew and names
+// the given operation, its distance ahead, and the tolerance.
+func requireClockSkew(t *testing.T, err error, wantOpID string, wantAhead, wantTolerance int64) {
+	t.Helper()
+	refusal := asRefusal(t, err)
+	if refusal.Reason != "clock_skew_exceeded" {
+		t.Fatalf("expected reason clock_skew_exceeded, got %q", refusal.Reason)
+	}
+	want := &core.ErrorContext{OpID: wantOpID, AheadSeconds: &wantAhead, ToleranceSeconds: &wantTolerance}
+	requireSame(t, "clock skew named by the refusal", want, refusal.Context)
+}
+
 func TestService_BundleMerge_ConflictWithTheWorkspace_NamesTheConflictAndChangesNothing(t *testing.T) {
 	t.Parallel()
 

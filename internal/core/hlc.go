@@ -45,9 +45,6 @@ func AdvanceLocal(cur crdt.HLC, nowMS int64) (crdt.HLC, error) {
 // ValidateAndAdvanceRemote validates incoming bundle timestamps/HLC against toleranceSeconds
 // and supported timestamp ceiling, and computes the new workspace HLC (NP-WRITES-001 item 2).
 func ValidateAndAdvanceRemote(cur crdt.HLC, nowMS int64, incoming []crdt.Operation, toleranceSeconds int64) (crdt.HLC, error) {
-	if nowMS < 0 || nowMS > MaxSupportedTimestampMS {
-		return cur, NewError(CategoryStorageError, "io_error", "Clock out of range", "local wall clock exceeds supported timestamp ceiling")
-	}
 	if err := validateRemoteTimestamps(nowMS, incoming, toleranceSeconds); err != nil {
 		return cur, err
 	}
@@ -63,7 +60,7 @@ func ValidateAndAdvanceRemote(cur crdt.HLC, nowMS int64, incoming []crdt.Operati
 		return cur, nil
 	}
 
-	nowU := uint64(nowMS)
+	nowU := uint64(nowMS) // #nosec G115 -- validateRemoteTimestamps checked nowMS
 	if nowU > maxHLC.PhysicalMS {
 		return crdt.HLC{PhysicalMS: nowU, LogicalCounter: 0}, nil
 	}
@@ -79,35 +76,48 @@ func ValidateAndAdvanceRemote(cur crdt.HLC, nowMS int64, incoming []crdt.Operati
 }
 
 // validateRemoteTimestamps rejects incoming operations that are past the supported
-// timestamp ceiling or further ahead of the local clock than toleranceSeconds.
+// timestamp ceiling or further ahead of the local clock than toleranceSeconds. An
+// operation past the ceiling is reported first, because no tolerance can accept it.
+// Otherwise, the error names the operation furthest ahead, so that a tolerance equal
+// to its AheadSeconds accepts all of them.
 func validateRemoteTimestamps(nowMS int64, incoming []crdt.Operation, toleranceSeconds int64) error {
+	if nowMS < 0 || nowMS > MaxSupportedTimestampMS {
+		return NewError(CategoryStorageError, "io_error", "Clock out of range", "local wall clock exceeds supported timestamp ceiling")
+	}
 	if toleranceSeconds < 0 {
 		return NewError(CategoryValidationError, "invalid_value", "Invalid tolerance", "--tolerance-seconds must be non-negative")
 	}
 
 	const ceiling = uint64(MaxSupportedTimestampMS)
-	nowU := uint64(nowMS) // #nosec G115 -- callers check nowMS
+	nowU := uint64(nowMS) // #nosec G115 -- checked above
 	maxAllowedMS := ceiling
 	if remainingSec := (ceiling - nowU) / 1000; uint64(toleranceSeconds) <= remainingSec {
 		maxAllowedMS = nowU + uint64(toleranceSeconds)*1000
 	}
 
+	var furthest crdt.Operation
 	for _, op := range incoming {
 		if op.WallTimeMS > ceiling || op.HLC.PhysicalMS > ceiling {
 			return NewError(CategoryValidationError, "timestamp_out_of_range", "Timestamp exceeds supported ceiling",
 				fmt.Sprintf("operation %s has timestamp exceeding 9999-12-31T23:59:59.999Z", op.OpID))
 		}
-		if op.HLC.PhysicalMS > maxAllowedMS {
-			ahead := int64((op.HLC.PhysicalMS - nowU + 999) / 1000) // #nosec G115 -- bounded by MaxSupportedTimestampMS
-			err := NewError(CategoryValidationError, "clock_skew_exceeded", "Bundle HLC exceeds clock skew tolerance",
-				fmt.Sprintf("operation %s HLC physical_ms is %ds ahead of local clock (tolerance %ds)", op.OpID, ahead, toleranceSeconds))
-			err.Context = &ErrorContext{
-				OpID:             op.OpID,
-				AheadSeconds:     new(ahead),
-				ToleranceSeconds: new(toleranceSeconds),
-			}
-			return err
+		if op.HLC.PhysicalMS > furthest.HLC.PhysicalMS {
+			furthest = op
 		}
 	}
-	return nil
+	if furthest.HLC.PhysicalMS <= maxAllowedMS {
+		return nil
+	}
+
+	// Rounded up, so that a tolerance of this many seconds reaches the operation.
+	ahead := int64((furthest.HLC.PhysicalMS - nowU + 999) / 1000) // #nosec G115 -- bounded by MaxSupportedTimestampMS
+	err := NewError(CategoryValidationError, "clock_skew_exceeded", "Bundle HLC exceeds clock skew tolerance",
+		fmt.Sprintf("operation %s HLC physical_ms is %ds ahead of local clock (tolerance %ds)", furthest.OpID, ahead, toleranceSeconds))
+	err.Context = &ErrorContext{
+		OpID:             furthest.OpID,
+		AheadSeconds:     new(ahead),
+		ToleranceSeconds: new(toleranceSeconds),
+	}
+	err.Hint = "If this machine's clock is behind, correct it. Otherwise, pass --tolerance-seconds with a larger value to accept the bundle."
+	return err
 }

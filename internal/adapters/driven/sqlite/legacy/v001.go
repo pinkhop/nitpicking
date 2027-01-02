@@ -257,14 +257,20 @@ func verifyTableV1(conn *sqlite.Conn, key []byte, tableName string) error {
 	if err := sqlitex.ExecuteTransient(conn, `SELECT bucket_id, bucket_mac FROM integrity_buckets WHERE table_name = ?;`, &sqlitex.ExecOptions{
 		Args: []any{tableName},
 		ResultFunc: func(stmt *sqlite.Stmt) error {
-			bid := stmt.ColumnInt(0)
+			// SQLite converts stored text or a fraction when it is read as an integer. Ask for the
+			// type first, because it is undefined after a conversion.
+			if stmt.ColumnType(0) != sqlite.TypeInteger {
+				outOfRangeBuckets++
+				return nil
+			}
+			bid := stmt.ColumnInt64(0)
 			if bid < 0 || bid >= v1BucketCount {
 				outOfRangeBuckets++
 				return nil
 			}
 			bm := make([]byte, stmt.ColumnLen(1))
 			stmt.ColumnBytes(1, bm)
-			storedBuckets[bid] = bm
+			storedBuckets[int(bid)] = bm
 			return nil
 		},
 	}); err != nil {

@@ -301,7 +301,7 @@ func placeholders(n int) string {
 type tableVerification struct {
 	failingRows       int
 	failingBuckets    map[int]bool // Buckets whose stored MAC does not match their rows.
-	outOfRangeBuckets int          // Stored MACs for buckets that do not exist.
+	outOfRangeBuckets int          // Stored MACs for buckets that do not exist, which include any bucket_id that is not an integer.
 	isTableMACValid   bool
 }
 
@@ -402,6 +402,45 @@ func verifyTable(conn *sqlite.Conn, key []byte, tableName string, onRow func(*sq
 	}, nil
 }
 
+// scanBucketMAC reads the bucket MAC whose bucket_id and bucket_mac are stmt's first two columns.
+// isBucketReal is false if the bucket_id is not stored as an integer, or no bucket has that number.
+//
+// SQLite can store text or a fraction in an INTEGER column, and converts it when it is read as an
+// integer. A MAC stored under 5.5 would then pass for that of bucket 5, until a write to bucket 5
+// stored a second one beside it.
+func scanBucketMAC(stmt *sqlite.Stmt) (bucketID int, mac []byte, isBucketReal bool) {
+	if stmt.ColumnType(0) != sqlite.TypeInteger {
+		return 0, nil, false
+	}
+	storedID := stmt.ColumnInt64(0)
+	if storedID < 0 || storedID >= bucketCount {
+		return 0, nil, false
+	}
+	mac = make([]byte, stmt.ColumnLen(1))
+	stmt.ColumnBytes(1, mac)
+	return int(storedID), mac, true
+}
+
+// readBucketMACs reads the stored bucket MACs of tableName, and fails on one that belongs to no
+// bucket. The error does not show the stored bucket_id, because an edit can put any text there.
+func readBucketMACs(conn *sqlite.Conn, tableName string) (map[int][]byte, error) {
+	storedBuckets := make(map[int][]byte)
+	if err := sqlitex.ExecuteTransient(conn, `SELECT bucket_id, bucket_mac FROM integrity_buckets WHERE table_name = ?;`, &sqlitex.ExecOptions{
+		Args: []any{tableName},
+		ResultFunc: func(stmt *sqlite.Stmt) error {
+			bucketID, mac, isBucketReal := scanBucketMAC(stmt)
+			if !isBucketReal {
+				return &core.StorageError{Kind: core.StorageWorkspaceTampered, Message: fmt.Sprintf("bucket MAC for a bucket that does not exist in %s", tableName)}
+			}
+			storedBuckets[bucketID] = mac
+			return nil
+		},
+	}); err != nil {
+		return nil, err
+	}
+	return storedBuckets, nil
+}
+
 // loadTableBucketMACs reads the stored bucket MACs of tableName, and counts those that belong to
 // no bucket instead of failing on them, so that verification can report every level.
 func loadTableBucketMACs(conn *sqlite.Conn, tableName string) (storedBuckets map[int][]byte, outOfRangeBuckets int, err error) {
@@ -409,14 +448,12 @@ func loadTableBucketMACs(conn *sqlite.Conn, tableName string) (storedBuckets map
 	err = sqlitex.ExecuteTransient(conn, `SELECT bucket_id, bucket_mac FROM integrity_buckets WHERE table_name = ?;`, &sqlitex.ExecOptions{
 		Args: []any{tableName},
 		ResultFunc: func(stmt *sqlite.Stmt) error {
-			bid := stmt.ColumnInt(0)
-			if bid < 0 || bid >= bucketCount {
+			bucketID, mac, isBucketReal := scanBucketMAC(stmt)
+			if !isBucketReal {
 				outOfRangeBuckets++
 				return nil
 			}
-			bm := make([]byte, stmt.ColumnLen(1))
-			stmt.ColumnBytes(1, bm)
-			storedBuckets[bid] = bm
+			storedBuckets[bucketID] = mac
 			return nil
 		},
 	})
@@ -445,20 +482,8 @@ func verifyBucketsAndReadRows(conn *sqlite.Conn, key []byte, tableName string, b
 		return err
 	}
 
-	storedBuckets := make(map[int][]byte)
-	if err := sqlitex.ExecuteTransient(conn, `SELECT bucket_id, bucket_mac FROM integrity_buckets WHERE table_name = ?;`, &sqlitex.ExecOptions{
-		Args: []any{tableName},
-		ResultFunc: func(stmt *sqlite.Stmt) error {
-			bid := stmt.ColumnInt(0)
-			if bid < 0 || bid >= bucketCount {
-				return &core.StorageError{Kind: core.StorageWorkspaceTampered, Message: fmt.Sprintf("out-of-range bucket %d in %s", bid, tableName)}
-			}
-			bm := make([]byte, stmt.ColumnLen(1))
-			stmt.ColumnBytes(1, bm)
-			storedBuckets[bid] = bm
-			return nil
-		},
-	}); err != nil {
+	storedBuckets, err := readBucketMACs(conn, tableName)
+	if err != nil {
 		return err
 	}
 
@@ -623,20 +648,8 @@ func recomputeTableIntegrity(conn *sqlite.Conn, key []byte, tableName string, ch
 		}
 	}
 
-	storedBuckets := make(map[int][]byte)
-	if err := sqlitex.ExecuteTransient(conn, `SELECT bucket_id, bucket_mac FROM integrity_buckets WHERE table_name = ?;`, &sqlitex.ExecOptions{
-		Args: []any{tableName},
-		ResultFunc: func(stmt *sqlite.Stmt) error {
-			bid := stmt.ColumnInt(0)
-			if bid < 0 || bid >= bucketCount {
-				return &core.StorageError{Kind: core.StorageWorkspaceTampered, Message: fmt.Sprintf("out-of-range bucket %d in %s", bid, tableName)}
-			}
-			bm := make([]byte, stmt.ColumnLen(1))
-			stmt.ColumnBytes(1, bm)
-			storedBuckets[bid] = bm
-			return nil
-		},
-	}); err != nil {
+	storedBuckets, err := readBucketMACs(conn, tableName)
+	if err != nil {
 		return err
 	}
 	tmac := computeTableMAC(key, tableName, storedBuckets)

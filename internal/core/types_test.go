@@ -2,6 +2,7 @@ package core_test
 
 import (
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 
@@ -520,6 +521,78 @@ func TestParseSortSpec(t *testing.T) {
 			// Then
 			assertValidationError(t, err)
 		})
+	}
+}
+
+func TestValidSortFields_ReturnsAllCanonicalFieldsInAlphabeticalOrder(t *testing.T) {
+	t.Parallel()
+
+	// Given
+	want := []core.SortField{
+		core.SortAuthor,
+		core.SortChildCount,
+		core.SortClaimAuthor,
+		core.SortClaimed,
+		core.SortClaimedAt,
+		core.SortCreatedAt,
+		core.SortPriority,
+		core.SortReady,
+		core.SortState,
+		core.SortTicketID,
+		core.SortTitle,
+	}
+
+	// When
+	got := core.ValidSortFields()
+
+	// Then
+	if !slices.Equal(got, want) {
+		t.Fatalf("ValidSortFields() = %v, want %v", got, want)
+	}
+}
+
+func TestParseSortSpec_UnknownField_ListsAllValidFields(t *testing.T) {
+	t.Parallel()
+
+	// Given
+	wantFields := []string{
+		"author",
+		"child_count",
+		"claim_author",
+		"claimed",
+		"claimed_at",
+		"created_at",
+		"priority",
+		"ready",
+		"state",
+		"ticket_id",
+		"title",
+	}
+
+	// When
+	_, err := core.ParseSortSpec("bogus")
+
+	// Then
+	ce, ok := errors.AsType[*core.Error](err)
+	if !ok {
+		t.Fatalf("expected *core.Error, got %T (%v)", err, err)
+	}
+	if ce.Category != core.CategoryValidationError {
+		t.Fatalf("Category = %v, want %v", ce.Category, core.CategoryValidationError)
+	}
+	if ce.Reason != "invalid_value" {
+		t.Fatalf("Reason = %q, want %q", ce.Reason, "invalid_value")
+	}
+	_, afterFields, ok := strings.Cut(ce.Detail, "valid fields:")
+	if !ok {
+		t.Fatalf("unknown sort field detail %q missing 'valid fields:' list", ce.Detail)
+	}
+	var gotFields []string
+	for item := range strings.SplitSeq(afterFields, ",") {
+		gotFields = append(gotFields, strings.TrimSpace(item))
+	}
+	if !slices.Equal(gotFields, wantFields) {
+		t.Fatalf("unknown sort field detail listed %v, want %v (detail: %q)", gotFields, wantFields, ce.Detail)
 	}
 }
 

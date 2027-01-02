@@ -2,6 +2,7 @@ package core
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -51,6 +52,34 @@ const (
 	SortTicketID    SortField = "ticket_id"
 	SortTitle       SortField = "title"
 )
+
+var validSortFields = []SortField{
+	SortAuthor,
+	SortChildCount,
+	SortClaimAuthor,
+	SortClaimed,
+	SortClaimedAt,
+	SortCreatedAt,
+	SortPriority,
+	SortReady,
+	SortState,
+	SortTicketID,
+	SortTitle,
+}
+
+// ValidSortFields returns the closed 11-value SortField enumeration in
+// alphabetical order (NP-TYPES-013).
+func ValidSortFields() []SortField {
+	return slices.Clone(validSortFields)
+}
+
+func validSortFieldList() string {
+	names := make([]string, len(validSortFields))
+	for i, f := range validSortFields {
+		names[i] = string(f)
+	}
+	return strings.Join(names, ", ")
+}
 
 // SortDirection identifies asc or desc.
 type SortDirection string
@@ -257,11 +286,13 @@ func ParseSortSpec(raw string) (SortSpec, error) {
 	}
 	fieldStr, dirStr, hasDir := strings.Cut(raw, ":")
 	field := SortField(fieldStr)
-	switch field {
-	case SortAuthor, SortChildCount, SortClaimAuthor, SortClaimed, SortClaimedAt,
-		SortCreatedAt, SortPriority, SortReady, SortState, SortTicketID, SortTitle:
-	default:
-		return SortSpec{}, NewError(CategoryValidationError, "invalid_value", "Invalid sort field", fmt.Sprintf("unknown sort field %q", fieldStr))
+	if !slices.Contains(validSortFields, field) {
+		return SortSpec{}, NewError(
+			CategoryValidationError,
+			"invalid_value",
+			"Invalid sort field",
+			fmt.Sprintf("unknown sort field %q; valid fields: %s", fieldStr, validSortFieldList()),
+		)
 	}
 	dir := SortAsc
 	if hasDir {

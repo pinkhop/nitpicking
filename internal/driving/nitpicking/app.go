@@ -116,7 +116,7 @@ func buildRootCommand(
 					IncludePriority:  true,
 					IncludeCreatedBy: true,
 				}),
-					&cli.StringSliceFlag{Name: "order-by", Usage: "Repeatable sort criterion (field[:asc|desc])"},
+					shared.OrderByFlag(),
 					shared.BoolWithInverse("trunc", "Truncate long titles to terminal width", truncDefault),
 				),
 				Action: func(ctx context.Context, cmd *cli.Command) error {
@@ -700,7 +700,7 @@ func buildRootCommand(
 							IncludeDescendants: true,
 							IncludeReady:       true,
 							IncludeCreatedBy:   true,
-						}), &cli.StringSliceFlag{Name: "order-by", Usage: "Repeatable sort criterion (field[:asc|desc])"}),
+						}), shared.OrderByFlag()),
 						Action: func(ctx context.Context, cmd *cli.Command) error {
 							if err := shared.CheckExactArgs(cmd, 0); err != nil {
 								return err
@@ -893,7 +893,7 @@ func buildRootCommand(
 							IncludeReady:       true,
 							IncludeCreatedBy:   true,
 						}),
-							&cli.StringSliceFlag{Name: "order-by", Usage: "Repeatable sort criterion"},
+							shared.OrderByFlag(),
 							shared.BoolWithInverse("trunc", "Truncate long titles to terminal width", truncDefault),
 						),
 						Action: func(ctx context.Context, cmd *cli.Command) error {
@@ -947,7 +947,7 @@ func buildRootCommand(
 							IncludeUnclaimed:   true,
 							IncludeCreatedBy:   true,
 						}),
-							&cli.StringSliceFlag{Name: "order-by", Usage: "Repeatable sort criterion"},
+							shared.OrderByFlag(),
 							shared.BoolWithInverse("trunc", "Truncate long titles to terminal width", truncDefault),
 						),
 						Action: func(ctx context.Context, cmd *cli.Command) error {
@@ -992,7 +992,7 @@ func buildRootCommand(
 							IncludeUnclaimed: true,
 							IncludeCreatedBy: true,
 						}),
-							&cli.StringSliceFlag{Name: "order-by", Usage: "Repeatable sort criterion"},
+							shared.OrderByFlag(),
 							shared.BoolWithInverse("trunc", "Truncate long titles to terminal width", truncDefault),
 						),
 						Action: func(ctx context.Context, cmd *cli.Command) error {

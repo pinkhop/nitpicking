@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/go-cmp/cmp"
 	"zombiezen.com/go/sqlite"
 	"zombiezen.com/go/sqlite/sqlitex"
 
@@ -172,5 +173,44 @@ func TestStore_ForgedCommentRowOfMissingTicket_IllegalBody_DoctorNamesCommentAnd
 	})
 	if report.Healthy || !namesField {
 		t.Errorf("expected an unhealthy report that names the comment body, got %+v", report)
+	}
+}
+
+func TestStore_ForgedClaimWithValidMACs_RepairRemovesWhatCommandsReject(t *testing.T) {
+	validDigest := make([]byte, 32)
+	cases := []struct {
+		name   string
+		digest []byte
+		author string
+		want   core.ClaimDamage
+	}{
+		// The first case proves that the forged MACs are valid.
+		{name: "nothing wrong", digest: validDigest, author: "mallory"},
+		{name: "digest too short", digest: validDigest[:31], author: "mallory", want: core.ClaimDamage{TicketIDs: []string{"APP-000001"}}},
+		{name: "illegal author", digest: validDigest, author: "mal\x1blory", want: core.ClaimDamage{TicketIDs: []string{"APP-000001"}}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			// Given
+			svc, shared := newWorkspaceWithForgedRow(t, "local_claims", "APP-000001", func(conn *sqlite.Conn, key []byte, bucketID int) error {
+				mac := computeRowMAC(key, "local_claims", []colVal{
+					textCol("APP-000001"), intCol(int64(bucketID)), blobCol(tc.digest), textCol(tc.author), intCol(1000),
+				})
+				return sqlitex.ExecuteTransient(conn, `INSERT INTO local_claims VALUES ('APP-000001', ?, ?, ?, 1000, ?);`,
+					&sqlitex.ExecOptions{Args: []any{bucketID, tc.digest, tc.author, mac}})
+			})
+
+			// When
+			result, fixErr := svc.WorkspaceFix(t.Context(), shared, "local_claims", false)
+			_, listErr := svc.QueryList(t.Context(), core.QueryListRequest{Shared: shared})
+
+			// Then
+			if fixErr != nil || listErr != nil {
+				t.Fatalf("fix: %v; query list: %v", fixErr, listErr)
+			}
+			if diff := cmp.Diff(tc.want, result.ClaimDamage); diff != "" {
+				t.Errorf("repaired damage (-want +got):\n%s", diff)
+			}
+		})
 	}
 }

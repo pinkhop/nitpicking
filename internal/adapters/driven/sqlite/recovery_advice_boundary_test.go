@@ -278,7 +278,7 @@ func TestService_SQLite_RecoveryAdvice_LeadsToAHealthyWorkspace(t *testing.T) {
 	}{
 		{"tampered ticket", seedDir, tamperTicket, keepsAll, nil, nitTables},
 		{"tampered operation", seedDir, execSQL(`UPDATE operations SET op_blob = x'00';`), needsBundle, nil, nitTables},
-		{"tampered claim", seedDir, tamperClaim, keepsAll, nil, nitTables},
+		{"claims page unreadable", seedDir, unreadablePage("local_claims"), keepsAll, nil, nitTables},
 		{"tickets older than the operations", seedDir, func(t *testing.T, w damagedWorkspace) {
 			rollBackTable(t, w.dbPath, "tickets", func() {
 				addTicket(t, svc, w.dir, "Later")

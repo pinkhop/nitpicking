@@ -42,6 +42,7 @@ type FixResult struct {
 	AppliedCount    int
 	ModifiedTickets []ModifiedTicket
 	IndexRebuilt    bool
+	ClaimDamage     ClaimDamage // What local_claims repaired, or would repair.
 }
 
 func severityRank(sev string) int {

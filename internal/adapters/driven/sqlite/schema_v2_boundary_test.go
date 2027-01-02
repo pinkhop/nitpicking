@@ -14,6 +14,7 @@ import (
 	"hash"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync"
 	"testing"
 
@@ -264,14 +265,7 @@ func TestStore_SchemaV2_EightTableTamperMatrix(t *testing.T) {
 				}
 				return
 			}
-			found := false
-			for _, tf := range rep.TableFailures {
-				if tf.TableName == tc.table {
-					found = true
-					break
-				}
-			}
-			if !found {
+			if !slices.Contains(failingTables(rep), tc.table) {
 				t.Fatalf("expected table failure for %q, got %+v", tc.table, rep)
 			}
 		})

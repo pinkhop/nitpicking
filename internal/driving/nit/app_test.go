@@ -177,6 +177,67 @@ func TestNit_ExcludedCommandAndFixAllowlist(t *testing.T) {
 	}
 }
 
+func TestNit_DamagedClaim_IsReportedButCannotBeRepaired(t *testing.T) {
+	t.Parallel()
+
+	// Given: a claim whose author no valid workspace could hold
+	mem := memory.NewStore()
+	mem.SeedDir("/repo")
+	svc := core.NewService(mem, mem, mem, mem, mem, fixedClock{time.Date(2026, 12, 10, 9, 0, 0, 0, time.UTC)}, cryptoRNG{})
+	shared := core.SharedOptions{Mode: core.ModeNitpicking, Author: "alice", CWD: "/repo"}
+	info, err := svc.WorkspaceInit(t.Context(), shared, "APP")
+	if err != nil {
+		t.Fatalf("given WorkspaceInit: %v", err)
+	}
+	ticket, err := svc.TicketCreate(t.Context(), core.TicketCreateRequest{Shared: shared, Title: "Claimed"})
+	if err != nil {
+		t.Fatalf("given TicketCreate: %v", err)
+	}
+	opts := core.DiscoveryOptions{ExplicitWorkspace: info.Path}
+	if err := mem.OpenWrite(t.Context(), opts, func(w core.WriteSession) error {
+		return w.PutClaim(core.ClaimRecord{TicketID: ticket.TicketID, ClaimAuthor: "mal\x1blory", ClaimedAtMS: 1})
+	}); err != nil {
+		t.Fatalf("given PutClaim: %v", err)
+	}
+
+	// When
+	doctorCode, doctorOut, doctorErr := runNit(t, svc, "", false, "workspace", "doctor")
+	fixCode, fixOut, fixErr := runNit(t, svc, "", false, "workspace", "fix", "local_claims", "--author", "agent-1")
+	dryRunCode, dryRunOut, dryRunErr := runNit(t, svc, "", false, "workspace", "fix", "local_claims", "--dry-run", "--author", "agent-1")
+	var remaining []core.ClaimRecord
+	readErr := mem.OpenRead(t.Context(), opts, func(r core.ReadSession) (err error) {
+		remaining, err = r.ListClaims()
+		return err
+	})
+
+	// Then
+	var report struct {
+		Findings []struct {
+			CheckID   string   `json:"check_id"`
+			TicketIDs []string `json:"ticket_ids"`
+			Fixable   bool     `json:"fixable"`
+		} `json:"findings"`
+	}
+	if err := json.Unmarshal([]byte(doctorOut), &report); err != nil || doctorCode != 0 || doctorErr != "" {
+		t.Fatalf("doctor: code=%d err=%q decode=%v", doctorCode, doctorErr, err)
+	}
+	if len(report.Findings) != 1 || report.Findings[0].CheckID != "local_claims" || report.Findings[0].Fixable ||
+		len(report.Findings[0].TicketIDs) != 1 || report.Findings[0].TicketIDs[0] != ticket.TicketID {
+		t.Errorf("unexpected findings: %s", doctorOut)
+	}
+	if fixCode != 2 || fixOut != "" || dryRunCode != 2 || dryRunOut != "" {
+		t.Errorf("fix: code=%d out=%q; dry run: code=%d out=%q; want exit 2", fixCode, fixOut, dryRunCode, dryRunOut)
+	}
+	for _, output := range []string{doctorOut, fixErr, dryRunErr} {
+		if strings.Contains(strings.ToLower(output), "nitpicking") || strings.Contains(output, "lory") {
+			t.Errorf("output names nitpicking or shows the claim's author: %s", output)
+		}
+	}
+	if readErr != nil || len(remaining) != 1 {
+		t.Errorf("expected the claim to remain, got %+v, %v", remaining, readErr)
+	}
+}
+
 func TestNit_HelpAndGroupHelp_OmitNitpicking(t *testing.T) {
 	t.Parallel()
 

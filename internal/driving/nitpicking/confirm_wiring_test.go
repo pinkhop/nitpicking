@@ -154,6 +154,7 @@ func TestNitpicking_ChallengeConfirmation_ExemptionsAndPrePromptValidation(t *te
 		}{
 			{name: "state close-completed --dry-run", args: []string{"state", "close-completed", "--reason", "done", "--dry-run", "--author", "alice"}},
 			{name: "workspace fix search_index --dry-run", args: []string{"workspace", "fix", "search_index", "--dry-run", "--author", "alice"}},
+			{name: "workspace fix local_claims --dry-run", args: []string{"workspace", "fix", "local_claims", "--dry-run", "--author", "alice"}},
 			{name: "bundle merge --dry-run", args: []string{"bundle", "merge", "in.npb", "--dry-run"}},
 			{name: "workspace fix dangling_parent", args: []string{"workspace", "fix", "dangling_parent", "--author", "alice"}},
 			{name: "workspace fix parent_cycle", args: []string{"workspace", "fix", "parent_cycle", "--author", "alice"}},

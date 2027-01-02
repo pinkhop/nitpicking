@@ -195,6 +195,42 @@ func (s *Store) RepairSearchIndex(ctx context.Context, opts core.DiscoveryOption
 	return info, err
 }
 
+// RepairClaims implements core.ForManagingWorkspaces.
+func (s *Store) RepairClaims(ctx context.Context, opts core.DiscoveryOptions, dryRun bool) (core.ClaimDamage, error) {
+	var damage core.ClaimDamage
+	err := s.withWorkspace(ctx, opts, false, func(ws *workspaceData) error {
+		damage = ws.claimDamage()
+		if !dryRun {
+			maps.DeleteFunc(ws.claims, func(_ string, claim core.ClaimRecord) bool { return !isReadableClaim(claim) })
+		}
+		return nil
+	})
+	return damage, err
+}
+
+// isReadableClaim reports whether commands accept claim. Unlike a claim in a database file, one in
+// memory cannot be damaged in any other way.
+func isReadableClaim(claim core.ClaimRecord) bool {
+	return core.RequireLegalClaimText(claim) == nil
+}
+
+func (w *workspaceData) claimDamage() core.ClaimDamage {
+	tickets := crdt.Reduce(w.ops).Tickets
+	var damage core.ClaimDamage
+	for ticketID, claim := range w.claims {
+		if isReadableClaim(claim) {
+			continue
+		}
+		if tickets[ticketID] == nil {
+			damage.UnidentifiedClaims++
+			continue
+		}
+		damage.TicketIDs = append(damage.TicketIDs, ticketID)
+	}
+	slices.Sort(damage.TicketIDs)
+	return damage
+}
+
 // InspectWorkspace implements core.ForInspectingWorkspaces.
 func (s *Store) InspectWorkspace(ctx context.Context, opts core.DiscoveryOptions, fn func(core.IntegrityReport, core.ReadSession) error) (err error) {
 	defer core.ReplaceErrorIfCanceled(ctx, &err)
@@ -243,7 +279,8 @@ func (s *Store) inspectLocked(opts core.DiscoveryOptions) (core.IntegrityReport,
 		if versionErr != nil {
 			return core.IntegrityReport{WorkspacePath: npPath, OpenError: versionErr}, nil, nil
 		}
-		return core.IntegrityReport{WorkspacePath: npPath, SearchIndexDrifted: ws.ftsDrifted}, &memSession{ws: ws.clone()}, nil
+		report := core.IntegrityReport{WorkspacePath: npPath, ClaimDamage: ws.claimDamage(), SearchIndexDrifted: ws.ftsDrifted}
+		return report, &memSession{ws: ws.clone()}, nil
 	}
 
 	missing := core.IntegrityReport{

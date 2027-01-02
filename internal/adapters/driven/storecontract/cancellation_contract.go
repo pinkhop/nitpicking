@@ -94,6 +94,10 @@ func testCanceledBeforeOperation(t *testing.T, h SplitHarness) {
 			_, err := h.Manager.RepairSearchIndex(ctx, opts, false)
 			return err
 		},
+		"RepairClaims": func(ctx context.Context, opts core.DiscoveryOptions) error {
+			_, err := h.Manager.RepairClaims(ctx, opts, false)
+			return err
+		},
 	}
 	// Given
 	dir := h.MakeDir("project")

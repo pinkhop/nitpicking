@@ -504,6 +504,9 @@ func RenderWorkspaceFix(res core.FixResult, cfg DisplayConfig, theme Theme) stri
 		}
 		return fmt.Sprintf("%s Rebuilt FTS5 search index from verified materialized tables.\n", theme.S(theme.GreenBold, "✓"))
 	}
+	if res.ClaimDamage.IsPresent() {
+		return renderClaimRepair(res, cfg, theme)
+	}
 	if !cfg.IsTTY {
 		var sb strings.Builder
 		for _, m := range res.ModifiedTickets {
@@ -767,5 +770,65 @@ func RenderVersion(v core.VersionInfo, theme Theme) string {
 		theme.S(theme.Dim, "bundle formats:"),
 		theme.S(theme.Dim, "·"),
 		theme.S(theme.Dim, "platform:"), v.OS, v.Arch)
+	return sb.String()
+}
+
+// renderClaimRepair renders the claims that workspace fix local_claims removed, or would remove.
+func renderClaimRepair(res core.FixResult, cfg DisplayConfig, theme Theme) string {
+	damage := res.ClaimDamage
+	var sb strings.Builder
+	if !cfg.IsTTY {
+		verb, signed := "removed", "signed_claims_again"
+		if res.DryRun {
+			verb, signed = "would_remove", "would_sign_claims_again"
+		}
+		for _, id := range damage.TicketIDs {
+			fmt.Fprintf(&sb, "%s\t%s_claim\n", sanitizeIdentifier(id), verb)
+		}
+		if damage.UnidentifiedClaims > 0 {
+			fmt.Fprintf(&sb, "-\t%s_claims_without_ticket:%d\n", verb, damage.UnidentifiedClaims)
+		}
+		if damage.UntrustedClaims() == 0 {
+			fmt.Fprintf(&sb, "-\t%s\n", signed)
+		}
+		if damage.ClaimsMayBeMissing {
+			sb.WriteString("-\tclaim_may_be_missing\n")
+		}
+		return sb.String()
+	}
+
+	outcome := theme.S(theme.Green, "→ removed claim")
+	summary := fmt.Sprintf("%d claim(s) removed", damage.UntrustedClaims())
+	noneRemoved := "No claim was removed; the stored claims were signed again."
+	if res.DryRun {
+		outcome = theme.S(theme.Yellow, "→ would remove claim")
+		summary = fmt.Sprintf("%d planned removal(s)", damage.UntrustedClaims())
+		noneRemoved = "No claim would be removed; the stored claims would be signed again."
+	}
+	if damage.UnidentifiedClaims > 0 {
+		summary += fmt.Sprintf(", including %d for no existing ticket", damage.UnidentifiedClaims)
+	}
+	if damage.UntrustedClaims() == 0 {
+		summary = noneRemoved
+	}
+
+	if len(damage.TicketIDs) > 0 {
+		idWidth := 11
+		for _, id := range damage.TicketIDs {
+			idWidth = max(idWidth, len(id))
+		}
+		sb.WriteString(theme.S(theme.Dim, padRight("ID", idWidth)+"  OUTCOME") + "\n")
+		for _, id := range damage.TicketIDs {
+			fmt.Fprintf(&sb, "%s  %s\n", theme.S(theme.CyanBold, padRight(sanitizeIdentifier(id), idWidth)), outcome)
+		}
+		sb.WriteByte('\n')
+	}
+	sb.WriteString(theme.S(theme.Dim, summary) + "\n")
+	if damage.ClaimsMayBeMissing {
+		sb.WriteString(theme.S(theme.Yellow, "A claim may be missing: one may have been deleted outside nitpicking.") + "\n")
+	}
+	if res.DryRun {
+		fmt.Fprintf(&sb, "%s %s\n", theme.S(theme.BannerDryRun, "[DRY RUN]"), theme.S(theme.Yellow, "No workspace state or local claims were modified."))
+	}
 	return sb.String()
 }

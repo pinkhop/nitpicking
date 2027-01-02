@@ -225,6 +225,51 @@ func tallyDriftMessage(drift []StateTallyDrift) string {
 	return "table workspace_tallies disagrees with the tickets and ticket_comments tables: " + strings.Join(differences, ", ")
 }
 
+func claimDamageMessage(damage ClaimDamage) string {
+	untrusted := damage.UntrustedClaims()
+	if untrusted == 0 {
+		return "a claim may have been deleted outside this program"
+	}
+	message := fmt.Sprintf("%d stored claim(s) cannot be trusted", untrusted)
+	if damage.UnidentifiedClaims > 0 {
+		message += fmt.Sprintf(", including %d for no existing ticket", damage.UnidentifiedClaims)
+	}
+	if damage.ClaimsMayBeMissing {
+		message += "; a claim may also have been deleted outside this program"
+	}
+	return message
+}
+
+// claimDamageFinding reports damaged claims. If the workspace has other damage that only replacing
+// it can fix, the finding gives the same advice, because replacing it removes the claims as well.
+// The specification also allows a separate check only for damage that is limited to claims
+// (NP-DIAGNOSTICS-001).
+func claimDamageFinding(integrity IntegrityReport, isOtherDamagePresent bool, mode ClientMode) DoctorFinding {
+	finding := DoctorFinding{
+		Category:     "integrity",
+		Severity:     "error",
+		TicketIDs:    []string{},
+		Message:      claimDamageMessage(integrity.ClaimDamage),
+		WhyItMatters: "Commands that read claims fail until the damage is repaired.",
+	}
+	if isOtherDamagePresent {
+		finding.CheckID = "workspace_integrity"
+		finding.Remediation = "Workspace storage integrity cannot be repaired via nit; escalate to a human operator."
+		if mode == ModeNitpicking {
+			finding.Remediation = damagedWorkspaceAdvice(integrity)
+		}
+		return finding
+	}
+	finding.CheckID = "local_claims"
+	finding.TicketIDs = append(finding.TicketIDs, integrity.ClaimDamage.TicketIDs...)
+	finding.Remediation = "Damaged claims cannot be repaired via nit; escalate to a human operator to repair them."
+	if mode == ModeNitpicking {
+		finding.Remediation = repairClaimsAdvice(integrity.WorkspacePath)
+		finding.Fixable = true
+	}
+	return finding
+}
+
 // WorkspaceDoctor runs read-only workspace health diagnostics in a single read transaction
 // (NP-CMD-WORKSPACE-003..004, NP-DIAGNOSTICS-001..002).
 func (s *Service) WorkspaceDoctor(ctx context.Context, shared SharedOptions) (DoctorReport, error) {
@@ -296,6 +341,23 @@ func (s *Service) WorkspaceDoctor(ctx context.Context, shared SharedOptions) (Do
 				TicketIDs:    []string{},
 				Message:      fmt.Sprintf("table %s failed integrity verification (%d failing row(s), %d failing bucket(s))", tf.TableName, tf.FailingRows, tf.FailingBuckets),
 				WhyItMatters: "Out-of-band modification or corruption was detected in workspace storage.",
+				Remediation:  remediation,
+				Fixable:      false,
+			})
+		}
+
+		if integrity.ClaimsUnreadable {
+			remediation := "Workspace storage integrity cannot be repaired via nit; escalate to a human operator."
+			if shared.Mode == ModeNitpicking {
+				remediation = damagedWorkspaceAdvice(integrity)
+			}
+			findings = append(findings, DoctorFinding{
+				CheckID:      "workspace_integrity",
+				Category:     "integrity",
+				Severity:     "error",
+				TicketIDs:    []string{},
+				Message:      "table local_claims cannot be read",
+				WhyItMatters: "Commands that read or change claims fail.",
 				Remediation:  remediation,
 				Fixable:      false,
 			})
@@ -403,6 +465,13 @@ func (s *Service) WorkspaceDoctor(ctx context.Context, shared SharedOptions) (Do
 			}
 		}
 
+		if integrity.ClaimDamage.IsPresent() {
+			isOtherDamagePresent := slices.ContainsFunc(findings, func(f DoctorFinding) bool {
+				return f.CheckID == "workspace_integrity"
+			})
+			findings = append(findings, claimDamageFinding(integrity, isOtherDamagePresent, shared.Mode))
+		}
+
 		SortFindings(findings)
 		if findings == nil {
 			findings = []DoctorFinding{}
@@ -440,24 +509,12 @@ func (s *Service) WorkspaceFix(ctx context.Context, shared SharedOptions, checkI
 
 	switch checkID {
 	case "dangling_parent", "parent_cycle", "depth_exceeded":
-	case "search_index":
+	case "search_index", "local_claims":
 		if shared.Mode != ModeNitpicking {
 			return FixResult{}, NewError(CategoryValidationError, "disallowed_fix_check", "Disallowed fix check",
 				fmt.Sprintf("check %q is not in nit's allowlist", checkID))
 		}
-		opts, err := buildDiscoveryOptions(shared)
-		if err != nil {
-			return FixResult{}, err
-		}
-		if _, err := s.workspaceManager.RepairSearchIndex(ctx, opts, dryRun); err != nil {
-			return FixResult{}, s.translateRecoveryErr(ctx, shared.Mode, opts, err)
-		}
-		return FixResult{
-			CheckID:         checkID,
-			DryRun:          dryRun,
-			ModifiedTickets: []ModifiedTicket{},
-			IndexRebuilt:    true,
-		}, nil
+		return s.fixStorage(ctx, shared, checkID, dryRun)
 	default:
 		return FixResult{}, NewError(CategoryValidationError, "disallowed_fix_check", "Unknown or non-fixable check",
 			fmt.Sprintf("check %q cannot be fixed automatically", checkID))
@@ -550,6 +607,32 @@ func (s *Service) WorkspaceFix(ctx context.Context, shared SharedOptions, checkI
 	})
 	if err != nil {
 		return FixResult{}, err
+	}
+	return res, nil
+}
+
+// fixStorage runs a fix that repairs workspace storage without changing any ticket.
+func (s *Service) fixStorage(ctx context.Context, shared SharedOptions, checkID string, dryRun bool) (FixResult, error) {
+	opts, err := buildDiscoveryOptions(shared)
+	if err != nil {
+		return FixResult{}, err
+	}
+	res := FixResult{
+		CheckID:         checkID,
+		DryRun:          dryRun,
+		ModifiedTickets: []ModifiedTicket{},
+	}
+	if checkID == "local_claims" {
+		res.ClaimDamage, err = s.workspaceManager.RepairClaims(ctx, opts, dryRun)
+		if !dryRun {
+			res.AppliedCount = res.ClaimDamage.UntrustedClaims()
+		}
+	} else {
+		_, err = s.workspaceManager.RepairSearchIndex(ctx, opts, dryRun)
+		res.IndexRebuilt = true
+	}
+	if err != nil {
+		return FixResult{}, s.translateRecoveryErr(ctx, shared.Mode, opts, err)
 	}
 	return res, nil
 }

@@ -105,6 +105,21 @@ func TestService_WorkspaceDoctor_ProjectDirWithEscapeSequence_EveryAdviceUsesPla
 			checkID: "search_index",
 		},
 		{
+			name: "damaged claims",
+			newService: func(t *testing.T) *core.Service {
+				t.Helper()
+				store := newWorkspaceIn(t, unprintableDir)
+				stub := &integrityStubStore{
+					Store: store,
+					inspectIntegrity: func(context.Context, string) (core.IntegrityReport, error) {
+						return core.IntegrityReport{WorkspacePath: unprintableNP, ClaimDamage: core.ClaimDamage{ClaimsMayBeMissing: true}}, nil
+					},
+				}
+				return core.NewService(stub, stub, stub, stub, store, fixedClock{}, cryptoRNG{})
+			},
+			checkID: "local_claims",
+		},
+		{
 			name: "table that disagrees with the operations",
 			newService: func(t *testing.T) *core.Service {
 				t.Helper()

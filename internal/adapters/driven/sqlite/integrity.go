@@ -294,64 +294,68 @@ func placeholders(n int) string {
 	return strings.Repeat("?,", n-1) + "?"
 }
 
+// tableVerification is the outcome of verifying all three levels of MACs of a protected table.
+// Each level is verified on its own, because one that verifies says nothing about the one above it:
+// a row copied back from an older database has a valid row MAC, and its bucket MAC is valid too if
+// that was copied with it.
+type tableVerification struct {
+	failingRows       int
+	failingBuckets    map[int]bool // Buckets whose stored MAC does not match their rows.
+	outOfRangeBuckets int          // Stored MACs for buckets that do not exist.
+	isTableMACValid   bool
+}
+
+// areBucketsAndTableValid reports whether every MAC above the rows verifies.
+func (v tableVerification) areBucketsAndTableValid() bool {
+	return len(v.failingBuckets) == 0 && v.outOfRangeBuckets == 0 && v.isTableMACValid
+}
+
 // verifyTableIntegrity verifies every row MAC, every bucket MAC (0..1023), and the table MAC
-// for tableName, returning (failingRows, failingBuckets, error).
+// for tableName, returning (failingRows, failingBuckets, error). It counts a failing table MAC as
+// one failing bucket, and only if nothing else fails.
 func verifyTableIntegrity(conn *sqlite.Conn, key []byte, tableName string) (int, int, error) {
-	layout, err := layoutForTable(tableName)
+	verification, err := verifyTable(conn, key, tableName, nil)
 	if err != nil {
 		return 0, 0, err
 	}
+	failingBuckets := len(verification.failingBuckets) + verification.outOfRangeBuckets
+	if verification.failingRows == 0 && failingBuckets == 0 && !verification.isTableMACValid {
+		failingBuckets = 1
+	}
+	return verification.failingRows, failingBuckets, nil
+}
+
+// verifyTable verifies every level of MACs of tableName. It passes each row, authentic or not, to
+// onRow, which may be nil. The statement holds the table's layout columns, followed by the rowid. A
+// table without rowids can therefore be verified, but not with onRow.
+func verifyTable(conn *sqlite.Conn, key []byte, tableName string, onRow func(*sqlite.Stmt, storedRow) error) (tableVerification, error) {
+	layout, err := layoutForTable(tableName)
+	if err != nil {
+		return tableVerification{}, err
+	}
 
 	bucketRows := make(map[int][][]byte)
-	failRows := 0
+	failingRows := 0
 
-	query := fmt.Sprintf("SELECT %s FROM %s ORDER BY %s ASC;", layout.columns, layout.name, layout.pkCol)
+	selected := layout.columns
+	if onRow != nil {
+		selected += ", rowid"
+	}
+	query := fmt.Sprintf("SELECT %s FROM %s ORDER BY %s ASC;", selected, layout.name, layout.pkCol)
 	if err := sqlitex.ExecuteTransient(conn, query, &sqlitex.ExecOptions{
 		ResultFunc: func(stmt *sqlite.Stmt) error {
 			row := checkStoredRow(key, layout, stmt)
 			if !row.authentic {
-				failRows++
+				failingRows++
 			}
 			bucketRows[row.bucketID] = append(bucketRows[row.bucketID], row.mac)
-			return nil
-		},
-	}); err != nil {
-		return 0, 0, err
-	}
-
-	storedBuckets := make(map[int][]byte)
-	outOfRangeBuckets := 0
-	if err := sqlitex.ExecuteTransient(conn, `SELECT bucket_id, bucket_mac FROM integrity_buckets WHERE table_name = ?;`, &sqlitex.ExecOptions{
-		Args: []any{tableName},
-		ResultFunc: func(stmt *sqlite.Stmt) error {
-			bid := stmt.ColumnInt(0)
-			if bid < 0 || bid >= bucketCount {
-				outOfRangeBuckets++
+			if onRow == nil {
 				return nil
 			}
-			bm := make([]byte, stmt.ColumnLen(1))
-			stmt.ColumnBytes(1, bm)
-			storedBuckets[bid] = bm
-			return nil
+			return onRow(stmt, row)
 		},
 	}); err != nil {
-		return 0, 0, err
-	}
-
-	empties := emptyBucketMACs(key, tableName)
-	failBuckets := outOfRangeBuckets
-	for b := range bucketCount {
-		gotB, exists := storedBuckets[b]
-		if len(bucketRows[b]) == 0 {
-			if exists && !hmac.Equal(gotB, empties[b][:]) {
-				failBuckets++
-			}
-		} else {
-			wantB := computeBucketMAC(key, tableName, b, bucketRows[b])
-			if !exists || !hmac.Equal(gotB, wantB) {
-				failBuckets++
-			}
-		}
+		return tableVerification{}, err
 	}
 
 	var gotTableMAC []byte
@@ -365,16 +369,61 @@ func verifyTableIntegrity(conn *sqlite.Conn, key []byte, tableName string) (int,
 			return nil
 		},
 	}); err != nil {
-		return 0, 0, err
+		return tableVerification{}, err
+	}
+
+	storedBuckets, outOfRangeBuckets, err := loadTableBucketMACs(conn, tableName)
+	if err != nil {
+		return tableVerification{}, err
+	}
+
+	empties := emptyBucketMACs(key, tableName)
+	failingBuckets := make(map[int]bool)
+	for b := range bucketCount {
+		gotB, exists := storedBuckets[b]
+		if len(bucketRows[b]) == 0 {
+			if exists && !hmac.Equal(gotB, empties[b][:]) {
+				failingBuckets[b] = true
+			}
+		} else {
+			wantB := computeBucketMAC(key, tableName, b, bucketRows[b])
+			if !exists || !hmac.Equal(gotB, wantB) {
+				failingBuckets[b] = true
+			}
+		}
 	}
 
 	wantTableMAC := computeTableMAC(key, tableName, storedBuckets)
-	if !foundTableMAC || !hmac.Equal(gotTableMAC, wantTableMAC) {
-		if failBuckets == 0 && failRows == 0 {
-			failBuckets = 1 // Table MAC mismatch with intact rows/buckets.
-		}
+	return tableVerification{
+		failingRows:       failingRows,
+		failingBuckets:    failingBuckets,
+		outOfRangeBuckets: outOfRangeBuckets,
+		isTableMACValid:   foundTableMAC && hmac.Equal(gotTableMAC, wantTableMAC),
+	}, nil
+}
+
+// loadTableBucketMACs reads the stored bucket MACs of tableName, and counts those that belong to
+// no bucket instead of failing on them, so that verification can report every level.
+func loadTableBucketMACs(conn *sqlite.Conn, tableName string) (storedBuckets map[int][]byte, outOfRangeBuckets int, err error) {
+	storedBuckets = make(map[int][]byte)
+	err = sqlitex.ExecuteTransient(conn, `SELECT bucket_id, bucket_mac FROM integrity_buckets WHERE table_name = ?;`, &sqlitex.ExecOptions{
+		Args: []any{tableName},
+		ResultFunc: func(stmt *sqlite.Stmt) error {
+			bid := stmt.ColumnInt(0)
+			if bid < 0 || bid >= bucketCount {
+				outOfRangeBuckets++
+				return nil
+			}
+			bm := make([]byte, stmt.ColumnLen(1))
+			stmt.ColumnBytes(1, bm)
+			storedBuckets[bid] = bm
+			return nil
+		},
+	})
+	if err != nil {
+		return nil, 0, err
 	}
-	return failRows, failBuckets, nil
+	return storedBuckets, outOfRangeBuckets, nil
 }
 
 // verifyBucketsAndTable verifies specific buckets (including absent-row buckets) via

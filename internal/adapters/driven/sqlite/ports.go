@@ -473,6 +473,53 @@ func (s *Store) RepairSearchIndex(ctx context.Context, opts core.DiscoveryOption
 	return ow.info, nil
 }
 
+// RepairClaims implements core.ForManagingWorkspaces.
+// When dryRun is true it opens strictly read-only, and makes the same checks as the repair.
+func (s *Store) RepairClaims(ctx context.Context, opts core.DiscoveryOptions, dryRun bool) (_ core.ClaimDamage, err error) {
+	defer core.ReplaceErrorIfCanceled(ctx, &err)
+	ow, err := s.openByDiscovery(ctx, opts, dryRun, false)
+	if err != nil {
+		return core.ClaimDamage{}, err
+	}
+	committed := false
+	defer func() {
+		if !committed {
+			ow.rollbackAndClose()
+		} else {
+			// Best-effort close after successful claim repair commit.
+			_ = ow.conn.Close()
+		}
+	}()
+
+	if err := requireWritableClaims(ow.conn); err != nil {
+		return core.ClaimDamage{}, err
+	}
+	// The result names tickets, so the table that they come from must verify.
+	failingRows, failingBuckets, err := verifyTableIntegrity(ow.conn, ow.key, "tickets")
+	if err != nil {
+		return core.ClaimDamage{}, classifySQLiteErr(err, "verify tickets")
+	}
+	if failingRows > 0 || failingBuckets > 0 {
+		return core.ClaimDamage{}, &core.StorageError{Kind: core.StorageWorkspaceTampered, Message: "table tickets failed integrity verification"}
+	}
+	verification, err := verifyClaims(ow.conn, ow.key, ow.info.Prefix)
+	if err != nil {
+		return core.ClaimDamage{}, classifySQLiteErr(err, "verify local_claims")
+	}
+	if dryRun || !verification.damage.IsPresent() {
+		return verification.damage, nil
+	}
+
+	if err := removeUntrustedClaims(ow.conn, ow.key, verification); err != nil {
+		return core.ClaimDamage{}, classifySQLiteErr(err, "repair local_claims")
+	}
+	if err := commitTransaction(ctx, ow.conn, "commit claim repair"); err != nil {
+		return core.ClaimDamage{}, err
+	}
+	committed = true
+	return verification.damage, nil
+}
+
 // InspectWorkspace implements core.ForInspectingWorkspaces, performing doctor-mode
 // discovery, full integrity inspection, and callback execution inside a single read snapshot.
 func (s *Store) InspectWorkspace(ctx context.Context, opts core.DiscoveryOptions, fn func(core.IntegrityReport, core.ReadSession) error) (err error) {
@@ -655,6 +702,9 @@ func (s *Store) InspectWorkspace(ctx context.Context, opts core.DiscoveryOptions
 		report := core.IntegrityReport{WorkspacePath: npPath}
 		failedTables := make(map[string]bool)
 		for _, tbl := range protectedTables[1:] {
+			if tbl == "local_claims" {
+				continue // Inspected last; see inspectClaims.
+			}
 			fr, fb, vErr := verifyTableIntegrity(conn, key, tbl)
 			if vErr != nil {
 				se := classifySQLiteErr(vErr, "verify "+tbl)
@@ -711,6 +761,17 @@ func (s *Store) InspectWorkspace(ctx context.Context, opts core.DiscoveryOptions
 			}
 			report.SearchIndexDrifted = damaged
 		}
+
+		claimDamage, areClaimsReadable, cErr := inspectClaims(conn, key, info.Prefix)
+		if cErr != nil {
+			se := classifySQLiteErr(cErr, "verify local_claims")
+			if se.Kind == core.StorageLockTimeout {
+				return true, se
+			}
+			return true, fn(core.IntegrityReport{WorkspacePath: npPath, OpenError: se}, nil)
+		}
+		report.ClaimDamage = claimDamage
+		report.ClaimsUnreadable = !areClaimsReadable
 
 		sess := &sqliteSession{tx: sqliteTx{conn: conn, key: key, info: info}}
 		if err := fn(report, sess); err != nil {

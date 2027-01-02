@@ -174,6 +174,8 @@ func Run(t *testing.T, newHarness func(t *testing.T) SplitHarness) {
 	run("InspectIntegrity_CleanWorkspace_ReportsNoFailures", testInspectIntegrityClean)
 	run("RebuildSearchIndex_CleanWorkspace_Succeeds", testRebuildSearchIndexClean)
 	run("RepairSearchIndex_MissingWorkspace_ReturnsNotFound", testRebuildSearchIndexMissing)
+	run("RepairClaims_IllegalAuthors_RemovesOnlyThoseClaims", testRepairClaimsIllegalAuthors)
+	run("RepairClaims_MissingWorkspace_ReturnsNotFound", testRepairClaimsMissing)
 }
 
 func randomSalt(t *testing.T) []byte {
@@ -2894,6 +2896,87 @@ func testRebuildSearchIndexMissing(t *testing.T, h SplitHarness) {
 
 	// When
 	_, err := h.Manager.RepairSearchIndex(t.Context(), core.DiscoveryOptions{ExplicitWorkspace: missingPath}, false)
+
+	// Then
+	ce, ok := errors.AsType[*core.Error](err)
+	if !ok || ce.Category != core.CategoryNotFound {
+		t.Fatalf("expected CategoryNotFound, got %v", err)
+	}
+}
+
+func testRepairClaimsIllegalAuthors(t *testing.T, h SplitHarness) {
+	// Given: a valid claim, and two whose author NPB1-TYPE-001 does not allow, one of them for no existing ticket
+	info := initTestWorkspace(t, h, h.MakeDir("proj"), "APP", "rep-1")
+	opts := core.DiscoveryOptions{ExplicitWorkspace: info.Path}
+	validClaim := core.ClaimRecord{TicketID: "APP-000001", ClaimAuthor: "alice", ClaimedAtMS: 1}
+	if err := h.Writer.OpenWrite(t.Context(), opts, func(w core.WriteSession) error {
+		for _, id := range []string{"APP-000001", "APP-000002"} {
+			op := crdt.Operation{
+				OpID: "op-" + id, ReplicaID: "rep-1", HLC: crdt.HLC{PhysicalMS: 1000}, WallTimeMS: 1000, Author: "alice",
+				TicketID: id, OpType: crdt.OpTicketCreate, Payload: crdt.Payload{Title: id, Priority: crdt.PriorityP2, State: crdt.StateOpen},
+			}
+			if err := w.AppendOperations([]crdt.Operation{op}, op.HLC); err != nil {
+				return err
+			}
+		}
+		return errors.Join(
+			w.PutClaim(validClaim),
+			w.PutClaim(core.ClaimRecord{TicketID: "APP-000002", ClaimAuthor: "mal\x1blory", ClaimedAtMS: 2}),
+			w.PutClaim(core.ClaimRecord{TicketID: "APP-zzzzzz", ClaimAuthor: "mal\x7flory", ClaimedAtMS: 3}),
+		)
+	}); err != nil {
+		t.Fatalf("given claims: %v", err)
+	}
+	listClaims := func() []core.ClaimRecord {
+		var claims []core.ClaimRecord
+		if err := h.Reader.OpenRead(t.Context(), opts, func(r core.ReadSession) (err error) {
+			claims, err = r.ListClaims()
+			return err
+		}); err != nil {
+			t.Fatalf("ListClaims: %v", err)
+		}
+		return claims
+	}
+
+	// When
+	var inspected core.ClaimDamage
+	inspectErr := h.Inspector.InspectWorkspace(t.Context(), opts, func(report core.IntegrityReport, _ core.ReadSession) error {
+		inspected = report.ClaimDamage
+		return nil
+	})
+	previewed, previewErr := h.Manager.RepairClaims(t.Context(), opts, true)
+	claimsAfterPreview := listClaims()
+	repaired, repairErr := h.Manager.RepairClaims(t.Context(), opts, false)
+	claimsAfterRepair := listClaims()
+	repairedAgain, repairAgainErr := h.Manager.RepairClaims(t.Context(), opts, false)
+
+	// Then
+	if err := errors.Join(inspectErr, previewErr, repairErr, repairAgainErr); err != nil {
+		t.Fatalf("RepairClaims: %v", err)
+	}
+	want := core.ClaimDamage{TicketIDs: []string{"APP-000002"}, UnidentifiedClaims: 1}
+	for step, got := range map[string]core.ClaimDamage{"inspected": inspected, "previewed": previewed, "repaired": repaired} {
+		if diff := cmp.Diff(want, got); diff != "" {
+			t.Errorf("%s damage (-want +got):\n%s", step, diff)
+		}
+	}
+	if len(claimsAfterPreview) != 3 {
+		t.Errorf("the preview changed the claims: %+v", claimsAfterPreview)
+	}
+	if diff := cmp.Diff([]core.ClaimRecord{validClaim}, claimsAfterRepair); diff != "" {
+		t.Errorf("claims after the repair (-want +got):\n%s", diff)
+	}
+	if repairedAgain.IsPresent() {
+		t.Errorf("a second repair found %+v", repairedAgain)
+	}
+}
+
+func testRepairClaimsMissing(t *testing.T, h SplitHarness) {
+	// Given
+	missingPath := filepath.Join(h.RootDir, "missing", ".np")
+
+	// When
+	_, err := h.Manager.RepairClaims(t.Context(), core.DiscoveryOptions{ExplicitWorkspace: missingPath}, false)
 
 	// Then
 	ce, ok := errors.AsType[*core.Error](err)

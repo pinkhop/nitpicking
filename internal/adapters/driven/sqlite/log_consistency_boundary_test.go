@@ -638,8 +638,8 @@ func TestStore_InspectWorkspace_ComparesTalliesWhenTheirTablesVerify(t *testing.
 			if err != nil {
 				t.Fatalf("InspectWorkspace: %v", err)
 			}
-			if len(report.TableFailures) != 1 || report.TableFailures[0].TableName != tc.failingTable {
-				t.Errorf("expected only %s to fail verification, got %+v", tc.failingTable, report.TableFailures)
+			if diff := cmp.Diff([]string{tc.failingTable}, failingTables(report)); diff != "" {
+				t.Errorf("failing tables (-want +got):\n%s", diff)
 			}
 			if diff := cmp.Diff(tc.want, report.TallyDrift); diff != "" {
 				t.Errorf("tally drift (-want +got):\n%s", diff)

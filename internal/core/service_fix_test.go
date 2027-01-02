@@ -526,6 +526,9 @@ func TestService_WorkspaceFix_ValidationAndModes(t *testing.T) {
 			{"all blanket mode rejected", core.ModeNitpicking, "alice", "all", false},
 			{"unknown check rejected", core.ModeNit, "alice", "nonexistent", false},
 			{"search_index rejected in nit", core.ModeNit, "alice", "search_index", false},
+			{"local_claims rejected in nit", core.ModeNit, "alice", "local_claims", false},
+			{"local_claims rejected in nit on dry-run", core.ModeNit, "alice", "local_claims", true},
+			{"local_claims missing author on dry-run", core.ModeNitpicking, "", "local_claims", true},
 		} {
 			t.Run(tc.name, func(t *testing.T) {
 				t.Parallel()

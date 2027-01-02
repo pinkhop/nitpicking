@@ -751,6 +751,10 @@ var privilegedOperations = []struct {
 		_, err := svc.WorkspaceFix(t.Context(), shared, "search_index", false)
 		return err
 	}},
+	{"workspace fix local_claims", func(t *testing.T, svc *core.Service, shared core.SharedOptions) error {
+		_, err := svc.WorkspaceFix(t.Context(), shared, "local_claims", false)
+		return err
+	}},
 	{"ticket delete", func(t *testing.T, svc *core.Service, shared core.SharedOptions) error {
 		_, err := svc.TicketDelete(t.Context(), core.TicketDeleteRequest{Shared: shared, TicketID: "APP-bbbbbb"})
 		return err
@@ -1228,14 +1232,16 @@ type integrityStubStore struct {
 
 func (s *integrityStubStore) InspectWorkspace(ctx context.Context, opts core.DiscoveryOptions, fn func(core.IntegrityReport, core.ReadSession) error) error {
 	if s.inspectIntegrity != nil {
-		rep, err := s.inspectIntegrity(ctx, workspacePath)
-		if err != nil {
-			return err
-		}
-		if rep.WorkspacePath == "" {
-			rep.WorkspacePath = workspacePath
-		}
-		return fn(rep, nil)
+		return s.Store.InspectWorkspace(ctx, opts, func(_ core.IntegrityReport, r core.ReadSession) error {
+			rep, err := s.inspectIntegrity(ctx, workspacePath)
+			if err != nil {
+				return err
+			}
+			if rep.WorkspacePath == "" {
+				rep.WorkspacePath = workspacePath
+			}
+			return fn(rep, r)
+		})
 	}
 	return s.Store.InspectWorkspace(ctx, opts, fn)
 }
@@ -1445,7 +1451,7 @@ func TestService_WorkspaceDoctor_MaterializedDrift_OneFindingPerTable(t *testing
 				Store: store,
 				inspectIntegrity: func(context.Context, string) (core.IntegrityReport, error) {
 					return core.IntegrityReport{
-						TableFailures: []core.IntegrityTableFailure{{TableName: "local_claims", FailingRows: 1, FailingBuckets: 1}},
+						TableFailures: []core.IntegrityTableFailure{{TableName: "ticket_relationships", FailingRows: 1, FailingBuckets: 1}},
 						MaterializedDrift: []core.MaterializedTableDrift{
 							{TableName: "ticket_labels", MissingRows: 2, TicketIDs: []string{"APP-aaaaaa"}},
 							{TableName: "tickets", ExtraRows: 1, ChangedRows: 6, TicketIDs: []string{
@@ -1480,8 +1486,8 @@ func TestService_WorkspaceDoctor_MaterializedDrift_OneFindingPerTable(t *testing
 				}
 			}
 			want := []string{
-				"table local_claims failed integrity verification (1 failing row(s), 1 failing bucket(s))",
 				"table ticket_labels disagrees with the operations log (2 missing row(s), 0 extra row(s), 0 changed row(s)) for APP-aaaaaa",
+				"table ticket_relationships failed integrity verification (1 failing row(s), 1 failing bucket(s))",
 				"table tickets disagrees with the operations log (0 missing row(s), 1 extra row(s), 6 changed row(s)) for APP-aaaaaa, APP-aaaaab, APP-aaaaac, APP-aaaaad, APP-aaaaae, and 2 more ticket(s)",
 			}
 			if diff := cmp.Diff(want, messages); diff != "" {
@@ -1504,7 +1510,7 @@ func TestService_WorkspaceDoctor_TallyDrift_OneFindingWithStoredAndActualCounts(
 				Store: store,
 				inspectIntegrity: func(context.Context, string) (core.IntegrityReport, error) {
 					return core.IntegrityReport{
-						TableFailures: []core.IntegrityTableFailure{{TableName: "local_claims", FailingRows: 1, FailingBuckets: 1}},
+						TableFailures: []core.IntegrityTableFailure{{TableName: "ticket_relationships", FailingRows: 1, FailingBuckets: 1}},
 						TallyDrift: []core.StateTallyDrift{
 							{State: "open", Stored: &core.StateTally{Tickets: 99, Comments: 4}, Actual: &core.StateTally{Tickets: 1, Comments: 4}},
 							{State: "deferred", Stored: &core.StateTally{Tickets: 2, Comments: 3}, Actual: &core.StateTally{Tickets: 2, Comments: 5}},
@@ -1540,7 +1546,7 @@ func TestService_WorkspaceDoctor_TallyDrift_OneFindingWithStoredAndActualCounts(
 				}
 			}
 			want := []string{
-				"table local_claims failed integrity verification (1 failing row(s), 1 failing bucket(s))",
+				"table ticket_relationships failed integrity verification (1 failing row(s), 1 failing bucket(s))",
 				"table workspace_tallies disagrees with the tickets and ticket_comments tables: " +
 					"open (stored: 99 ticket(s), 4 comment(s); actual: 1 ticket(s), 4 comment(s)), " +
 					"deferred (stored: 2 ticket(s), 3 comment(s); actual: 2 ticket(s), 5 comment(s)), " +
@@ -1552,6 +1558,13 @@ func TestService_WorkspaceDoctor_TallyDrift_OneFindingWithStoredAndActualCounts(
 			}
 		})
 	}
+}
+
+func modeNameForTest(mode core.ClientMode) string {
+	if mode == core.ModeNitpicking {
+		return "nitpicking"
+	}
+	return "nit"
 }
 
 type noAllOpsReadSession struct {

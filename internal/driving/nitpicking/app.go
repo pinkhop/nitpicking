@@ -1579,6 +1579,22 @@ func buildRootCommand(
 									return err
 								}
 							}
+							if checkID == "local_claims" && !dryRun {
+								// Show what the repair would remove before asking. A waiting prompt holds no lock,
+								// so the repair decides again what to remove.
+								preview, err := svc.WorkspaceFix(ctx, sh, checkID, true)
+								if err != nil {
+									return err
+								}
+								if !preview.ClaimDamage.IsPresent() {
+									preview.DryRun = false
+									*outText = ui.RenderWorkspaceFix(preview, cfg, theme)
+									return nil
+								}
+								if err := confirmAction(ctx, rng, opener, ttyTheme, describeClaimRepair(preview.ClaimDamage)); err != nil {
+									return err
+								}
+							}
 							res, err := svc.WorkspaceFix(ctx, sh, checkID, dryRun)
 							if err != nil {
 								return err

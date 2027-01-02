@@ -92,6 +92,7 @@ func TestService_WorkspaceDoctor_CanceledDuringInspection_FailsInsteadOfReportin
 		"open error":         {OpenError: &core.StorageError{Kind: core.StorageWorkspaceCorrupt, Message: "damaged"}},
 		"metadata":           {MetadataFailed: true},
 		"table failures":     {TableFailures: []core.IntegrityTableFailure{{TableName: "operations", FailingRows: 1}}},
+		"claim damage":       {ClaimDamage: core.ClaimDamage{ClaimsMayBeMissing: true}},
 		"materialized drift": {MaterializedDrift: []core.MaterializedTableDrift{{}}},
 		"tally drift":        {TallyDrift: []core.StateTallyDrift{{}}},
 		"search index":       {SearchIndexDrifted: true},

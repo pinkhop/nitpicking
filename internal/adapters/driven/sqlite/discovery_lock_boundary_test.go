@@ -54,6 +54,10 @@ func writingPortMethods(t *testing.T) map[string]func(*sqlite.Store, core.Discov
 			_, err := store.RepairSearchIndex(t.Context(), opts, false)
 			return err
 		},
+		"RepairClaims": func(store *sqlite.Store, opts core.DiscoveryOptions) error {
+			_, err := store.RepairClaims(t.Context(), opts, false)
+			return err
+		},
 	}
 }
 

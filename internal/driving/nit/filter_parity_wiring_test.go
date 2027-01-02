@@ -1,6 +1,7 @@
 package nit_test
 
 import (
+	"slices"
 	"strings"
 	"testing"
 
@@ -379,6 +380,111 @@ func TestNit_FilterParity_HelpSurfaces(t *testing.T) {
 			for _, f := range tc.singleOccur {
 				if strings.Contains(out, "[ "+f) {
 					t.Errorf("single-occurrence flag %s rendered as repeatable in help output:\n%s", f, out)
+				}
+			}
+		})
+	}
+}
+
+func extractOrderByHelpEntry(helpOut string) string {
+	var b strings.Builder
+	collecting := false
+	for line := range strings.Lines(helpOut) {
+		trimmed := strings.TrimSpace(line)
+		if !collecting {
+			if strings.HasPrefix(trimmed, "--order-by ") {
+				collecting = true
+				b.WriteString(trimmed)
+			}
+			continue
+		}
+		if trimmed == "" || strings.HasPrefix(trimmed, "-") || strings.HasSuffix(trimmed, ":") {
+			break
+		}
+		b.WriteByte(' ')
+		b.WriteString(trimmed)
+	}
+	return b.String()
+}
+
+func extractOrderByListedFields(t *testing.T, entry string) []string {
+	t.Helper()
+	_, after, ok := strings.Cut(entry, "fields:")
+	if !ok {
+		t.Fatalf("expected 'fields:' list in --order-by help entry:\n%s", entry)
+	}
+	listPart, _, _ := strings.Cut(after, ")")
+	var fields []string
+	for item := range strings.SplitSeq(listPart, ",") {
+		fields = append(fields, strings.TrimSpace(item))
+	}
+	return fields
+}
+
+func TestNit_OrderBy_HelpDocumentsFieldsAndSyntax(t *testing.T) {
+	t.Parallel()
+
+	wantFields := []string{
+		"author",
+		"child_count",
+		"claim_author",
+		"claimed",
+		"claimed_at",
+		"created_at",
+		"priority",
+		"ready",
+		"state",
+		"ticket_id",
+		"title",
+	}
+
+	cases := []struct {
+		name string
+		args []string
+	}{
+		{name: "ready", args: []string{"ready", "--help"}},
+		{name: "query list", args: []string{"query", "list", "--help"}},
+		{name: "query blocked", args: []string{"query", "blocked", "--help"}},
+		{name: "query closable", args: []string{"query", "closable", "--help"}},
+		{name: "claim list", args: []string{"claim", "list", "--help"}},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			// Given
+			stub := &stubTicketService{}
+
+			// When
+			code, out, errOut := runNitStub(t, stub, "", false, nil, tc.args...)
+
+			// Then
+			if code != 0 || errOut != "" {
+				t.Fatalf("expected help exit 0 with empty stderr, got code=%d stderr=%q", code, errOut)
+			}
+			if strings.Contains(strings.ToLower(out), "nitpicking") {
+				t.Fatalf("nit %s --help must satisfy NP-NIT-011 output isolation:\n%s", tc.name, out)
+			}
+			entry := extractOrderByHelpEntry(out)
+			if entry == "" {
+				t.Fatalf("expected --order-by option in help output:\n%s", out)
+			}
+			for _, want := range []string{
+				"<field>[:asc|desc]",
+				"default direction: asc",
+			} {
+				if !strings.Contains(entry, want) {
+					t.Errorf("nit %s --help --order-by entry missing %q:\n%s", tc.name, want, entry)
+				}
+			}
+			gotFields := extractOrderByListedFields(t, entry)
+			if !slices.Equal(gotFields, wantFields) {
+				t.Errorf("nit %s --help --order-by listed fields %v, want %v:\n%s", tc.name, gotFields, wantFields, entry)
+			}
+			for _, field := range core.ValidSortFields() {
+				if !slices.Contains(gotFields, string(field)) {
+					t.Errorf("nit %s --help --order-by entry omits accepted sort field %q:\n%s", tc.name, field, entry)
 				}
 			}
 		})

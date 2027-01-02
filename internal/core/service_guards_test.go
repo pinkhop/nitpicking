@@ -59,6 +59,13 @@ func TestService_PrivilegedCommand_UnspecifiedMode_IsRefused(t *testing.T) {
 			},
 		},
 		{
+			"workspace fix local_claims", "disallowed_fix_check",
+			func(ctx context.Context, svc *core.Service, shared core.SharedOptions) error {
+				_, err := svc.WorkspaceFix(ctx, shared, "local_claims", false)
+				return err
+			},
+		},
+		{
 			"workspace reset", "unsupported_command",
 			func(ctx context.Context, svc *core.Service, shared core.SharedOptions) error {
 				_, err := svc.WorkspaceReset(ctx, shared)

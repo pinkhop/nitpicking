@@ -225,6 +225,51 @@ func tallyDriftMessage(drift []StateTallyDrift) string {
 	return "table workspace_tallies disagrees with the tickets and ticket_comments tables: " + strings.Join(differences, ", ")
 }
 
+func claimDamageMessage(damage ClaimDamage) string {
+	untrusted := damage.UntrustedClaims()
+	if untrusted == 0 {
+		return "a claim may have been deleted outside this program"
+	}
+	message := fmt.Sprintf("%d stored claim(s) cannot be trusted", untrusted)
+	if damage.UnidentifiedClaims > 0 {
+		message += fmt.Sprintf(", including %d for no existing ticket", damage.UnidentifiedClaims)
+	}
+	if damage.ClaimsMayBeMissing {
+		message += "; a claim may also have been deleted outside this program"
+	}
+	return message
+}
+
+// claimDamageFinding reports damaged claims. If the workspace has other damage that only replacing
+// it can fix, the finding gives the same advice, because replacing it removes the claims as well.
+// The specification also allows a separate check only for damage that is limited to claims
+// (NP-DIAGNOSTICS-001).
+func claimDamageFinding(integrity IntegrityReport, isOtherDamagePresent bool, mode ClientMode) DoctorFinding {
+	finding := DoctorFinding{
+		Category:     "integrity",
+		Severity:     "error",
+		TicketIDs:    []string{},
+		Message:      claimDamageMessage(integrity.ClaimDamage),
+		WhyItMatters: "Commands that read claims fail until the damage is repaired.",
+	}
+	if isOtherDamagePresent {
+		finding.CheckID = "workspace_integrity"
+		finding.Remediation = "Workspace storage integrity cannot be repaired via nit; escalate to a human operator."
+		if mode == ModeNitpicking {
+			finding.Remediation = damagedWorkspaceAdvice(integrity)
+		}
+		return finding
+	}
+	finding.CheckID = "local_claims"
+	finding.TicketIDs = append(finding.TicketIDs, integrity.ClaimDamage.TicketIDs...)
+	finding.Remediation = "Damaged claims cannot be repaired via nit; escalate to a human operator to repair them."
+	if mode == ModeNitpicking {
+		finding.Remediation = repairClaimsAdvice(integrity.WorkspacePath)
+		finding.Fixable = true
+	}
+	return finding
+}
+
 // WorkspaceDoctor runs read-only workspace health diagnostics in a single read transaction
 // (NP-CMD-WORKSPACE-003..004, NP-DIAGNOSTICS-001..002).
 func (s *Service) WorkspaceDoctor(ctx context.Context, shared SharedOptions) (DoctorReport, error) {
@@ -301,6 +346,23 @@ func (s *Service) WorkspaceDoctor(ctx context.Context, shared SharedOptions) (Do
 			})
 		}
 
+		if integrity.ClaimsUnreadable {
+			remediation := "Workspace storage integrity cannot be repaired via nit; escalate to a human operator."
+			if shared.Mode == ModeNitpicking {
+				remediation = damagedWorkspaceAdvice(integrity)
+			}
+			findings = append(findings, DoctorFinding{
+				CheckID:      "workspace_integrity",
+				Category:     "integrity",
+				Severity:     "error",
+				TicketIDs:    []string{},
+				Message:      "table local_claims cannot be read",
+				WhyItMatters: "Commands that read or change claims fail.",
+				Remediation:  remediation,
+				Fixable:      false,
+			})
+		}
+
 		for _, drift := range integrity.MaterializedDrift {
 			remediation := "Workspace storage integrity cannot be repaired via nit; escalate to a human operator."
 			if shared.Mode == ModeNitpicking {
@@ -370,31 +432,44 @@ func (s *Service) WorkspaceDoctor(ctx context.Context, shared SharedOptions) (Do
 					return opsErr
 				}
 			} else {
-				claims, claimsErr := r.ListClaims()
-				if claimsErr != nil {
-					if se, ok := errors.AsType[*StorageError](claimsErr); ok && se.Kind != StorageLockTimeout {
-						findings = append(findings, DoctorFinding{
-							CheckID:      "workspace_integrity",
-							Category:     "integrity",
-							Severity:     "error",
-							TicketIDs:    []string{},
-							Message:      se.Error(),
-							WhyItMatters: "Workspace local claims could not be read or verified.",
-							Remediation:  doctorOpenErrorRemediation(se.Kind, targetPath, shared.Mode),
-							Fixable:      false,
-						})
-					} else {
-						return claimsErr
+				// No check depends on claims, which may be damaged.
+				rm := BuildReadModel(crdt.Reduce(ops), nil)
+				findings = append(findings, EvaluateDiagnostics(rm, shared.Mode)...)
+
+				illegalText, textErr := describeIllegalText(r, integrity.MaterializedDrift, ops)
+				whyItMatters := "Commands that read this text fail, because displaying it could send commands to a terminal."
+				if textErr != nil {
+					se, ok := errors.AsType[*StorageError](textErr)
+					if !ok || se.Kind == StorageLockTimeout {
+						return textErr
 					}
-				} else {
-					claimMap := make(map[string]ClaimRecord, len(claims))
-					for _, cl := range claims {
-						claimMap[cl.TicketID] = cl
+					illegalText = se.Error()
+					whyItMatters = "Stored tickets, labels, or comments could not be read or verified."
+				}
+				if illegalText != "" {
+					remediation := "Workspace storage integrity cannot be repaired via nit; escalate to a human operator."
+					if shared.Mode == ModeNitpicking {
+						remediation = damagedWorkspaceAdvice(integrity)
 					}
-					rm := BuildReadModel(crdt.Reduce(ops), claimMap)
-					findings = append(findings, EvaluateDiagnostics(rm, shared.Mode)...)
+					findings = append(findings, DoctorFinding{
+						CheckID:      "workspace_integrity",
+						Category:     "integrity",
+						Severity:     "error",
+						TicketIDs:    []string{},
+						Message:      illegalText,
+						WhyItMatters: whyItMatters,
+						Remediation:  remediation,
+						Fixable:      false,
+					})
 				}
 			}
+		}
+
+		if integrity.ClaimDamage.IsPresent() {
+			isOtherDamagePresent := slices.ContainsFunc(findings, func(f DoctorFinding) bool {
+				return f.CheckID == "workspace_integrity"
+			})
+			findings = append(findings, claimDamageFinding(integrity, isOtherDamagePresent, shared.Mode))
 		}
 
 		SortFindings(findings)
@@ -434,24 +509,12 @@ func (s *Service) WorkspaceFix(ctx context.Context, shared SharedOptions, checkI
 
 	switch checkID {
 	case "dangling_parent", "parent_cycle", "depth_exceeded":
-	case "search_index":
+	case "search_index", "local_claims":
 		if shared.Mode != ModeNitpicking {
 			return FixResult{}, NewError(CategoryValidationError, "disallowed_fix_check", "Disallowed fix check",
 				fmt.Sprintf("check %q is not in nit's allowlist", checkID))
 		}
-		opts, err := buildDiscoveryOptions(shared)
-		if err != nil {
-			return FixResult{}, err
-		}
-		if _, err := s.workspaceManager.RepairSearchIndex(ctx, opts, dryRun); err != nil {
-			return FixResult{}, s.translateRecoveryErr(ctx, shared.Mode, opts, err)
-		}
-		return FixResult{
-			CheckID:         checkID,
-			DryRun:          dryRun,
-			ModifiedTickets: []ModifiedTicket{},
-			IndexRebuilt:    true,
-		}, nil
+		return s.fixStorage(ctx, shared, checkID, dryRun)
 	default:
 		return FixResult{}, NewError(CategoryValidationError, "disallowed_fix_check", "Unknown or non-fixable check",
 			fmt.Sprintf("check %q cannot be fixed automatically", checkID))
@@ -544,6 +607,32 @@ func (s *Service) WorkspaceFix(ctx context.Context, shared SharedOptions, checkI
 	})
 	if err != nil {
 		return FixResult{}, err
+	}
+	return res, nil
+}
+
+// fixStorage runs a fix that repairs workspace storage without changing any ticket.
+func (s *Service) fixStorage(ctx context.Context, shared SharedOptions, checkID string, dryRun bool) (FixResult, error) {
+	opts, err := buildDiscoveryOptions(shared)
+	if err != nil {
+		return FixResult{}, err
+	}
+	res := FixResult{
+		CheckID:         checkID,
+		DryRun:          dryRun,
+		ModifiedTickets: []ModifiedTicket{},
+	}
+	if checkID == "local_claims" {
+		res.ClaimDamage, err = s.workspaceManager.RepairClaims(ctx, opts, dryRun)
+		if !dryRun {
+			res.AppliedCount = res.ClaimDamage.UntrustedClaims()
+		}
+	} else {
+		_, err = s.workspaceManager.RepairSearchIndex(ctx, opts, dryRun)
+		res.IndexRebuilt = true
+	}
+	if err != nil {
+		return FixResult{}, s.translateRecoveryErr(ctx, shared.Mode, opts, err)
 	}
 	return res, nil
 }
@@ -797,13 +886,15 @@ func (s *Service) BundleMerge(ctx context.Context, shared SharedOptions, inputPa
 		}
 
 		nowMS := s.clock.NowUTC().UTC().UnixMilli()
-		newHLC, err := ValidateAndAdvanceRemote(info.HLC, nowMS, newlyAdded, toleranceSeconds)
-		if err != nil {
+		// The tolerance covers the whole bundle, including operations that are
+		// already present (NP-CMD-BUNDLE-005). Checking it first lets the error name
+		// the furthest operation even if that one is not new. Only new operations
+		// advance the HLC.
+		if err := validateRemoteTimestamps(nowMS, validIncoming, toleranceSeconds); err != nil {
 			return err
 		}
-		// The tolerance covers the whole bundle, including operations that are
-		// already present (NP-CMD-BUNDLE-005). Only new operations advance the HLC.
-		if err := validateRemoteTimestamps(nowMS, validIncoming, toleranceSeconds); err != nil {
+		newHLC, err := ValidateAndAdvanceRemote(info.HLC, nowMS, newlyAdded, toleranceSeconds)
+		if err != nil {
 			return err
 		}
 

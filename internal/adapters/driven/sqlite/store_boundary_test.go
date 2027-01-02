@@ -31,6 +31,18 @@ func inspectPath(t *testing.T, store *sqlite.Store, wsPath string) (core.Integri
 	return report, err
 }
 
+// failingTables names the protected tables that report says failed verification.
+func failingTables(report core.IntegrityReport) []string {
+	var names []string
+	for _, failure := range report.TableFailures {
+		names = append(names, failure.TableName)
+	}
+	if report.ClaimDamage.IsPresent() {
+		names = append(names, "local_claims")
+	}
+	return names
+}
+
 func repairSearchIndexPath(t *testing.T, store *sqlite.Store, wsPath string) error {
 	t.Helper()
 	_, err := store.RepairSearchIndex(t.Context(), core.DiscoveryOptions{ExplicitWorkspace: wsPath}, false)
@@ -166,8 +178,8 @@ func TestStore_TamperDetectionAndResetAndSchemaVersion(t *testing.T) {
 	if err != nil {
 		t.Fatalf("InspectIntegrity: %v", err)
 	}
-	if len(rep.TableFailures) != 1 || rep.TableFailures[0].TableName != "local_claims" {
-		t.Fatalf("expected local_claims failure, got %+v", rep)
+	if diff := cmp.Diff([]string{"local_claims"}, failingTables(rep)); diff != "" {
+		t.Fatalf("failing tables (-want +got):\n%s", diff)
 	}
 
 	// When: ResetWorkspace rotates salt and clears tables

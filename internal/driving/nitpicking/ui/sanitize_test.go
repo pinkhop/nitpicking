@@ -8,6 +8,7 @@ import (
 
 	"github.com/pinkhop/nitpicking/internal/core"
 	"github.com/pinkhop/nitpicking/internal/crdt"
+	"github.com/pinkhop/nitpicking/internal/driving/shared"
 )
 
 // firstUnsafeRune returns the first character in rendered output that a terminal would obey or
@@ -68,7 +69,7 @@ func TestRenderQueryList_ControlWhitespaceAndBiDiWhenPiped_EmitsTitleVerbatim(t 
 	output := RenderQueryList(tickets, nil, false, "", DisplayConfig{IsTTY: false, Width: 80}, NewTheme(false))
 
 	// Then
-	want := "APP-aaaaaa\tP3\topen\tfalse\tfalse\t" + title + "\n"
+	want := "APP-aaaaaa\tP3\topen\tfalse\tfalse\tfalse\t" + title + "\n"
 	if output != want {
 		t.Errorf("expected stored title verbatim when piped:\nwant %q\ngot  %q", want, output)
 	}
@@ -609,7 +610,7 @@ func TestSanitizePath_EveryUnsafeCharacter_IsEscaped(t *testing.T) {
 	t.Parallel()
 
 	for r := rune(0); r <= unicode.MaxRune; r++ {
-		if !isUnsafeToDisplay(r) {
+		if !shared.IsUnsafeToDisplay(r) {
 			continue
 		}
 

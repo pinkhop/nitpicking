@@ -92,6 +92,10 @@ func TestStore_CanceledWhileWaitingForLock_StopsWaiting(t *testing.T) {
 			_, err := store.RepairSearchIndex(ctx, opts, false)
 			return err
 		},
+		"RepairClaims": func(ctx context.Context, store *sqlite.Store, opts core.DiscoveryOptions) error {
+			_, err := store.RepairClaims(ctx, opts, false)
+			return err
+		},
 		"InspectWorkspace": func(ctx context.Context, store *sqlite.Store, opts core.DiscoveryOptions) error {
 			return store.InspectWorkspace(ctx, opts, func(core.IntegrityReport, core.ReadSession) error { return nil })
 		},

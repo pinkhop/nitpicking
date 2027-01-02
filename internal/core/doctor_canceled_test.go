@@ -14,8 +14,8 @@ import (
 // then fails as a query does when the storage layer interrupts it.
 type interruptedReadStore struct {
 	*memory.Store
-	cancel          context.CancelFunc
-	interruptClaims bool
+	cancel              context.CancelFunc
+	interruptStoredRows bool
 }
 
 type interruptedReadSession struct {
@@ -34,21 +34,21 @@ func (s *interruptedReadStore) InspectWorkspace(ctx context.Context, opts core.D
 }
 
 func (r interruptedReadSession) AllOperations() ([]crdt.Operation, error) {
-	if r.store.interruptClaims {
+	if r.store.interruptStoredRows {
 		return r.ReadSession.AllOperations()
 	}
 	r.store.cancel()
 	return nil, errInterruptedRead
 }
 
-func (r interruptedReadSession) ListClaims() ([]core.ClaimRecord, error) {
+func (r interruptedReadSession) LoadActiveGraph() (core.ActiveGraph, error) {
 	r.store.cancel()
-	return nil, errInterruptedRead
+	return core.ActiveGraph{}, errInterruptedRead
 }
 
 func TestService_WorkspaceDoctor_CanceledDuringRead_FailsInsteadOfReportingDamage(t *testing.T) {
 	t.Parallel()
-	for name, interruptClaims := range map[string]bool{"operations": false, "claims": true} {
+	for name, interruptStoredRows := range map[string]bool{"operations": false, "stored rows": true} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 
@@ -56,7 +56,7 @@ func TestService_WorkspaceDoctor_CanceledDuringRead_FailsInsteadOfReportingDamag
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
 			_, store := newSeededWorkspace(t, seedTicket{ID: "APP-aaaaaa"})
-			interrupted := &interruptedReadStore{Store: store, cancel: cancel, interruptClaims: interruptClaims}
+			interrupted := &interruptedReadStore{Store: store, cancel: cancel, interruptStoredRows: interruptStoredRows}
 			svc := core.NewService(interrupted, interrupted, interrupted, interrupted, store, fixedClock{}, cryptoRNG{})
 
 			// When
@@ -92,6 +92,7 @@ func TestService_WorkspaceDoctor_CanceledDuringInspection_FailsInsteadOfReportin
 		"open error":         {OpenError: &core.StorageError{Kind: core.StorageWorkspaceCorrupt, Message: "damaged"}},
 		"metadata":           {MetadataFailed: true},
 		"table failures":     {TableFailures: []core.IntegrityTableFailure{{TableName: "operations", FailingRows: 1}}},
+		"claim damage":       {ClaimDamage: core.ClaimDamage{ClaimsMayBeMissing: true}},
 		"materialized drift": {MaterializedDrift: []core.MaterializedTableDrift{{}}},
 		"tally drift":        {TallyDrift: []core.StateTallyDrift{{}}},
 		"search index":       {SearchIndexDrifted: true},

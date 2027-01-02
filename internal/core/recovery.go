@@ -149,6 +149,15 @@ func rebuildSearchIndexAdvice(npPath string) string {
 	return advice + workspace.explanation
 }
 
+// repairClaimsAdvice returns the command that removes the damaged claims of the workspace at npPath.
+func repairClaimsAdvice(npPath string) string {
+	workspace := nameWorkspaceInAdvice(filepath.Dir(npPath))
+	advice := fmt.Sprintf("Run nitpicking workspace fix local_claims --author <name> --workspace %s "+
+		"to remove the claims that cannot be trusted and keep the others. Add --dry-run to list them first.",
+		workspace.projectDir)
+	return advice + workspace.explanation
+}
+
 var shellSafePath = regexp.MustCompile(`^[A-Za-z0-9_@%+=:,./-]+$`)
 
 // quoteForShell makes path safe to paste into a POSIX shell command. It protects the shell,

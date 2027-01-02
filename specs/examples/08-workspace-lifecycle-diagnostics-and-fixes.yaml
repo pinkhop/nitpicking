@@ -1,13 +1,13 @@
 metadata:
-  version: "1.3.0"
-  version_date: "2026-12-25"
+  version: "1.4.0"
+  version_date: "2027-01-01"
   status: "Approved"
   specification:
     title: "Nitpicking CLI (`nitpicking` and `nit`) — Specification"
     locations:
       - "specs/cli/SPEC.md"
-    version: "1.3.0"
-    version_date: "2026-12-25"
+    version: "1.4.0"
+    version_date: "2027-01-01"
 
 examples:
   - id: ws-init-precedence-positional-over-flag-and-env

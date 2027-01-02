@@ -9,6 +9,8 @@ import (
 
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
+
+	"github.com/pinkhop/nitpicking/internal/driving/shared"
 )
 
 func formatUTCSecond(ms int64) string {
@@ -43,7 +45,7 @@ func formatRelativeAge(ms int64, now time.Time) string {
 // count. A row that fits by this count does not wrap on either kind of terminal, although the
 // text after such a sequence can be out of line by a few columns.
 func displayWidth(line string) int {
-	if !strings.ContainsFunc(line, isVisibleFormatCharacter) {
+	if !strings.ContainsFunc(line, shared.IsVisibleFormatCharacter) {
 		return max(ansi.StringWidth(line), ansi.StringWidthWc(line))
 	}
 	columns := 0
@@ -58,7 +60,7 @@ func displayWidth(line string) int {
 func clusterWidth(cluster string) int {
 	columns := max(ansi.StringWidth(cluster), ansi.StringWidthWc(cluster))
 	for _, r := range cluster {
-		if isVisibleFormatCharacter(r) {
+		if shared.IsVisibleFormatCharacter(r) {
 			columns++
 		}
 	}
@@ -328,9 +330,14 @@ func excerptWindow(clusters []graphemeCluster, matchStart, matchEnd, maxCols int
 	return start, end
 }
 
-func orderByFooterSuffix(orderBy []string) string {
+// orderByFooter renders the line below the summary line that lists the --order-by criteria and
+// the final tie-breaker, or nothing without criteria. A list that does not fit on the terminal
+// continues below, aligned with the first criterion.
+func orderByFooter(orderBy []string, cfg DisplayConfig, theme Theme) string {
 	if len(orderBy) == 0 {
 		return ""
 	}
-	return "  ·  ordered by " + strings.Join(orderBy, ", ") + ", ticket_id"
+	criteria := strings.Join(orderBy, ", ") + ", ticket_id"
+	line := new(fieldLine).styled(theme.Dim, "ordered by ").startField().styled(theme.Dim, criteria)
+	return line.render(cfg, theme)
 }

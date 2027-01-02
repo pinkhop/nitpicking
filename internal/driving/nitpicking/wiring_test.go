@@ -107,6 +107,8 @@ type stubService struct {
 	workspaceInfo          core.WorkspaceInfo
 	doctorReport           core.DoctorReport
 	fixResult              core.FixResult
+	fixPreview             *core.FixResult // The result of a dry run, if it differs from fixResult.
+	fixDryRuns             []bool          // The dryRun argument of every call.
 	bundleCreateRes        core.BundleCreateResult
 	bundleRestoreRes       core.BundleRestoreResult
 	bundleMergeRes         core.BundleMergeResult
@@ -296,6 +298,10 @@ func (s *stubService) WorkspaceDoctor(_ context.Context, sh core.SharedOptions) 
 
 func (s *stubService) WorkspaceFix(_ context.Context, sh core.SharedOptions, checkID string, dryRun bool) (core.FixResult, error) {
 	s.calledMethod, s.shared, s.checkID, s.dryRun = "WorkspaceFix", sh, checkID, dryRun
+	s.fixDryRuns = append(s.fixDryRuns, dryRun)
+	if dryRun && s.fixPreview != nil {
+		return *s.fixPreview, s.err
+	}
 	return s.fixResult, s.err
 }
 

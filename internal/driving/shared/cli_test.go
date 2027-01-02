@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"slices"
 	"strings"
 	"testing"
 
@@ -494,4 +495,87 @@ func TestWriteStdoutOrReport_SuccessAndPostCommitFailure(t *testing.T) {
 			t.Fatalf("unexpected stderr: %q", errBuf.String())
 		}
 	})
+}
+
+func TestOrderByFlag_HelpOutputDocumentsSyntaxAndAllFields(t *testing.T) {
+	t.Parallel()
+
+	// Given
+	var outBuf, errBuf bytes.Buffer
+	root := &cli.Command{
+		Name:  "nit",
+		Flags: []cli.Flag{OrderByFlag()},
+	}
+
+	// When
+	err := ConfigureAndRun(t.Context(), root, []string{"nit", "--help"}, IOStreams{
+		Stdin:  strings.NewReader(""),
+		Stdout: &outBuf,
+		Stderr: &errBuf,
+	})
+	// Then
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if errBuf.Len() != 0 {
+		t.Fatalf("expected empty stderr, got %q", errBuf.String())
+	}
+
+	helpOut := outBuf.String()
+	var orderByLine string
+	for line := range strings.Lines(helpOut) {
+		if strings.HasPrefix(strings.TrimSpace(line), "--order-by ") {
+			orderByLine = line
+			break
+		}
+	}
+	if orderByLine == "" {
+		t.Fatalf("expected --order-by option in help output:\n%s", helpOut)
+	}
+	if !strings.Contains(orderByLine, "[ --order-by ") {
+		t.Errorf("expected repeatable --order-by syntax in %q", orderByLine)
+	}
+	for _, want := range []string{
+		"<field>[:asc|desc]",
+		"default direction: asc",
+	} {
+		if !strings.Contains(orderByLine, want) {
+			t.Errorf("expected %q in --order-by help line %q", want, orderByLine)
+		}
+	}
+	if strings.Contains(strings.ToLower(orderByLine), "nitpicking") {
+		t.Errorf("--order-by help line must not mention nitpicking: %q", orderByLine)
+	}
+
+	wantFields := []string{
+		"author",
+		"child_count",
+		"claim_author",
+		"claimed",
+		"claimed_at",
+		"created_at",
+		"priority",
+		"ready",
+		"state",
+		"ticket_id",
+		"title",
+	}
+
+	_, afterFields, ok := strings.Cut(orderByLine, "fields:")
+	if !ok {
+		t.Fatalf("--order-by help line missing 'fields:' list:\n%s", orderByLine)
+	}
+	listPart, _, _ := strings.Cut(afterFields, ")")
+	var gotFields []string
+	for item := range strings.SplitSeq(listPart, ",") {
+		gotFields = append(gotFields, strings.TrimSpace(item))
+	}
+	if !slices.Equal(gotFields, wantFields) {
+		t.Errorf("--order-by help line listed fields %v, want %v:\n%s", gotFields, wantFields, orderByLine)
+	}
+	for _, field := range core.ValidSortFields() {
+		if !slices.Contains(gotFields, string(field)) {
+			t.Errorf("--order-by help line omits accepted sort field %q:\n%s", field, orderByLine)
+		}
+	}
 }

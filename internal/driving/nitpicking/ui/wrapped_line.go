@@ -15,6 +15,8 @@ const (
 	minFieldColumns = 16
 	// minHangingIndent keeps continuation lines out of the first column, where rows start.
 	minHangingIndent = 2
+	// priorityColumns is the width of the priority column, which is that of its PRI header.
+	priorityColumns = 3
 )
 
 // fieldLine is one line of output that ends in a field shown in full, such as an untruncated
@@ -58,6 +60,12 @@ func (l *fieldLine) ids(ids []string, theme Theme) *fieldLine {
 // priority adds a priority in its color.
 func (l *fieldLine) priority(p crdt.Priority, theme Theme) *fieldLine {
 	return l.styled(theme.priorityStyle(p), string(p))
+}
+
+// paddedPriority adds a priority in style, padded to the width of its column.
+func (l *fieldLine) paddedPriority(p crdt.Priority, style lipgloss.Style) *fieldLine {
+	padding := strings.Repeat(" ", max(0, priorityColumns-displayWidth(string(p))))
+	return l.styled(style, string(p)).text(padding)
 }
 
 // paddedState adds a state in its color, padded to width columns.

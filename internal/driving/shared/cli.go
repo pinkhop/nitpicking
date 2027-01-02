@@ -126,6 +126,24 @@ func TicketFilterFlags(opts TicketFilterFlagOptions) []cli.Flag {
 	return flags
 }
 
+// OrderByFlag returns the canonical repeatable --order-by flag shared across
+// ready, query list, query blocked, query closable, and claim list
+// (NP-TYPES-013, NP-ORDERING-002).
+func OrderByFlag() *cli.StringSliceFlag {
+	fields := core.ValidSortFields()
+	names := make([]string, len(fields))
+	for i, field := range fields {
+		names[i] = string(field)
+	}
+	return &cli.StringSliceFlag{
+		Name: "order-by",
+		Usage: fmt.Sprintf(
+			"Repeatable sort criterion <field>[:asc|desc] (default direction: asc; fields: %s)",
+			strings.Join(names, ", "),
+		),
+	}
+}
+
 // SingleStringFlagSlice returns a 1-element slice containing the raw flag value
 // when name was explicitly passed on the command line, or nil when omitted.
 // This preserves empty-string values such as --ancestors="" for domain validation.

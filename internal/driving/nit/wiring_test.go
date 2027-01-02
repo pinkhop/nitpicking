@@ -316,7 +316,7 @@ func assertHasKeys(t *testing.T, m map[string]any, keys ...string) {
 
 func assertTicketSummaryFloor(t *testing.T, m map[string]any) {
 	t.Helper()
-	assertHasKeys(t, m, "ticket_id", "title", "priority", "state", "ready", "claimed")
+	assertHasKeys(t, m, "ticket_id", "title", "priority", "state", "ready", "claimed", "child_count")
 }
 
 func unmarshalJSONObject(t *testing.T, s string) map[string]any {
@@ -375,6 +375,58 @@ type failAfterWriter struct{}
 
 func (failAfterWriter) Write([]byte) (int, error) {
 	return 0, errors.New("broken pipe")
+}
+
+func TestNit_TicketSummaries_CarryEachTicketsChildCount(t *testing.T) {
+	t.Parallel()
+
+	commands := []struct {
+		name string
+		args []string
+	}{
+		{"ready", []string{"ready"}},
+		{"query list", []string{"query", "list"}},
+		{"query closable", []string{"query", "closable"}},
+		{"query search", []string{"query", "search", "needle"}},
+		{"rel graph", []string{"rel", "graph"}},
+	}
+	for _, command := range commands {
+		t.Run(command.name, func(t *testing.T) {
+			t.Parallel()
+
+			// Given
+			parent := &core.TicketView{TicketID: "APP-aaaaaa", ChildCount: 3}
+			leaf := &core.TicketView{TicketID: "APP-bbbbbb", ChildCount: 0}
+			stub := &stubTicketService{
+				ticketViews:     []*core.TicketView{parent, leaf},
+				querySearchHits: []core.QuerySearchHit{{Ticket: parent}, {Ticket: leaf}},
+				relGraphRes:     core.RelGraphResult{Nodes: []*core.TicketView{parent, leaf}},
+			}
+
+			// When
+			code, out, errOut := runNitStub(t, stub, "", false, nil, command.args...)
+
+			// Then
+			if code != 0 || errOut != "" {
+				t.Fatalf("unexpected: code=%d err=%q", code, errOut)
+			}
+			if command.name == "rel graph" {
+				nodes, err := json.Marshal(unmarshalJSONObject(t, out)["nodes"])
+				if err != nil {
+					t.Fatalf("marshal nodes: %v", err)
+				}
+				out = string(nodes)
+			}
+			got := make(map[any]any)
+			for _, summary := range unmarshalJSONArray(t, out) {
+				got[summary["ticket_id"]] = summary["child_count"]
+			}
+			want := map[any]any{"APP-aaaaaa": 3.0, "APP-bbbbbb": 0.0}
+			if diff := cmp.Diff(want, got); diff != "" {
+				t.Errorf("child_count mismatch (-want +got):\n%s", diff)
+			}
+		})
+	}
 }
 
 func TestNit_All35LeafCommands_WiringAndJSONFloor(t *testing.T) {

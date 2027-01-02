@@ -38,6 +38,28 @@ type IntegrityTableFailure struct {
 	FailingBuckets int
 }
 
+// ClaimDamage describes stored claims that cannot be trusted. Repairing the damage removes those
+// claims and keeps the others. The zero value means that every claim can be trusted.
+//
+// It never includes what an untrusted claim says, such as its author, because anyone could have
+// written that.
+type ClaimDamage struct {
+	TicketIDs          []string // Existing tickets whose claim cannot be trusted, sorted ascending.
+	UnidentifiedClaims int      // Untrusted claims that name no existing ticket.
+	ClaimsMayBeMissing bool     // A claim may have been deleted outside the program.
+}
+
+// UntrustedClaims returns the number of stored claims that cannot be trusted.
+func (d ClaimDamage) UntrustedClaims() int {
+	return len(d.TicketIDs) + d.UnidentifiedClaims
+}
+
+// IsPresent reports whether there is any damage. Without an untrusted claim, the damage is only
+// that a claim may be missing.
+func (d ClaimDamage) IsPresent() bool {
+	return d.UntrustedClaims() > 0 || d.ClaimsMayBeMissing
+}
+
 // MaterializedTableDrift describes a materialized table that passes verification but
 // differs from the reduction of the verified operations.
 type MaterializedTableDrift struct {
@@ -62,7 +84,9 @@ type IntegrityReport struct {
 	OpenError          *StorageError
 	WorkspaceMissing   bool // OpenError is set because there is no workspace.
 	MetadataFailed     bool
-	TableFailures      []IntegrityTableFailure
+	TableFailures      []IntegrityTableFailure  // Protected tables, except local_claims, that failed verification.
+	ClaimDamage        ClaimDamage              // Claims that failed verification.
+	ClaimsUnreadable   bool                     // SQLite cannot read local_claims, which no repair can fix.
 	MaterializedDrift  []MaterializedTableDrift // Sorted by table name.
 	TallyDrift         []StateTallyDrift        // Open, deferred, closed, then unknown states by name.
 	SearchIndexDrifted bool                     // A search index is missing, damaged, or out of date.
@@ -229,6 +253,9 @@ type ForManagingWorkspaces interface {
 	PlanWorkspaceUpgrade(ctx context.Context, opts DiscoveryOptions) (WorkspaceUpgradePlan, error)
 	Upgrade(ctx context.Context, opts DiscoveryOptions, newReplicaID string, newSalt []byte, minHLCPhysicalMS uint64) (WorkspaceUpgradeResult, error)
 	RepairSearchIndex(ctx context.Context, opts DiscoveryOptions, dryRun bool) (WorkspaceInfo, error)
+	// RepairClaims removes every claim that cannot be trusted, and returns the damage that it
+	// repaired. A dry run returns the same damage and changes nothing.
+	RepairClaims(ctx context.Context, opts DiscoveryOptions, dryRun bool) (ClaimDamage, error)
 }
 
 // ForInspectingWorkspaces is the driven port for single-snapshot workspace integrity inspection.

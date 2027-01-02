@@ -92,11 +92,14 @@ func (tx *sqliteTx) readRowsByKey(table string, pks []string, buckets map[int]bo
 	return nil
 }
 
+// rowTamperedError names the row by its primary key. It leaves out the key of a claim that is not a
+// ticket ID, because no output may show text from a claim that cannot be trusted.
 func rowTamperedError(tableName, pk string) error {
-	return &core.StorageError{
-		Kind:    core.StorageWorkspaceTampered,
-		Message: fmt.Sprintf("row verification failed in %s (%s)", tableName, pk),
+	message := fmt.Sprintf("row verification failed in %s (%s)", tableName, pk)
+	if tableName == "local_claims" && !core.IsCanonicalTicketID(pk) {
+		message = "row verification failed in " + tableName
 	}
+	return &core.StorageError{Kind: core.StorageWorkspaceTampered, Message: message}
 }
 
 func (l tableLayout) columnCount() int {

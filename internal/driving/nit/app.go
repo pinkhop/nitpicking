@@ -89,7 +89,7 @@ func buildRootCommand(
 					IncludeAncestors: true,
 					IncludePriority:  true,
 					IncludeCreatedBy: true,
-				}), &cli.StringSliceFlag{Name: "order-by", Usage: "Repeatable sort criterion (field[:asc|desc])"}),
+				}), shared.OrderByFlag()),
 				Action: func(ctx context.Context, cmd *cli.Command) error {
 					if err := shared.CheckExactArgs(cmd, 0); err != nil {
 						return err
@@ -432,7 +432,7 @@ func buildRootCommand(
 							IncludeDescendants: true,
 							IncludeReady:       true,
 							IncludeCreatedBy:   true,
-						}), &cli.StringSliceFlag{Name: "order-by", Usage: "Repeatable sort criterion (field[:asc|desc])"}),
+						}), shared.OrderByFlag()),
 						Action: func(ctx context.Context, cmd *cli.Command) error {
 							if err := shared.CheckExactArgs(cmd, 0); err != nil {
 								return err
@@ -609,7 +609,7 @@ func buildRootCommand(
 							IncludeUnclaimed:   true,
 							IncludeReady:       true,
 							IncludeCreatedBy:   true,
-						}), &cli.StringSliceFlag{Name: "order-by", Usage: "Repeatable sort criterion"}),
+						}), shared.OrderByFlag()),
 						Action: func(ctx context.Context, cmd *cli.Command) error {
 							if err := shared.CheckExactArgs(cmd, 0); err != nil {
 								return err
@@ -654,7 +654,7 @@ func buildRootCommand(
 							IncludeClaimed:     true,
 							IncludeUnclaimed:   true,
 							IncludeCreatedBy:   true,
-						}), &cli.StringSliceFlag{Name: "order-by", Usage: "Repeatable sort criterion"}),
+						}), shared.OrderByFlag()),
 						Action: func(ctx context.Context, cmd *cli.Command) error {
 							if err := shared.CheckExactArgs(cmd, 0); err != nil {
 								return err
@@ -713,7 +713,7 @@ func buildRootCommand(
 							IncludeClaimed:   true,
 							IncludeUnclaimed: true,
 							IncludeCreatedBy: true,
-						}), &cli.StringSliceFlag{Name: "order-by", Usage: "Repeatable sort criterion"}),
+						}), shared.OrderByFlag()),
 						Action: func(ctx context.Context, cmd *cli.Command) error {
 							if err := shared.CheckExactArgs(cmd, 0); err != nil {
 								return err

@@ -169,6 +169,31 @@ func confirmAction(
 	return nil
 }
 
+// maxTicketsInClaimRepairPrompt keeps the prompt short. A dry run lists every ticket.
+const maxTicketsInClaimRepairPrompt = 5
+
+// describeClaimRepair summarizes for confirmAction what workspace fix local_claims is about to do.
+func describeClaimRepair(damage core.ClaimDamage) string {
+	untrusted := damage.UntrustedClaims()
+	effect := fmt.Sprintf("removes %d claim(s)", untrusted)
+	named := damage.TicketIDs[:min(len(damage.TicketIDs), maxTicketsInClaimRepairPrompt)]
+	switch {
+	case untrusted == 0:
+		effect = "removes no claims; signs the stored claims again; a claim may be missing"
+	case len(named) == 0:
+		effect += " for no existing ticket"
+	default:
+		effect += ": " + strings.Join(named, ", ")
+		if unnamed := untrusted - len(named); unnamed > 0 {
+			effect += fmt.Sprintf(", and %d more", unnamed)
+		}
+	}
+	if untrusted > 0 && damage.ClaimsMayBeMissing {
+		effect += "; another claim may be missing"
+	}
+	return fmt.Sprintf("workspace fix local_claims (%s)", effect)
+}
+
 func validateWorkspacePathAndPrefix(sh core.SharedOptions) error {
 	if sh.WorkspaceSet && sh.ExplicitWorkspace == "" {
 		return core.NewError(core.CategoryValidationError, "invalid_value", "Invalid workspace path", "--workspace must not be empty")

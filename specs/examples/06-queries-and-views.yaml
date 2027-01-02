@@ -1,13 +1,13 @@
 metadata:
-  version: "1.3.0"
-  version_date: "2026-12-25"
+  version: "1.4.0"
+  version_date: "2027-01-01"
   status: "Approved"
   specification:
     title: "Nitpicking CLI (`nitpicking` and `nit`) — Specification"
     locations:
       - "specs/cli/SPEC.md"
-    version: "1.3.0"
-    version_date: "2026-12-25"
+    version: "1.4.0"
+    version_date: "2027-01-01"
 
 examples:
   - id: ready-default-order-and-label-and
@@ -33,8 +33,8 @@ examples:
       stderr_empty: true
       stdout_json:
         ordered_items:
-          - { ticket_id: "FOO-bbbbbb", title: "P1 leaf", priority: "P1", state: "open", ready: true, claimed: false }
-          - { ticket_id: "FOO-cccccc", title: "P2 leaf", priority: "P2", state: "open", ready: true, claimed: false }
+          - { ticket_id: "FOO-bbbbbb", title: "P1 leaf", priority: "P1", state: "open", ready: true, claimed: false, child_count: 0 }
+          - { ticket_id: "FOO-cccccc", title: "P2 leaf", priority: "P2", state: "open", ready: true, claimed: false, child_count: 0 }
     because: >
       Under NP-CMD-READY-001 and NP-ORDERING-001, FOO-bbbbbb (P1) precedes FOO-cccccc (P2), while
       FOO-aaaaaa fails the team:* wildcard filter.
@@ -64,7 +64,7 @@ examples:
         - exit_status: 0
           stdout_json:
             ordered_items:
-              - { ticket_id: "FOO-cccccc", title: "True root", priority: "P2", state: "open", ready: true, claimed: false }
+              - { ticket_id: "FOO-cccccc", title: "True root", priority: "P2", state: "open", ready: true, claimed: false, child_count: 0 }
         - exit_status: 3
           stdout_empty: true
           stderr_json:
@@ -110,28 +110,28 @@ examples:
           stderr_empty: true
           stdout_json:
             ordered_items:
-              - { ticket_id: "FOO-dddddd", title: "Standalone open", priority: "P2", state: "open", ready: true, claimed: false }
-              - { ticket_id: "FOO-ffffff", title: "Standalone deferred", priority: "P2", state: "deferred", ready: false, claimed: false }
+              - { ticket_id: "FOO-dddddd", title: "Standalone open", priority: "P2", state: "open", ready: true, claimed: false, child_count: 0 }
+              - { ticket_id: "FOO-ffffff", title: "Standalone deferred", priority: "P2", state: "deferred", ready: false, claimed: false, child_count: 0 }
         - exit_status: 0
           stderr_empty: true
           stdout_json:
             ordered_items:
-              - { ticket_id: "FOO-dddddd", title: "Standalone open", priority: "P2", state: "open", ready: true, claimed: false }
+              - { ticket_id: "FOO-dddddd", title: "Standalone open", priority: "P2", state: "open", ready: true, claimed: false, child_count: 0 }
         - exit_status: 0
           stderr_empty: true
           stdout_json:
             ordered_items:
-              - { ticket_id: "FOO-aaaaaa", title: "Top container", priority: "P2", state: "open", ready: false, claimed: false }
+              - { ticket_id: "FOO-aaaaaa", title: "Top container", priority: "P2", state: "open", ready: false, claimed: false, child_count: 1 }
         - exit_status: 0
           stderr_empty: true
           stdout_json:
             ordered_items:
-              - { ticket_id: "FOO-bbbbbb", title: "Interior container", priority: "P2", state: "open", ready: false, claimed: false }
+              - { ticket_id: "FOO-bbbbbb", title: "Interior container", priority: "P2", state: "open", ready: false, claimed: false, child_count: 1 }
         - exit_status: 0
           stderr_empty: true
           stdout_json:
             ordered_items:
-              - { ticket_id: "FOO-cccccc", title: "Nested childless", priority: "P2", state: "open", ready: true, claimed: false }
+              - { ticket_id: "FOO-cccccc", title: "Nested childless", priority: "P2", state: "open", ready: true, claimed: false, child_count: 0 }
     because: >
       Under NP-CMD-QUERY-001 item 4, NP-HIERARCHY-001, and NP-CMD-TICKET-009, deleted child
       FOO-eeeeee does not count as a non-deleted descendant of FOO-dddddd (total == 0), so
@@ -176,31 +176,31 @@ examples:
           stderr_empty: true
           stdout_json:
             ordered_items:
-              - { ticket_id: "FOO-eeeeee", title: "True root", priority: "P2", state: "open", ready: true, claimed: false }
+              - { ticket_id: "FOO-eeeeee", title: "True root", priority: "P2", state: "open", ready: true, claimed: false, child_count: 0 }
         - exit_status: 0
           stderr_empty: true
           stdout_json:
             ordered_items:
-              - { ticket_id: "FOO-cccccc", title: "Cycle A", priority: "P2", state: "open", ready: false, claimed: false }
-              - { ticket_id: "FOO-dddddd", title: "Cycle B", priority: "P2", state: "open", ready: false, claimed: false }
+              - { ticket_id: "FOO-cccccc", title: "Cycle A", priority: "P2", state: "open", ready: false, claimed: false, child_count: 1 }
+              - { ticket_id: "FOO-dddddd", title: "Cycle B", priority: "P2", state: "open", ready: false, claimed: false, child_count: 1 }
         - exit_status: 0
           stderr_empty: true
           stdout_json:
             ordered_items:
-              - { ticket_id: "FOO-bbbbbb", title: "Dangling childless", priority: "P2", state: "open", ready: false, claimed: false }
-              - { ticket_id: "FOO-eeeeee", title: "True root", priority: "P2", state: "open", ready: true, claimed: false }
+              - { ticket_id: "FOO-bbbbbb", title: "Dangling childless", priority: "P2", state: "open", ready: false, claimed: false, child_count: 0 }
+              - { ticket_id: "FOO-eeeeee", title: "True root", priority: "P2", state: "open", ready: true, claimed: false, child_count: 0 }
         - exit_status: 0
           stderr_empty: true
           stdout_json:
             ordered_items:
-              - { ticket_id: "FOO-cccccc", title: "Cycle A", priority: "P2", state: "open", ready: false, claimed: false }
-              - { ticket_id: "FOO-dddddd", title: "Cycle B", priority: "P2", state: "open", ready: false, claimed: false }
+              - { ticket_id: "FOO-cccccc", title: "Cycle A", priority: "P2", state: "open", ready: false, claimed: false, child_count: 1 }
+              - { ticket_id: "FOO-dddddd", title: "Cycle B", priority: "P2", state: "open", ready: false, claimed: false, child_count: 1 }
         - exit_status: 0
           stderr_empty: true
           stdout_json:
             ordered_items:
-              - { ticket_id: "FOO-cccccc", title: "Cycle A", priority: "P2", state: "open", ready: false, claimed: false }
-              - { ticket_id: "FOO-dddddd", title: "Cycle B", priority: "P2", state: "open", ready: false, claimed: false }
+              - { ticket_id: "FOO-cccccc", title: "Cycle A", priority: "P2", state: "open", ready: false, claimed: false, child_count: 1 }
+              - { ticket_id: "FOO-dddddd", title: "Cycle B", priority: "P2", state: "open", ready: false, claimed: false, child_count: 1 }
     because: >
       Under NP-CMD-QUERY-001 item 4, dangling-parent ticket FOO-bbbbbb matches neither
       --ancestors=none (parent is non-null) nor --ancestors=some (parent FOO-aaaaaa is deleted),
@@ -240,7 +240,7 @@ examples:
           stderr_empty: true
           stdout_json:
             ordered_items:
-              - { ticket_id: "FOO-bbbbbb", title: "Child", priority: "P2", state: "open", ready: true, claimed: false }
+              - { ticket_id: "FOO-bbbbbb", title: "Child", priority: "P2", state: "open", ready: true, claimed: false, child_count: 0 }
         - exit_status: 2
           stdout_empty: true
           stderr_json: { category: "validation_error", exit_code: 2 }
@@ -302,12 +302,12 @@ examples:
           stderr_empty: true
           stdout_json:
             ordered_items:
-              - { ticket_id: "FOO-aaaaaa", title: "Root ticket", priority: "P2", state: "open", ready: false, claimed: false }
+              - { ticket_id: "FOO-aaaaaa", title: "Root ticket", priority: "P2", state: "open", ready: false, claimed: false, child_count: 1 }
         - exit_status: 0
           stderr_empty: true
           stdout_json:
             ordered_items:
-              - { ticket_id: "FOO-aaaaaa", title: "Root ticket", priority: "P2", state: "open", ready: false, claimed: false }
+              - { ticket_id: "FOO-aaaaaa", title: "Root ticket", priority: "P2", state: "open", ready: false, claimed: false, child_count: 1 }
         - exit_status: 0
           stdout_reports:
             matching_ticket_ids: ["FOO-aaaaaa"]
@@ -393,12 +393,13 @@ examples:
       stderr_empty: true
       stdout_json:
         ordered_items:
-          - { ticket_id: "FOO-aaaaaa", title: "Unclaimed closable", priority: "P2", state: "open", ready: false, claimed: false }
-          - { ticket_id: "FOO-cccccc", title: "Claimed closable", priority: "P2", state: "open", ready: false, claimed: true }
+          - { ticket_id: "FOO-aaaaaa", title: "Unclaimed closable", priority: "P2", state: "open", ready: false, claimed: false, child_count: 1 }
+          - { ticket_id: "FOO-cccccc", title: "Claimed closable", priority: "P2", state: "open", ready: false, claimed: true, child_count: 1 }
     because: >
       Under NP-CMD-QUERY-003, query closable matches both FOO-aaaaaa and claimed FOO-cccccc
       because their reasons_not_ready include descendants_closed, while excluding open leaf
-      FOO-eeeeee.
+      FOO-eeeeee. Under NP-NIT-009, each parent reports child_count 1 because child_count counts
+      direct non-deleted children in any state, including closed ones.
 
   - id: query-search-include-comments-and-implementation-defined-matching
     summary: "query search defaults --include-comments to false (excluding comment-only matches), includes comment content when --include-comments is set, and returns standard <TicketSummary> objects with implementation-defined text matching and ranking."
@@ -426,7 +427,7 @@ examples:
         - exit_status: 0
           stdout_json:
             items_include:
-              - { ticket_id: "FOO-aaaaaa", title: "OAuth token check", priority: "P2", state: "open", ready: true, claimed: false }
+              - { ticket_id: "FOO-aaaaaa", title: "OAuth token check", priority: "P2", state: "open", ready: true, claimed: false, child_count: 0 }
             excludes_ticket_ids: ["FOO-bbbbbb"]
         - exit_status: 0
           stdout_json:
@@ -461,8 +462,8 @@ examples:
       stderr_empty: true
       stdout_json:
         items_include:
-          - { ticket_id: "FOO-aaaaaa", title: "Cache cleanup", priority: "P2", state: "open", ready: true, claimed: false }
-          - { ticket_id: "FOO-bbbbbb", title: "Alpha release checklist", priority: "P2", state: "open", ready: true, claimed: false }
+          - { ticket_id: "FOO-aaaaaa", title: "Cache cleanup", priority: "P2", state: "open", ready: true, claimed: false, child_count: 0 }
+          - { ticket_id: "FOO-bbbbbb", title: "Alpha release checklist", priority: "P2", state: "open", ready: true, claimed: false, child_count: 0 }
         excludes_ticket_ids: ["FOO-cccccc", "FOO-dddddd"]
     because: >
       Under NP-CMD-QUERY-004, NP-TYPES-012, and NP-NIT-009, query search applies --state open and
@@ -501,18 +502,18 @@ examples:
           stderr_empty: true
           stdout_json:
             ordered_items:
-              - { ticket_id: "FOO-aaaaaa", title: "Open P2", priority: "P2", state: "open", ready: false, claimed: true }
-              - { ticket_id: "FOO-bbbbbb", title: "Open P2 tie", priority: "P2", state: "open", ready: true, claimed: false }
-              - { ticket_id: "FOO-cccccc", title: "Open P1", priority: "P1", state: "open", ready: true, claimed: false }
-              - { ticket_id: "FOO-dddddd", title: "Deferred P0", priority: "P0", state: "deferred", ready: false, claimed: true }
+              - { ticket_id: "FOO-aaaaaa", title: "Open P2", priority: "P2", state: "open", ready: false, claimed: true, child_count: 0 }
+              - { ticket_id: "FOO-bbbbbb", title: "Open P2 tie", priority: "P2", state: "open", ready: true, claimed: false, child_count: 0 }
+              - { ticket_id: "FOO-cccccc", title: "Open P1", priority: "P1", state: "open", ready: true, claimed: false, child_count: 0 }
+              - { ticket_id: "FOO-dddddd", title: "Deferred P0", priority: "P0", state: "deferred", ready: false, claimed: true, child_count: 0 }
         - exit_status: 0
           stderr_empty: true
           stdout_json:
             ordered_items:
-              - { ticket_id: "FOO-dddddd", title: "Deferred P0", priority: "P0", state: "deferred", ready: false, claimed: true }
-              - { ticket_id: "FOO-aaaaaa", title: "Open P2", priority: "P2", state: "open", ready: false, claimed: true }
-              - { ticket_id: "FOO-bbbbbb", title: "Open P2 tie", priority: "P2", state: "open", ready: true, claimed: false }
-              - { ticket_id: "FOO-cccccc", title: "Open P1", priority: "P1", state: "open", ready: true, claimed: false }
+              - { ticket_id: "FOO-dddddd", title: "Deferred P0", priority: "P0", state: "deferred", ready: false, claimed: true, child_count: 0 }
+              - { ticket_id: "FOO-aaaaaa", title: "Open P2", priority: "P2", state: "open", ready: false, claimed: true, child_count: 0 }
+              - { ticket_id: "FOO-bbbbbb", title: "Open P2 tie", priority: "P2", state: "open", ready: true, claimed: false, child_count: 0 }
+              - { ticket_id: "FOO-cccccc", title: "Open P1", priority: "P1", state: "open", ready: true, claimed: false, child_count: 0 }
         - exit_status: 2
           stdout_empty: true
           stderr_json: { category: "validation_error", exit_code: 2 }
@@ -663,12 +664,12 @@ examples:
           stderr_empty: true
           stdout_json:
             ordered_items:
-              - { ticket_id: "FOO-cccccc", title: "Child of dangling P" }
+              - { ticket_id: "FOO-cccccc", title: "Child of dangling P", child_count: 0 }
         - exit_status: 0
           stderr_empty: true
           stdout_json:
             ordered_items:
-              - { ticket_id: "FOO-eeeeee", title: "Cycle B" }
+              - { ticket_id: "FOO-eeeeee", title: "Cycle B", child_count: 1 }
         - exit_status: 2
           stdout_empty: true
           stderr_json: { category: "validation_error", exit_code: 2 }
@@ -731,12 +732,12 @@ examples:
           stderr_empty: true
           stdout_json:
             ordered_items:
-              - { ticket_id: "FOO-bbbbbb", title: "Ready auth leaf", priority: "P1", state: "open", ready: true, claimed: false }
+              - { ticket_id: "FOO-bbbbbb", title: "Ready auth leaf", priority: "P1", state: "open", ready: true, claimed: false, child_count: 0 }
         - exit_status: 0
           stderr_empty: true
           stdout_json:
             ordered_items:
-              - { ticket_id: "FOO-bbbbbb", title: "Ready auth leaf", priority: "P1", state: "open", ready: true, claimed: false }
+              - { ticket_id: "FOO-bbbbbb", title: "Ready auth leaf", priority: "P1", state: "open", ready: true, claimed: false, child_count: 0 }
         - exit_status: 0
           stderr_empty: true
           stdout_json:
@@ -746,12 +747,12 @@ examples:
           stderr_empty: true
           stdout_json:
             ordered_items:
-              - { ticket_id: "FOO-dddddd", title: "Closable auth group", priority: "P1", state: "open", ready: false, claimed: false }
+              - { ticket_id: "FOO-dddddd", title: "Closable auth group", priority: "P1", state: "open", ready: false, claimed: false, child_count: 1 }
         - exit_status: 0
           stderr_empty: true
           stdout_json:
             items_include:
-              - { ticket_id: "FOO-cccccc", title: "Blocked auth leaf", priority: "P2", state: "open", ready: false, claimed: false }
+              - { ticket_id: "FOO-cccccc", title: "Blocked auth leaf", priority: "P2", state: "open", ready: false, claimed: false, child_count: 0 }
         - exit_status: 2
           stdout_empty: true
           stderr_json: { category: "validation_error", exit_code: 2 }

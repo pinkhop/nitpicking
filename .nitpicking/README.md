@@ -8,8 +8,8 @@ Nothing in this directory is a normative requirement of Nitpicking itself. Nitpi
 ## Directory Contents
 
 - [`NP.npb`](./NP.npb) — A portable `bundle-format/v1` Causal Tree CRDT bundle (`NP` prefix) capturing the state of the maintainer's local `.np/` workspace at the end of each branch (updated on a best-effort basis as branches finish). Because `.np/` is local and gitignored, `NP.npb` preserves an inspectable snapshot of the project's tickets, hierarchy, relationships, labels, comments, and history without storing SQLite files or local claims in Git.
-- [`TICKET_CONVENTIONS.md`](./TICKET_CONVENTIONS.md) — The current conventions used in this repository for author identity, outcome-focused ticket descriptions and acceptance criteria, the `key:value` label taxonomy (`type:*`, `artifact:*`, `cli:*`, `worker:*`, and `delivery:decomposition`), dependency links, and backlog hygiene.
-- [`WORKFLOW.md`](./WORKFLOW.md) — The current end-to-end execution workflow for AI coding agents picking up a ticket from the local `.np/` workspace, working in an isolated Git worktree, running a fresh-eyes review, integrating cleanly onto the base branch, and closing the ticket.
+- [`TICKET_CONVENTIONS.md`](./TICKET_CONVENTIONS.md) — The current conventions used in this repository for author identity, outcome-focused ticket descriptions and acceptance criteria, the `key:value` label taxonomy (`type:*`, `artifact:*`, `cli:*`, `worker:*`, `tshirt-size:*`, `complexity:*`, `delivery:decomposition`, and the `work:*` and `agent-*` progress labels), dependency links, and backlog hygiene.
+- [`WORKFLOW.md`](./WORKFLOW.md) — The current end-to-end execution workflow for AI coding agents picking up a ticket from the local `.np/` workspace, working in an isolated Git worktree, recording progress in labels, checking for new comments, running a fresh-eyes review, integrating cleanly onto the base branch, and closing the ticket.
 
 
 ## Exploring the Bundle Locally

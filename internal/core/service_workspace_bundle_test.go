@@ -557,6 +557,112 @@ func TestService_BundleMerge_FutureOperationAlreadyPresent_IsStillRefused(t *tes
 	}
 }
 
+func TestService_BundleAheadOfLocalClock_HintNamesToleranceFlag(t *testing.T) {
+	t.Parallel()
+
+	for _, reader := range bundleReaders {
+		t.Run(reader.name, func(t *testing.T) {
+			t.Parallel()
+
+			// Given
+			svc, store := newSeededWorkspace(t, seedTicket{ID: "APP-aaaaaa"})
+			future := seedOperations(seedTicket{ID: "APP-bbbbbb"})
+			future[0].HLC.PhysicalMS = nowMS + 2*60*60*1000
+			path := writeBundle(t, store, future...)
+
+			// When
+			err := reader.run(t, svc, human(), path, 60)
+
+			// Then
+			refusal := asRefusal(t, err)
+			if refusal.Reason != "clock_skew_exceeded" {
+				t.Fatalf("expected reason clock_skew_exceeded, got %q", refusal.Reason)
+			}
+			if !strings.Contains(refusal.Hint, "--tolerance-seconds") {
+				t.Errorf("hint: got %q, want it to name --tolerance-seconds", refusal.Hint)
+			}
+		})
+	}
+}
+
+func TestService_BundleAheadByDifferentAmounts_ReportsTheFurthestOperation(t *testing.T) {
+	t.Parallel()
+
+	for _, reader := range bundleReaders {
+		t.Run(reader.name, func(t *testing.T) {
+			t.Parallel()
+
+			// Given: the furthest operation is not a whole number of seconds ahead.
+			svc, store := newSeededWorkspace(t, seedTicket{ID: "APP-aaaaaa", ClaimToken: "token-a"})
+			incoming := seedOperations(seedTicket{ID: "APP-bbbbbb"}, seedTicket{ID: "APP-cccccc"}, seedTicket{ID: "APP-dddddd"})
+			incoming[0].HLC.PhysicalMS = nowMS + 120_000
+			incoming[1].HLC.PhysicalMS = nowMS + 600_000
+			incoming[2].HLC.PhysicalMS = nowMS + 7_200_001
+			path := writeBundle(t, store, incoming...)
+			before := takeSnapshot(t, store)
+
+			// When
+			err := reader.run(t, svc, human(), path, 60)
+
+			// Then
+			requireRefused(t, err, core.CategoryValidationError, before, takeSnapshot(t, store))
+			requireClockSkew(t, err, incoming[2].OpID, 7201, 60)
+			if err := reader.run(t, svc, human(), path, 7200); err == nil {
+				t.Error("expected a tolerance one second below the reported number to be refused")
+			}
+			if err := reader.run(t, svc, human(), path, 7201); err != nil {
+				t.Errorf("expected the reported number to be accepted as the tolerance, got %v", err)
+			}
+		})
+	}
+}
+
+func TestService_BundleMerge_FurthestOperationAlreadyPresent_IsReported(t *testing.T) {
+	t.Parallel()
+
+	for _, dryRun := range []bool{false, true} {
+		name := "committed"
+		if dryRun {
+			name = "dry run"
+		}
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			// Given: the bundle's new operation is also past the tolerance, but
+			// less far ahead than the one the workspace already holds.
+			svc, store := newSeededWorkspace(t, seedTicket{ID: "APP-aaaaaa", ClaimToken: "token-a"})
+			incoming := seedOperations(seedTicket{ID: "APP-bbbbbb"}, seedTicket{ID: "APP-cccccc"})
+			incoming[0].HLC.PhysicalMS = nowMS + 120_000
+			incoming[1].HLC.PhysicalMS = nowMS + 7_200_000
+			appendToWorkspace(t, store, incoming[1])
+			path := writeBundle(t, store, incoming...)
+			before := takeSnapshot(t, store)
+
+			// When
+			_, err := svc.BundleMerge(t.Context(), human(), path, dryRun, 60)
+
+			// Then
+			requireRefused(t, err, core.CategoryValidationError, before, takeSnapshot(t, store))
+			requireClockSkew(t, err, incoming[1].OpID, 7200, 60)
+			if _, err := svc.BundleMerge(t.Context(), human(), path, dryRun, 7200); err != nil {
+				t.Errorf("expected the reported number to be accepted as the tolerance, got %v", err)
+			}
+		})
+	}
+}
+
+// requireClockSkew fails the test unless the refusal is for clock skew and names
+// the given operation, its distance ahead, and the tolerance.
+func requireClockSkew(t *testing.T, err error, wantOpID string, wantAhead, wantTolerance int64) {
+	t.Helper()
+	refusal := asRefusal(t, err)
+	if refusal.Reason != "clock_skew_exceeded" {
+		t.Fatalf("expected reason clock_skew_exceeded, got %q", refusal.Reason)
+	}
+	want := &core.ErrorContext{OpID: wantOpID, AheadSeconds: &wantAhead, ToleranceSeconds: &wantTolerance}
+	requireSame(t, "clock skew named by the refusal", want, refusal.Context)
+}
+
 func TestService_BundleMerge_ConflictWithTheWorkspace_NamesTheConflictAndChangesNothing(t *testing.T) {
 	t.Parallel()
 
@@ -643,6 +749,10 @@ var privilegedOperations = []struct {
 	}},
 	{"workspace fix search_index", func(t *testing.T, svc *core.Service, shared core.SharedOptions) error {
 		_, err := svc.WorkspaceFix(t.Context(), shared, "search_index", false)
+		return err
+	}},
+	{"workspace fix local_claims", func(t *testing.T, svc *core.Service, shared core.SharedOptions) error {
+		_, err := svc.WorkspaceFix(t.Context(), shared, "local_claims", false)
 		return err
 	}},
 	{"ticket delete", func(t *testing.T, svc *core.Service, shared core.SharedOptions) error {
@@ -1122,14 +1232,16 @@ type integrityStubStore struct {
 
 func (s *integrityStubStore) InspectWorkspace(ctx context.Context, opts core.DiscoveryOptions, fn func(core.IntegrityReport, core.ReadSession) error) error {
 	if s.inspectIntegrity != nil {
-		rep, err := s.inspectIntegrity(ctx, workspacePath)
-		if err != nil {
-			return err
-		}
-		if rep.WorkspacePath == "" {
-			rep.WorkspacePath = workspacePath
-		}
-		return fn(rep, nil)
+		return s.Store.InspectWorkspace(ctx, opts, func(_ core.IntegrityReport, r core.ReadSession) error {
+			rep, err := s.inspectIntegrity(ctx, workspacePath)
+			if err != nil {
+				return err
+			}
+			if rep.WorkspacePath == "" {
+				rep.WorkspacePath = workspacePath
+			}
+			return fn(rep, r)
+		})
 	}
 	return s.Store.InspectWorkspace(ctx, opts, fn)
 }
@@ -1339,7 +1451,7 @@ func TestService_WorkspaceDoctor_MaterializedDrift_OneFindingPerTable(t *testing
 				Store: store,
 				inspectIntegrity: func(context.Context, string) (core.IntegrityReport, error) {
 					return core.IntegrityReport{
-						TableFailures: []core.IntegrityTableFailure{{TableName: "local_claims", FailingRows: 1, FailingBuckets: 1}},
+						TableFailures: []core.IntegrityTableFailure{{TableName: "ticket_relationships", FailingRows: 1, FailingBuckets: 1}},
 						MaterializedDrift: []core.MaterializedTableDrift{
 							{TableName: "ticket_labels", MissingRows: 2, TicketIDs: []string{"APP-aaaaaa"}},
 							{TableName: "tickets", ExtraRows: 1, ChangedRows: 6, TicketIDs: []string{
@@ -1374,8 +1486,8 @@ func TestService_WorkspaceDoctor_MaterializedDrift_OneFindingPerTable(t *testing
 				}
 			}
 			want := []string{
-				"table local_claims failed integrity verification (1 failing row(s), 1 failing bucket(s))",
 				"table ticket_labels disagrees with the operations log (2 missing row(s), 0 extra row(s), 0 changed row(s)) for APP-aaaaaa",
+				"table ticket_relationships failed integrity verification (1 failing row(s), 1 failing bucket(s))",
 				"table tickets disagrees with the operations log (0 missing row(s), 1 extra row(s), 6 changed row(s)) for APP-aaaaaa, APP-aaaaab, APP-aaaaac, APP-aaaaad, APP-aaaaae, and 2 more ticket(s)",
 			}
 			if diff := cmp.Diff(want, messages); diff != "" {
@@ -1398,7 +1510,7 @@ func TestService_WorkspaceDoctor_TallyDrift_OneFindingWithStoredAndActualCounts(
 				Store: store,
 				inspectIntegrity: func(context.Context, string) (core.IntegrityReport, error) {
 					return core.IntegrityReport{
-						TableFailures: []core.IntegrityTableFailure{{TableName: "local_claims", FailingRows: 1, FailingBuckets: 1}},
+						TableFailures: []core.IntegrityTableFailure{{TableName: "ticket_relationships", FailingRows: 1, FailingBuckets: 1}},
 						TallyDrift: []core.StateTallyDrift{
 							{State: "open", Stored: &core.StateTally{Tickets: 99, Comments: 4}, Actual: &core.StateTally{Tickets: 1, Comments: 4}},
 							{State: "deferred", Stored: &core.StateTally{Tickets: 2, Comments: 3}, Actual: &core.StateTally{Tickets: 2, Comments: 5}},
@@ -1434,7 +1546,7 @@ func TestService_WorkspaceDoctor_TallyDrift_OneFindingWithStoredAndActualCounts(
 				}
 			}
 			want := []string{
-				"table local_claims failed integrity verification (1 failing row(s), 1 failing bucket(s))",
+				"table ticket_relationships failed integrity verification (1 failing row(s), 1 failing bucket(s))",
 				"table workspace_tallies disagrees with the tickets and ticket_comments tables: " +
 					"open (stored: 99 ticket(s), 4 comment(s); actual: 1 ticket(s), 4 comment(s)), " +
 					"deferred (stored: 2 ticket(s), 3 comment(s); actual: 2 ticket(s), 5 comment(s)), " +
@@ -1446,6 +1558,13 @@ func TestService_WorkspaceDoctor_TallyDrift_OneFindingWithStoredAndActualCounts(
 			}
 		})
 	}
+}
+
+func modeNameForTest(mode core.ClientMode) string {
+	if mode == core.ModeNitpicking {
+		return "nitpicking"
+	}
+	return "nit"
 }
 
 type noAllOpsReadSession struct {
@@ -1497,7 +1616,6 @@ type spySplitStore struct {
 	queryTicketsReqs []core.TicketQuery
 	repairDry        []bool
 	allOpsErr        error
-	listClaimsErr    error
 }
 
 func (s *spySplitStore) OpenRead(ctx context.Context, opts core.DiscoveryOptions, fn func(core.ReadSession) error) error {
@@ -1528,8 +1646,8 @@ func (s *spySplitStore) RepairSearchIndex(ctx context.Context, opts core.Discove
 
 func (s *spySplitStore) InspectWorkspace(ctx context.Context, opts core.DiscoveryOptions, fn func(core.IntegrityReport, core.ReadSession) error) error {
 	return s.Store.InspectWorkspace(ctx, opts, func(rep core.IntegrityReport, r core.ReadSession) error {
-		if (s.allOpsErr != nil || s.listClaimsErr != nil) && r != nil {
-			return fn(rep, &errDoctorReadSession{ReadSession: r, allOpsErr: s.allOpsErr, listClaimsErr: s.listClaimsErr})
+		if s.allOpsErr != nil && r != nil {
+			return fn(rep, &errDoctorReadSession{ReadSession: r, allOpsErr: s.allOpsErr})
 		}
 		return fn(rep, r)
 	})
@@ -1537,8 +1655,7 @@ func (s *spySplitStore) InspectWorkspace(ctx context.Context, opts core.Discover
 
 type errDoctorReadSession struct {
 	core.ReadSession
-	allOpsErr     error
-	listClaimsErr error
+	allOpsErr error
 }
 
 func (s *errDoctorReadSession) AllOperations() ([]crdt.Operation, error) {
@@ -1546,13 +1663,6 @@ func (s *errDoctorReadSession) AllOperations() ([]crdt.Operation, error) {
 		return nil, s.allOpsErr
 	}
 	return s.ReadSession.AllOperations()
-}
-
-func (s *errDoctorReadSession) ListClaims() ([]core.ClaimRecord, error) {
-	if s.listClaimsErr != nil {
-		return nil, s.listClaimsErr
-	}
-	return s.ReadSession.ListClaims()
 }
 
 func TestService_WorkspaceUpgrade_LifecycleAndDoctorIsolation(t *testing.T) {
@@ -1705,16 +1815,9 @@ func TestService_WorkspaceDoctor_PostOpenStorageErrorBecomesIntegrityFinding(t *
 	}
 	busySvc := core.NewService(busySpy, busySpy, busySpy, busySpy, mem, fixedClock{}, cryptoRNG{})
 
-	claimsErrSpy := &spySplitStore{
-		Store:         mem,
-		listClaimsErr: &core.StorageError{Kind: core.StorageWorkspaceTampered, Message: "claims tampered"},
-	}
-	claimsErrSvc := core.NewService(claimsErrSpy, claimsErrSpy, claimsErrSpy, claimsErrSpy, mem, fixedClock{}, cryptoRNG{})
-
-	// When: WorkspaceDoctor runs against all three.
+	// When: WorkspaceDoctor runs against both.
 	rep, repErr := corruptSvc.WorkspaceDoctor(t.Context(), human())
 	_, busyErr := busySvc.WorkspaceDoctor(t.Context(), human())
-	claimsRep, claimsRepErr := claimsErrSvc.WorkspaceDoctor(t.Context(), human())
 
 	// Then: non-lock_timeout becomes an exit-0 workspace_integrity finding; lock_timeout fails with storage_error.
 	if repErr != nil || rep.Healthy || len(rep.Findings) != 1 || rep.Findings[0].CheckID != "workspace_integrity" {
@@ -1722,9 +1825,6 @@ func TestService_WorkspaceDoctor_PostOpenStorageErrorBecomesIntegrityFinding(t *
 	}
 	if refusal := asRefusal(t, busyErr); refusal.Category != core.CategoryStorageError || refusal.Reason != "lock_timeout" {
 		t.Fatalf("expected lock_timeout storage_error, got %v", busyErr)
-	}
-	if claimsRepErr != nil || claimsRep.Healthy || len(claimsRep.Findings) != 1 || claimsRep.Findings[0].CheckID != "workspace_integrity" {
-		t.Fatalf("expected workspace_integrity finding for post-open ListClaims error, got rep=%+v err=%v", claimsRep, claimsRepErr)
 	}
 }
 

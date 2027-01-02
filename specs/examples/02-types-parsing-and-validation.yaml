@@ -1,13 +1,13 @@
 metadata:
-  version: "1.3.0"
-  version_date: "2026-12-25"
+  version: "1.4.0"
+  version_date: "2027-01-01"
   status: "Approved"
   specification:
     title: "Nitpicking CLI (`nitpicking` and `nit`) — Specification"
     locations:
       - "specs/cli/SPEC.md"
-    version: "1.3.0"
-    version_date: "2026-12-25"
+    version: "1.4.0"
+    version_date: "2027-01-01"
 
 examples:
   - id: type-ticket-id-crockford-normalization-and-departure
@@ -105,8 +105,8 @@ examples:
           stderr_empty: true
           stdout_json:
             ordered_items:
-              - { ticket_id: "FOO-aaaaaa", title: "Urgent", priority: "P0", state: "open", ready: true, claimed: false }
-              - { ticket_id: "FOO-bbbbbb", title: "Normal", priority: "P2", state: "open", ready: true, claimed: false }
+              - { ticket_id: "FOO-aaaaaa", title: "Urgent", priority: "P0", state: "open", ready: true, claimed: false, child_count: 0 }
+              - { ticket_id: "FOO-bbbbbb", title: "Normal", priority: "P2", state: "open", ready: true, claimed: false, child_count: 0 }
         - exit_status: 0
           stderr_empty: true
           stdout_json:
@@ -118,7 +118,7 @@ examples:
           stderr_empty: true
           stdout_json:
             items_include:
-              - { title: "Default priority", priority: "P2", state: "open", ready: true, claimed: false }
+              - { title: "Default priority", priority: "P2", state: "open", ready: true, claimed: false, child_count: 0 }
         - exit_status: 2
           stdout_empty: true
           stderr_json: { category: "validation_error", exit_code: 2 }
@@ -163,7 +163,7 @@ examples:
           stderr_empty: true
           stdout_json:
             ordered_items:
-              - { ticket_id: "FOO-aaaaaa", title: "Labeled", priority: "P2", state: "open", ready: true, claimed: false }
+              - { ticket_id: "FOO-aaaaaa", title: "Labeled", priority: "P2", state: "open", ready: true, claimed: false, child_count: 0 }
         - exit_status: 0
           stderr_empty: true
           stdout_json: { ordered_items: [] }
@@ -171,7 +171,7 @@ examples:
           stderr_empty: true
           stdout_json:
             ordered_items:
-              - { ticket_id: "FOO-bbbbbb", title: "System labeled", priority: "P2", state: "open", ready: true, claimed: false }
+              - { ticket_id: "FOO-bbbbbb", title: "System labeled", priority: "P2", state: "open", ready: true, claimed: false, child_count: 0 }
         - exit_status: 2
           stdout_empty: true
           stderr_json: { category: "validation_error", exit_code: 2 }

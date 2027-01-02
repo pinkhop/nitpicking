@@ -64,6 +64,7 @@ func TestUI_GoldenTablesAndDetailViews(t *testing.T) {
 			{TicketID: "APP-111111", Title: "Ready leaf", Priority: crdt.PriorityP1, State: crdt.StateOpen, Ready: true},
 			{TicketID: "APP-222222", Title: "Claimed task", Priority: crdt.PriorityP2, State: crdt.StateOpen, Claimed: true},
 			{TicketID: "APP-333333", Title: "Done task", Priority: crdt.PriorityP3, State: crdt.StateClosed},
+			{TicketID: "APP-444444", Title: "Open parent", Priority: crdt.PriorityP4, State: crdt.StateOpen, ChildCount: 2},
 		}
 
 		// When

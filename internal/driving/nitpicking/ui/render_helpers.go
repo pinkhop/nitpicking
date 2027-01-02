@@ -9,6 +9,8 @@ import (
 
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
+
+	"github.com/pinkhop/nitpicking/internal/driving/shared"
 )
 
 func formatUTCSecond(ms int64) string {
@@ -43,7 +45,7 @@ func formatRelativeAge(ms int64, now time.Time) string {
 // count. A row that fits by this count does not wrap on either kind of terminal, although the
 // text after such a sequence can be out of line by a few columns.
 func displayWidth(line string) int {
-	if !strings.ContainsFunc(line, isVisibleFormatCharacter) {
+	if !strings.ContainsFunc(line, shared.IsVisibleFormatCharacter) {
 		return max(ansi.StringWidth(line), ansi.StringWidthWc(line))
 	}
 	columns := 0
@@ -58,7 +60,7 @@ func displayWidth(line string) int {
 func clusterWidth(cluster string) int {
 	columns := max(ansi.StringWidth(cluster), ansi.StringWidthWc(cluster))
 	for _, r := range cluster {
-		if isVisibleFormatCharacter(r) {
+		if shared.IsVisibleFormatCharacter(r) {
 			columns++
 		}
 	}

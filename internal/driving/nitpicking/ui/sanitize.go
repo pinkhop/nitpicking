@@ -4,8 +4,9 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
-	"unicode"
 	"unicode/utf8"
+
+	"github.com/pinkhop/nitpicking/internal/driving/shared"
 )
 
 // A terminal obeys some characters instead of displaying them. A carriage return or a line
@@ -101,7 +102,7 @@ func sanitizeLine(text string) string {
 // a backslash, and "a\nb" contains a line feed. A path that itself begins with a quote is
 // therefore quoted too.
 //
-// strconv.Quote escapes everything that isUnsafeToDisplay reports, because it escapes every
+// strconv.Quote escapes everything that shared.IsUnsafeToDisplay reports, because it escapes every
 // character that strconv.IsPrint rejects, and it escapes invalid UTF-8.
 func sanitizePath(path string) string {
 	if !needsSanitizing(path) && !strings.HasPrefix(path, `"`) {
@@ -121,7 +122,7 @@ func escapeHiddenCharacters(line string) (escaped, firstEscape string) {
 		if !writeEscapedWhitespace(&sb, r) {
 			writeDisplayRune(&sb, line, i, r)
 		}
-		if firstEscape == "" && (isInvalidByte || isUnsafeToDisplay(r)) {
+		if firstEscape == "" && (isInvalidByte || shared.IsUnsafeToDisplay(r)) {
 			firstEscape = sb.String()[start:]
 		}
 	}
@@ -151,7 +152,7 @@ var lineBreaksToLineFeeds = strings.NewReplacer("\r\n", "\n", "\r", "\n", "\u202
 // needsSanitizing reports whether text contains a line break, a tab, an unsafe character, or
 // invalid UTF-8.
 func needsSanitizing(text string) bool {
-	return !utf8.ValidString(text) || strings.ContainsFunc(text, isUnsafeToDisplay)
+	return !utf8.ValidString(text) || strings.ContainsFunc(text, shared.IsUnsafeToDisplay)
 }
 
 // writeDisplayRune writes r, which starts at text[index], and escapes it if a terminal would
@@ -164,7 +165,7 @@ func writeDisplayRune(sb *strings.Builder, text string, index int, r rune) {
 			return
 		}
 	}
-	if !isUnsafeToDisplay(r) {
+	if !shared.IsUnsafeToDisplay(r) {
 		sb.WriteRune(r)
 		return
 	}
@@ -211,35 +212,4 @@ func isLineBreakOrTab(r rune) bool {
 	default:
 		return false
 	}
-}
-
-// isUnsafeToDisplay reports whether a terminal would obey or hide r instead of displaying it:
-// a control character (Cc), an invisible format character (Cf), or a line or paragraph
-// separator (Zl, Zp).
-//
-// These format characters are allowed:
-//
-//   - U+200C and U+200D join or separate letters in some scripts, and U+200D also builds emoji
-//     sequences. Escaping them would make correct text unreadable.
-//   - U+200E, U+200F, and U+061C mark a direction. They reorder no more text than an ordinary
-//     right-to-left letter does, unlike the bidirectional embeddings, overrides, and isolates.
-//   - Prepended concatenation marks, such as U+0600 ARABIC NUMBER SIGN, are ordinary visible
-//     signs despite their category.
-//
-// The tag characters U+E0000 to U+E007F are not allowed, because they can hide text. The flag
-// emoji of England, Scotland, and Wales are built from them, so those display with escapes.
-func isUnsafeToDisplay(r rune) bool {
-	switch r {
-	case '\u200C', '\u200D', '\u200E', '\u200F', '\u061C':
-		return false
-	}
-	if isVisibleFormatCharacter(r) {
-		return false
-	}
-	return unicode.In(r, unicode.Cc, unicode.Cf, unicode.Zl, unicode.Zp)
-}
-
-// isVisibleFormatCharacter reports whether r is a format character that terminals draw.
-func isVisibleFormatCharacter(r rune) bool {
-	return unicode.Is(unicode.Prepended_Concatenation_Mark, r)
 }

@@ -401,3 +401,110 @@ func TestNit_UnrecognizedStorageError_ExitsAsStorageError(t *testing.T) {
 		t.Fatalf("unexpected error envelope: %+v", envelope)
 	}
 }
+
+func TestNit_TicketShow_EscapesInvisibleCharactersAndPreservesStoredValues(t *testing.T) {
+	t.Parallel()
+
+	// Given
+	mem := memory.NewStore()
+	mem.SeedDir("/repo")
+	svc := core.NewService(mem, mem, mem, mem, mem, fixedClock{time.Date(2026, 12, 10, 9, 0, 0, 0, time.UTC)}, cryptoRNG{})
+	if _, err := svc.WorkspaceInit(t.Context(), core.SharedOptions{Mode: core.ModeNitpicking, CWD: "/repo"}, "APP"); err != nil {
+		t.Fatalf("init: %v", err)
+	}
+	wantTitle := "Fix \u202ereversed\u2028line\u2029para\u200btag\U000E0041 family 👨‍👩‍👧‍👦 \u06001"
+	wantDesc := "Body \u00adsoft\ufeffbom \U0001BCA0shorthand \u200E\u200F\u061C\U000110BD"
+	created, err := svc.TicketCreate(t.Context(), core.TicketCreateRequest{
+		Shared:      core.SharedOptions{Mode: core.ModeNit, CWD: "/repo", Author: "agent-1"},
+		Title:       wantTitle,
+		Description: wantDesc,
+		Priority:    "P2",
+	})
+	if err != nil {
+		t.Fatalf("create ticket: %v", err)
+	}
+
+	// When
+	code, out, errOut := runNit(t, svc, "", false, "ticket", "show", created.TicketID)
+
+	// Then
+	if code != 0 || errOut != "" {
+		t.Fatalf("expected exit 0 and empty stderr, got code=%d stderr=%q", code, errOut)
+	}
+	for _, r := range []rune{'\u202e', '\u2028', '\u2029', '\u200b', '\U000E0041', '\u00ad', '\ufeff', '\U0001BCA0'} {
+		if strings.ContainsRune(out, r) {
+			t.Errorf("raw unsafe rune %U reached stdout: %q", r, out)
+		}
+	}
+	for _, wantEscape := range []string{`\u202e`, `\u2028`, `\u2029`, `\u200b`, `\udb40\udc41`, `\u00ad`, `\ufeff`, `\ud82f\udca0`} {
+		if !strings.Contains(out, wantEscape) {
+			t.Errorf("expected escape %s in stdout: %s", wantEscape, out)
+		}
+	}
+	for _, allowed := range []rune{'\u200D', '\u0600', '\u200E', '\u200F', '\u061C', '\U000110BD'} {
+		if !strings.ContainsRune(out, allowed) {
+			t.Errorf("allowed rune %U was unexpectedly escaped in stdout: %q", allowed, out)
+		}
+	}
+	var shown struct {
+		Title       string `json:"title"`
+		Description string `json:"description"`
+	}
+	if err := json.Unmarshal([]byte(out), &shown); err != nil {
+		t.Fatalf("unmarshal stdout: %v", err)
+	}
+	if shown.Title != wantTitle {
+		t.Errorf("title round-trip mismatch: want %+q, got %+q", wantTitle, shown.Title)
+	}
+	if shown.Description != wantDesc {
+		t.Errorf("description round-trip mismatch: want %+q, got %+q", wantDesc, shown.Description)
+	}
+}
+
+type messageReader struct {
+	err error
+}
+
+func (r messageReader) OpenRead(context.Context, core.DiscoveryOptions, func(core.ReadSession) error) error {
+	return r.err
+}
+
+func TestNit_ErrorOutput_EscapesUnsafeCharactersAndPreservesErrorDetail(t *testing.T) {
+	t.Parallel()
+
+	// Given
+	wantCause := "bad\x7fdel\u009bcsi\u202erlo\u2028ls\u2029ps\U000E0041tag 👨‍👩‍👧‍👦"
+	mem := memory.NewStore()
+	svc := core.NewService(mem, mem, messageReader{err: errors.New(wantCause)}, mem, mem, fixedClock{time.Now()}, cryptoRNG{})
+
+	// When
+	code, out, errOut := runNit(t, svc, "", false, "workspace", "info")
+
+	// Then
+	if code != 1 || out != "" {
+		t.Fatalf("expected exit 1 and empty stdout, got code=%d stdout=%q stderr=%q", code, out, errOut)
+	}
+	for _, r := range []rune{'\x7f', '\u009b', '\u202e', '\u2028', '\u2029', '\U000E0041'} {
+		if strings.ContainsRune(errOut, r) {
+			t.Errorf("raw unsafe rune %U reached stderr: %q", r, errOut)
+		}
+	}
+	for _, wantEscape := range []string{`\u007f`, `\u009b`, `\u202e`, `\u2028`, `\u2029`, `\udb40\udc41`} {
+		if !strings.Contains(errOut, wantEscape) {
+			t.Errorf("expected escape %s in stderr: %s", wantEscape, errOut)
+		}
+	}
+	if !strings.ContainsRune(errOut, '\u200D') {
+		t.Errorf("emoji joiner U+200D was unexpectedly escaped in stderr: %q", errOut)
+	}
+	var envelope struct {
+		Category string `json:"category"`
+		Detail   string `json:"detail"`
+	}
+	if err := json.Unmarshal([]byte(errOut), &envelope); err != nil {
+		t.Fatalf("unmarshal stderr: %v", err)
+	}
+	if envelope.Category != "storage_error" || !strings.Contains(envelope.Detail, wantCause) {
+		t.Errorf("decoded error detail did not preserve original text: %+v", envelope)
+	}
+}

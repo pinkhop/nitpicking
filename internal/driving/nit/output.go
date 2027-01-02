@@ -2,9 +2,12 @@ package nit
 
 import (
 	"encoding/json/v2"
+	"unicode/utf16"
+	"unicode/utf8"
 
 	"github.com/pinkhop/nitpicking/internal/core"
 	"github.com/pinkhop/nitpicking/internal/crdt"
+	"github.com/pinkhop/nitpicking/internal/driving/shared"
 )
 
 type errorContextJSON struct {
@@ -60,19 +63,103 @@ func formatErrorJSON(ce *core.Error) []byte {
 			env.Context = ctx
 		}
 	}
-	b, err := json.Marshal(env)
+	b, err := marshalJSONLineBytes(env)
 	if err != nil {
 		return []byte(`{"category":"storage_error","reason":"json_marshal_error","title":"Internal error","detail":"failed to serialize error","exit_code":1}` + "\n")
 	}
-	return append(b, '\n')
+	return b
 }
 
 func marshalJSONLine(v any) ([]byte, error) {
-	b, err := json.Marshal(v)
+	b, err := marshalJSONLineBytes(v)
 	if err != nil {
 		return nil, core.NewIOError("marshal JSON response", err)
 	}
-	return append(b, '\n'), nil
+	return b, nil
+}
+
+func marshalJSONLineBytes(v any) ([]byte, error) {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return nil, err
+	}
+	return append(escapeJSONForDisplay(b), '\n'), nil
+}
+
+// escapeJSONForDisplay replaces any DEL, C1 control, or invisible character reported by
+// shared.IsUnsafeToDisplay in valid RFC 8259 JSON bytes with RFC 8259 \uXXXX escapes
+// (using UTF-16 surrogate pairs for runes above U+FFFF).
+//
+// In valid RFC 8259 JSON, C0 controls (U+0000..U+001F) inside strings are already escaped by
+// the JSON encoder, and no character at or above U+007F can appear outside a JSON string.
+// Skipping bytes below 0x7F preserves insignificant JSON whitespace while escaping every
+// unsafe display character that encoding/json/v2 emits raw inside JSON strings.
+//
+// When encoded contains no characters that need escaping, it is returned unchanged.
+func escapeJSONForDisplay(encoded []byte) []byte {
+	start := firstJSONRuneToEscape(encoded)
+	if start < 0 {
+		return encoded
+	}
+	out := make([]byte, 0, len(encoded)+16)
+	out = append(out, encoded[:start]...)
+	for i := start; i < len(encoded); {
+		b := encoded[i]
+		if b < 0x7F {
+			out = append(out, b)
+			i++
+			continue
+		}
+		r, size := utf8.DecodeRune(encoded[i:])
+		if isUnsafeJSONDisplayRune(r) {
+			out = appendJSONUnicodeEscape(out, r)
+		} else {
+			out = append(out, encoded[i:i+size]...)
+		}
+		i += size
+	}
+	return out
+}
+
+func isUnsafeJSONDisplayRune(r rune) bool {
+	return r >= 0x7F && shared.IsUnsafeToDisplay(r)
+}
+
+func firstJSONRuneToEscape(encoded []byte) int {
+	for i := 0; i < len(encoded); {
+		b := encoded[i]
+		if b < 0x7F {
+			i++
+			continue
+		}
+		r, size := utf8.DecodeRune(encoded[i:])
+		if isUnsafeJSONDisplayRune(r) {
+			return i
+		}
+		i += size
+	}
+	return -1
+}
+
+const lowerHexDigits = "0123456789abcdef"
+
+func appendJSONUnicodeEscape(dst []byte, r rune) []byte {
+	if r <= 0xFFFF {
+		return appendHexEscape4(dst, r)
+	}
+	r1, r2 := utf16.EncodeRune(r)
+	dst = appendHexEscape4(dst, r1)
+	return appendHexEscape4(dst, r2)
+}
+
+func appendHexEscape4(dst []byte, r rune) []byte {
+	return append(dst,
+		'\\', 'u',
+		lowerHexDigits[(r>>12)&0xF],
+		lowerHexDigits[(r>>8)&0xF],
+		lowerHexDigits[(r>>4)&0xF],
+		lowerHexDigits[r&0xF],
+	)
 }
 
 type ticketSummaryJSON struct {

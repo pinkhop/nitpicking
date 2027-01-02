@@ -143,6 +143,13 @@ func ParseTicketID(raw string) (string, string, error) {
 	return prefix, prefix + "-" + normSuffix, nil
 }
 
+// IsCanonicalTicketID reports whether id has exactly the form that commands display. An ID from a
+// row that cannot be trusted may hold any text, so check it before showing it.
+func IsCanonicalTicketID(id string) bool {
+	_, canonicalID, err := ParseTicketID(id)
+	return err == nil && id == canonicalID
+}
+
 // ParseCommentID leniently parses and normalizes a CommentID (NP-TYPES-002).
 // Returns (prefix, canonicalTicketID, canonicalCommentID, error).
 func ParseCommentID(raw string) (string, string, string, error) {

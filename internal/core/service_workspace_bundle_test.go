@@ -1603,7 +1603,6 @@ type spySplitStore struct {
 	queryTicketsReqs []core.TicketQuery
 	repairDry        []bool
 	allOpsErr        error
-	listClaimsErr    error
 }
 
 func (s *spySplitStore) OpenRead(ctx context.Context, opts core.DiscoveryOptions, fn func(core.ReadSession) error) error {
@@ -1634,8 +1633,8 @@ func (s *spySplitStore) RepairSearchIndex(ctx context.Context, opts core.Discove
 
 func (s *spySplitStore) InspectWorkspace(ctx context.Context, opts core.DiscoveryOptions, fn func(core.IntegrityReport, core.ReadSession) error) error {
 	return s.Store.InspectWorkspace(ctx, opts, func(rep core.IntegrityReport, r core.ReadSession) error {
-		if (s.allOpsErr != nil || s.listClaimsErr != nil) && r != nil {
-			return fn(rep, &errDoctorReadSession{ReadSession: r, allOpsErr: s.allOpsErr, listClaimsErr: s.listClaimsErr})
+		if s.allOpsErr != nil && r != nil {
+			return fn(rep, &errDoctorReadSession{ReadSession: r, allOpsErr: s.allOpsErr})
 		}
 		return fn(rep, r)
 	})
@@ -1643,8 +1642,7 @@ func (s *spySplitStore) InspectWorkspace(ctx context.Context, opts core.Discover
 
 type errDoctorReadSession struct {
 	core.ReadSession
-	allOpsErr     error
-	listClaimsErr error
+	allOpsErr error
 }
 
 func (s *errDoctorReadSession) AllOperations() ([]crdt.Operation, error) {
@@ -1652,13 +1650,6 @@ func (s *errDoctorReadSession) AllOperations() ([]crdt.Operation, error) {
 		return nil, s.allOpsErr
 	}
 	return s.ReadSession.AllOperations()
-}
-
-func (s *errDoctorReadSession) ListClaims() ([]core.ClaimRecord, error) {
-	if s.listClaimsErr != nil {
-		return nil, s.listClaimsErr
-	}
-	return s.ReadSession.ListClaims()
 }
 
 func TestService_WorkspaceUpgrade_LifecycleAndDoctorIsolation(t *testing.T) {
@@ -1811,16 +1802,9 @@ func TestService_WorkspaceDoctor_PostOpenStorageErrorBecomesIntegrityFinding(t *
 	}
 	busySvc := core.NewService(busySpy, busySpy, busySpy, busySpy, mem, fixedClock{}, cryptoRNG{})
 
-	claimsErrSpy := &spySplitStore{
-		Store:         mem,
-		listClaimsErr: &core.StorageError{Kind: core.StorageWorkspaceTampered, Message: "claims tampered"},
-	}
-	claimsErrSvc := core.NewService(claimsErrSpy, claimsErrSpy, claimsErrSpy, claimsErrSpy, mem, fixedClock{}, cryptoRNG{})
-
-	// When: WorkspaceDoctor runs against all three.
+	// When: WorkspaceDoctor runs against both.
 	rep, repErr := corruptSvc.WorkspaceDoctor(t.Context(), human())
 	_, busyErr := busySvc.WorkspaceDoctor(t.Context(), human())
-	claimsRep, claimsRepErr := claimsErrSvc.WorkspaceDoctor(t.Context(), human())
 
 	// Then: non-lock_timeout becomes an exit-0 workspace_integrity finding; lock_timeout fails with storage_error.
 	if repErr != nil || rep.Healthy || len(rep.Findings) != 1 || rep.Findings[0].CheckID != "workspace_integrity" {
@@ -1828,9 +1812,6 @@ func TestService_WorkspaceDoctor_PostOpenStorageErrorBecomesIntegrityFinding(t *
 	}
 	if refusal := asRefusal(t, busyErr); refusal.Category != core.CategoryStorageError || refusal.Reason != "lock_timeout" {
 		t.Fatalf("expected lock_timeout storage_error, got %v", busyErr)
-	}
-	if claimsRepErr != nil || claimsRep.Healthy || len(claimsRep.Findings) != 1 || claimsRep.Findings[0].CheckID != "workspace_integrity" {
-		t.Fatalf("expected workspace_integrity finding for post-open ListClaims error, got rep=%+v err=%v", claimsRep, claimsRepErr)
 	}
 }
 

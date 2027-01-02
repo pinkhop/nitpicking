@@ -16,9 +16,10 @@ import (
 // padding, or styling: afterward they would miscount columns and escape the theme's own ANSI
 // sequences.
 //
-// Storage is not trusted either. Validation applies when a value is written, but anyone who can
-// put a .np/ directory above the working directory can compute valid MACs for a database that
-// never passed it.
+// Storage is not trusted either. The core fails instead of returning free text that NPB1-TYPE-001
+// does not allow, but that rule allows line breaks and invisible characters. The core does not
+// check other stored values, such as identifiers, and anyone who can put a .np/ directory above the
+// working directory can compute valid MACs for a forged one.
 //
 // Which function to use depends on what the text is:
 //
@@ -26,9 +27,8 @@ import (
 //     sanitizeIdentifier whether or not the output is a terminal. It returns a valid value
 //     unchanged. The functions in sanitize_views.go apply it to the values that renderers share.
 //   - Stored free text, such as a title, author, label value, or comment, must stay verbatim
-//     when piped (NP-TYPES-009). A valid value cannot contain ESC or C1 controls
-//     (NPB1-TYPE-001), but one from a forged database can, and it then reaches the pipe. Use
-//     DisplayConfig.storedLine for a single-line field, and RenderMarkdown for prose.
+//     when piped (NP-TYPES-009). Use DisplayConfig.storedLine for a single-line field, and
+//     RenderMarkdown for prose.
 //   - Paths, errors, and diagnostics can contain any byte, but stdout and stderr must be valid
 //     UTF-8 (NP-NITPICKING-005, NP-NITPICKING-006). Use sanitizePath or sanitizeLine on them
 //     whether or not the output is a terminal.

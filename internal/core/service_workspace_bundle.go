@@ -370,29 +370,35 @@ func (s *Service) WorkspaceDoctor(ctx context.Context, shared SharedOptions) (Do
 					return opsErr
 				}
 			} else {
-				claims, claimsErr := r.ListClaims()
-				if claimsErr != nil {
-					if se, ok := errors.AsType[*StorageError](claimsErr); ok && se.Kind != StorageLockTimeout {
-						findings = append(findings, DoctorFinding{
-							CheckID:      "workspace_integrity",
-							Category:     "integrity",
-							Severity:     "error",
-							TicketIDs:    []string{},
-							Message:      se.Error(),
-							WhyItMatters: "Workspace local claims could not be read or verified.",
-							Remediation:  doctorOpenErrorRemediation(se.Kind, targetPath, shared.Mode),
-							Fixable:      false,
-						})
-					} else {
-						return claimsErr
+				// No check depends on claims, which may be damaged.
+				rm := BuildReadModel(crdt.Reduce(ops), nil)
+				findings = append(findings, EvaluateDiagnostics(rm, shared.Mode)...)
+
+				illegalText, textErr := describeIllegalText(r, integrity.MaterializedDrift, ops)
+				whyItMatters := "Commands that read this text fail, because displaying it could send commands to a terminal."
+				if textErr != nil {
+					se, ok := errors.AsType[*StorageError](textErr)
+					if !ok || se.Kind == StorageLockTimeout {
+						return textErr
 					}
-				} else {
-					claimMap := make(map[string]ClaimRecord, len(claims))
-					for _, cl := range claims {
-						claimMap[cl.TicketID] = cl
+					illegalText = se.Error()
+					whyItMatters = "Stored tickets, labels, or comments could not be read or verified."
+				}
+				if illegalText != "" {
+					remediation := "Workspace storage integrity cannot be repaired via nit; escalate to a human operator."
+					if shared.Mode == ModeNitpicking {
+						remediation = damagedWorkspaceAdvice(integrity)
 					}
-					rm := BuildReadModel(crdt.Reduce(ops), claimMap)
-					findings = append(findings, EvaluateDiagnostics(rm, shared.Mode)...)
+					findings = append(findings, DoctorFinding{
+						CheckID:      "workspace_integrity",
+						Category:     "integrity",
+						Severity:     "error",
+						TicketIDs:    []string{},
+						Message:      illegalText,
+						WhyItMatters: whyItMatters,
+						Remediation:  remediation,
+						Fixable:      false,
+					})
 				}
 			}
 		}

@@ -707,3 +707,27 @@ func TestParseTimestampRFC3339_And_FormatTimestampRFC3339Millis(t *testing.T) {
 		})
 	}
 }
+
+func TestIsCanonicalTicketID_AcceptsOnlyTheDisplayedForm(t *testing.T) {
+	t.Parallel()
+
+	for id, want := range map[string]bool{
+		"APP-0a1b2c":        true,
+		"ABCDEFGHIJ-zzzzzz": true,
+		"APP-0A1B2C":        false, // Accepted as input, but never displayed.
+		"APP-0a1b2":         false,
+		"app-0a1b2c":        false,
+		"APP-0a1b2c ":       false,
+		"run this command":  false,
+		"APP-\x1b[2Jaa":     false,
+		"":                  false,
+	} {
+		// When
+		got := core.IsCanonicalTicketID(id)
+
+		// Then
+		if got != want {
+			t.Errorf("IsCanonicalTicketID(%q) = %t, want %t", id, got, want)
+		}
+	}
+}

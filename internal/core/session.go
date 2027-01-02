@@ -9,13 +9,16 @@ import (
 )
 
 // openRead runs fn in a read session on the workspace that shared and idPrefixes select, and
-// translates any storage error for the caller's mode.
+// translates any storage error for the caller's mode. The session fails instead of returning text
+// that could never have been valid.
 func (s *Service) openRead(ctx context.Context, shared SharedOptions, idPrefixes []string, fn func(ReadSession) error) error {
 	opts, err := buildDiscoveryOptions(shared, idPrefixes...)
 	if err != nil {
 		return err
 	}
-	err = s.reader.OpenRead(ctx, opts, fn)
+	err = s.reader.OpenRead(ctx, opts, func(r ReadSession) error {
+		return fn(legalTextReadSession{unchecked: r})
+	})
 	return s.translateErr(shared.Mode, err)
 }
 
@@ -25,7 +28,9 @@ func (s *Service) openWrite(ctx context.Context, shared SharedOptions, idPrefixe
 	if err != nil {
 		return err
 	}
-	err = s.writer.OpenWrite(ctx, opts, fn)
+	err = s.writer.OpenWrite(ctx, opts, func(w WriteSession) error {
+		return fn(newLegalTextWriteSession(w))
+	})
 	return s.translateErr(shared.Mode, err)
 }
 

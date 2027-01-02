@@ -27,7 +27,7 @@ Nitpicking ships two command-line executables sharing one `.np/` workspace forma
 | --- | --- | --- |
 | Audience | Human developers, operators, and maintainers | Autonomous coding agents and automation scripts |
 | Interface | Human-readable UTF-8 terminal output (styled with lipgloss and GFM Markdown rendering) with canonical authoring flags and inline `--interactive` terminal forms | Strictly non-interactive, floor-not-ceiling RFC 8259 JSON (`stdin`, `stdout`, `stderr`) plus bare-invocation Markdown orientation |
-| Trust Boundary | Full operator surface: `workspace init` / `upgrade` / `reset`, `claim break`, `ticket delete --children <delete\|detach>`, `state close-completed`, `workspace fix search_index`, and `bundle` workflows | Non-destructive day-to-day subset (including `claim list`); privileged and destructive commands are permanently omitted |
+| Trust Boundary | Full operator surface: `workspace init` / `upgrade` / `reset`, `claim break`, `ticket delete --children <delete\|detach>`, `state close-completed`, `workspace fix search_index` / `local_claims`, and `bundle` workflows | Non-destructive day-to-day subset (including `claim list`); privileged and destructive commands are permanently omitted |
 | Specification | [`specs/cli/SPEC.md`](./specs/cli/SPEC.md) | [`specs/cli/SPEC.md`](./specs/cli/SPEC.md) |
 
 
@@ -68,7 +68,7 @@ Both targets are strictly local and opt-in (excluded from `make ci` and GitHub A
 
 ## Quick Start with `nitpicking`
 
-The walkthrough below demonstrates the `v1.3.0` CLI workflow — creating a workspace, tracking two dependent tickets, claiming the unblocked ticket, recording a progress comment, and closing it. Set `NP_AUTHOR` once (or pass `--author` on each mutating command) to identify who is making changes.
+The walkthrough below demonstrates the `v1.4.0` CLI workflow — creating a workspace, tracking two dependent tickets, claiming the unblocked ticket, recording a progress comment, and closing it. Set `NP_AUTHOR` once (or pass `--author` on each mutating command) to identify who is making changes.
 
 ```shell
 export NP_AUTHOR="alex"
@@ -174,7 +174,7 @@ These hooks are strictly opt-in: Nitpicking does not install or manage them. The
 - **Bounded Hierarchy and Three Visible States:** Parent-child nesting supports up to five levels with cycle prevention on local mutation, `rel add` rejects introducing local blocking cycles, and `nitpicking ticket delete` requires `--children <delete|detach>` when deleting a parent. Tickets move across `open`, `deferred`, and `closed`, with irreversible closure (requiring non-deleted descendants to already be `closed` on local `state close` unless `--cascade` is passed) and behind-the-scenes CRDT tombstones for permanent deletion.
 - **Simultaneous Non-Masked Readiness:** Non-ready `open` tickets expose every active `reasons_not_ready` condition at once (`claimed`, `blocked`, `ancestor_blocked`, `ancestor_closed`, `ancestor_deferred`, `ancestor_missing`, `ancestor_cycle`, `descendants_open`, `descendants_deferred`, `descendants_closed`) rather than hiding causes behind precedence rules.
 - **Strictly Local, Protected Claims:** Claims live outside CRDT history and bundles. Secret `claim_token` values are displayed only on the command invocation that creates the claim and cannot be retrieved afterward, while read-only views expose non-secret claim metadata (`claimed`, `claim_author`, and `claimed_at`).
-- **Health Diagnostics and Allowlisted Repairs:** `workspace doctor` reports `healthy: true` if and only if zero `error`-severity findings exist, and `workspace fix` repairs structural anomalies (`dangling_parent`, `parent_cycle`, `depth_exceeded`) in both CLIs, plus `search_index` in `nitpicking` to rebuild the SQLite FTS5 search index atomically.
+- **Health Diagnostics and Allowlisted Repairs:** `workspace doctor` reports `healthy: true` if and only if zero `error`-severity findings exist, and `workspace fix` repairs structural anomalies (`dangling_parent`, `parent_cycle`, `depth_exceeded`) in both CLIs, plus two storage repairs in `nitpicking`: `search_index` rebuilds the SQLite FTS5 search index, and `local_claims` removes the claims that fail verification and keeps the others.
 - **Specification-Driven Development:** Language-neutral behavioral specifications and normative example catalogs under [`specs/`](./specs/) are the authoritative source of truth; the pure-Go implementation in this repository conforms to them, and any future implementation stack can conform to the same contracts.
 
 
@@ -218,7 +218,7 @@ These hooks are strictly opt-in: Nitpicking does not install or manage them. The
     └── bundle-format/          # Versioned binary CRDT bundle wire formats (v1: NPB1-*, v1.0.0 Approved)
 ```
 
-The `bundle-format/v1` specification package ([`specs/bundle-format/v1/`](./specs/bundle-format/v1/)) is published at version `1.0.0` and the CLI specification package ([`specs/cli/`](./specs/cli/SPEC.md) and [`specs/EXAMPLES.md`](./specs/EXAMPLES.md)) is published at version `1.3.0` in Approved status under [`specs/`](./specs/). Both `nitpicking` and `nit` are implemented in pure Go (`CGO_ENABLED=0`, reporting their release version via the `version` command alongside `spec_version` `1.3.0` and `bundle_versions` `[1]`) at the repository root using Ports and Adapters — sharing one domain core, Causal Tree CRDT engine, Core Deterministic CBOR Sequence bundle codec, and SQLite storage adapter (WAL mode, FTS5 search indexes, SHA3-256 claim-token digests, and three-level HMAC-SHA3-256 tamper detection) as described in [`docs/DESIGN.md`](./docs/DESIGN.md) and [`docs/NITPICKING_UI_DESIGN.html`](./docs/NITPICKING_UI_DESIGN.html) (both non-normative relative to `specs/`).
+The `bundle-format/v1` specification package ([`specs/bundle-format/v1/`](./specs/bundle-format/v1/)) is published at version `1.0.0` and the CLI specification package ([`specs/cli/`](./specs/cli/SPEC.md) and [`specs/EXAMPLES.md`](./specs/EXAMPLES.md)) is published at version `1.4.0` in Approved status under [`specs/`](./specs/). Both `nitpicking` and `nit` are implemented in pure Go (`CGO_ENABLED=0`, reporting their release version via the `version` command alongside `spec_version` `1.4.0` and `bundle_versions` `[1]`) at the repository root using Ports and Adapters — sharing one domain core, Causal Tree CRDT engine, Core Deterministic CBOR Sequence bundle codec, and SQLite storage adapter (WAL mode, FTS5 search indexes, SHA3-256 claim-token digests, and three-level HMAC-SHA3-256 tamper detection) as described in [`docs/DESIGN.md`](./docs/DESIGN.md) and [`docs/NITPICKING_UI_DESIGN.html`](./docs/NITPICKING_UI_DESIGN.html) (both non-normative relative to `specs/`).
 
 Start with [`specs/README.md`](./specs/README.md) for the specification index, [`specs/bundle-format/CRDT-GUIDE.md`](./specs/bundle-format/CRDT-GUIDE.md) for an illustrated walkthrough of the Causal Tree CRDT, [`formal/THEOREMS.md`](./formal/THEOREMS.md) for the Lean 4 formal verification guide and theorem catalog, or [`.nitpicking/README.md`](./.nitpicking/README.md) to explore this project's own backlog bundle and workflow conventions.
 

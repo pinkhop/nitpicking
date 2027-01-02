@@ -595,7 +595,7 @@
             <tbody>
               <tr>
                 <td><code>cyan</code> (<code>bold</code> primary, regular secondary)</td>
-                <td><strong>Ticket IDs only</strong> (subject, referenced, blocker, ancestor, anomaly, and parent IDs)</td>
+                <td><strong>Ticket IDs &amp; Descendants Marker only</strong> (subject, referenced, blocker, ancestor, anomaly, and parent IDs; bold <code>+</code> has descendants)</td>
                 <td>Never use for <code>●</code> claimed badges, <code>query tally</code> claimed bars, <code>parent:</code>/<code>children:</code> keys, or <code>field_update</code></td>
               </tr>
               <tr>
@@ -663,8 +663,8 @@
             <tbody>
               <tr>
                 <td>Boolean &amp; Node Glyphs</td>
-                <td><code>✓</code> = <code>ready</code> true; <code>●</code> = <code>claimed</code> true; <code>■</code> = blocking-chain node (<code>rel summary</code>); <code>↻</code> = cycle back-edge target (<code>rel summary</code>); <code>-</code> = absent boolean; <code>·</code> = metadata/footer/help separator; <code>▶</code> = focused item; <code>[x]</code>/<code>[ ]</code> = multi-select; audit rail: <code>+</code> create, <code>→</code> state, <code>~</code> field, <code>#</code> label, <code>⇄</code> rel, <code>≡</code> comment</td>
-                <td>Keep glyph roles unambiguous by context: <code>·</code> is separator only (never absent boolean), <code>●</code> is claimed only (never timeline, bullet, or DAG node), <code>■</code>/<code>↻</code> belong to <code>rel summary</code> blocking-chain DAGs (degrading to <code>o</code>/<code>@</code> in <code>ASCIILarge</code>), <code>✓</code> is ready only (never winner, checkbox, or <code>Created</code>); <code>→</code> serves transitions and <code>state_set</code>; <code>+</code> serves <code>ticket_create</code>, label/rel additions, <code>+N added</code>, and <code>(+N children)</code>; <code>ticket history</code> uses its own 6 event glyphs</td>
+                <td><code>✓</code> = <code>ready</code> true; <code>●</code> = <code>claimed</code> true; <code>+</code> = has descendants (<code>D</code> column); <code>■</code> = blocking-chain node (<code>rel summary</code>); <code>↻</code> = cycle back-edge target (<code>rel summary</code>); <code>-</code> = absent boolean; <code>·</code> = metadata/footer/help separator; <code>▶</code> = focused item; <code>[x]</code>/<code>[ ]</code> = multi-select; audit rail: <code>+</code> create, <code>→</code> state, <code>~</code> field, <code>#</code> label, <code>⇄</code> rel, <code>≡</code> comment</td>
+                <td>Keep glyph roles unambiguous by context: <code>·</code> is separator only (never absent boolean), <code>●</code> is claimed only (never timeline, bullet, or DAG node), <code>■</code>/<code>↻</code> belong to <code>rel summary</code> blocking-chain DAGs (degrading to <code>o</code>/<code>@</code> in <code>ASCIILarge</code>), <code>✓</code> is ready only (never winner, checkbox, or <code>Created</code>); <code>→</code> serves transitions and <code>state_set</code>; <code>+</code> serves the <code>D</code> column, <code>ticket_create</code>, label/rel additions, <code>+N added</code>, and <code>(+N children)</code>; <code>ticket history</code> uses its own 6 event glyphs</td>
               </tr>
               <tr>
                 <td>Proportion &amp; Stacked Bars</td>
@@ -688,7 +688,7 @@
               </tr>
               <tr>
                 <td>Footers &amp; Hints</td>
-                <td>Line 1: <code>&lt;count&gt; &lt;noun&gt;  ·  &lt;legend&gt;</code> (no period). Line 2+: <code>Hint:</code> Complete sentence(s) (6-space hanging indent if wrapped), shown conditionally when data is hidden/truncated or a follow-up action applies.</td>
+                <td>Line 1: <code>&lt;count&gt; &lt;noun&gt;  ·  &lt;legend&gt;</code> (no period). With <code>--order-by</code>, the next line is <code>ordered by &lt;criteria&gt;, ticket_id</code>. It lists every criterion, wraps between criteria, and aligns continuation lines with the first criterion. Last: <code>Hint:</code> Complete sentence(s) (6-space hanging indent if wrapped), shown conditionally when data is hidden/truncated or a follow-up action applies.</td>
                 <td>Write <code>Hint:</code> lines as complete, self-explanatory sentences for new or irregular users (avoid terse fragments like <code>Tip:</code> or telegraphic abbreviations)</td>
               </tr>
               <tr>
@@ -969,7 +969,7 @@
       <section id="sec-list">
         <h2>2. Tabular Ticket Lists: <code>query list</code>, <code>ready</code>, and <code>query closable</code></h2>
         <p>
-          <strong>Scope &amp; Requirements:</strong> <code>query list</code> must display at least six fields (<code>ticket_id</code>, <code>priority</code>, <code>state</code>, readiness, claimed status, and <code>title</code>) in default ticket order, or in the order given by repeatable <code>--order-by &lt;field&gt;[:asc|desc]</code> criteria (<code>NP-ORDERING-002</code>). Even with canonical state words (<code>deferred</code> is 8 characters) and realistic 11–17 character IDs, fixed columns consume 33–39 characters before the title begins.
+          <strong>Scope &amp; Requirements:</strong> <code>query list</code> must display at least six fields (<code>ticket_id</code>, <code>priority</code>, <code>state</code>, readiness, claimed status, and <code>title</code>) in default ticket order, or in the order given by repeatable <code>--order-by &lt;field&gt;[:asc|desc]</code> criteria (<code>NP-ORDERING-002</code>). Even with canonical state words (<code>deferred</code> is 8 characters) and realistic 11–17 character IDs, fixed columns consume 35–41 characters before the title begins.
         </p>
 
         <div class="pattern">
@@ -978,21 +978,21 @@
             <span class="lineage">Inspired by <code>gh issue list</code>, <code>kubectl get</code>, and <code>ip -br</code></span>
           </div>
           <p>
-            Drops box chrome completely, keeps fixed-width metadata columns on the left, compresses the two booleans into crisp 1-character glyphs (<code>✓</code> ready, <code>●</code> claimed, <code>-</code> absent) explained by a compact header (<code>R C</code>), and gives every remaining column up to column 80 to <code>TITLE</code> (truncating at the character/display-cell boundary with <code>…</code> on a TTY; untruncated TSV when piped per <a href="#sec-piped">Section 18</a>, or with <code>--no-trunc</code> as a <code>specs/cli/05_CONVENTIONS_AND_CONFORMANCE.md</code> Conformance Boundary extension with companion <code>--trunc</code> per <code>NP-FLAGS-006</code>; see <a href="#sec-alignment">Section 21</a>). <code>query closable</code> uses the identical 6-column table (<code>ID</code>, <code>PRI</code>, <code>STATE</code>, <code>R</code>, <code>C</code>, <code>TITLE</code>) to list <code>open</code> completed parents with <code>R = -</code> and <code>C = ●</code> or <code>-</code>. All three commands accept repeatable <code>--order-by</code> (any of the 11 <code>SortField</code> values of <code>NP-TYPES-010</code>, direction <code>asc</code> unless <code>:desc</code> is given, with <code>ticket_id</code> ascending as the implicit final tie-breaker); the footer names the applied criteria whenever they are supplied.
+            Drops box chrome completely, keeps fixed-width metadata columns on the left, compresses three booleans into crisp 1-character glyphs (<code>✓</code> ready, <code>●</code> claimed, <code>+</code> has descendants, <code>-</code> absent) explained by a compact header (<code>R C D</code>), and gives every remaining column up to column 80 to <code>TITLE</code> (truncating at the character/display-cell boundary with <code>…</code> on a TTY; untruncated TSV when piped per <a href="#sec-piped">Section 18</a>, or with <code>--no-trunc</code> as a <code>specs/cli/05_CONVENTIONS_AND_CONFORMANCE.md</code> Conformance Boundary extension with companion <code>--trunc</code> per <code>NP-FLAGS-006</code>; see <a href="#sec-alignment">Section 21</a>). <code>D = +</code> means that the ticket has at least one direct non-deleted child, in any state; the marker is the same for every parent and is not a count. It points the reader to the children, which are one reason why an <code>open</code> parent is not ready. <code>query closable</code> uses the identical 7-column table (<code>ID</code>, <code>PRI</code>, <code>STATE</code>, <code>R</code>, <code>C</code>, <code>D</code>, <code>TITLE</code>) to list <code>open</code> completed parents with <code>R = -</code>, <code>C = ●</code> or <code>-</code>, and <code>D = +</code>. All three commands accept repeatable <code>--order-by</code> (any of the 11 <code>SortField</code> values of <code>NP-TYPES-010</code>, direction <code>asc</code> unless <code>:desc</code> is given, with <code>ticket_id</code> ascending as the implicit final tie-breaker); the footer names the applied criteria whenever they are supplied.
           </p>
           <div class="term-wrap"><div class="term-frame">
             <div class="term-bar"><span><span class="term-dots"><i></i><i></i><i></i></span>TTY · 80 columns</span><span><code>nitpicking query list</code> &amp; <code>nitpicking ready</code></span></div>
             <pre class="term-ruler">12345678901234567890123456789012345678901234567890123456789012345678901234567890</pre>
             <pre class="term-body"><span class="c-prompt">$</span> nitpicking query list --label area:auth
-<span class="c-dim">ID           PRI  STATE     R C  TITLE</span>
-<span class="c-cyan b">AUTH-7k2m9p</span>  <span class="c-red b">P0</span>   <span class="c-green">open</span>      <span class="c-green b">✓</span> <span class="c-dim">-</span>  Fix JWT expiry off-by-one at midnight UTC
-<span class="c-cyan b">AUTH-4c5d6e</span>  <span class="c-yellow b">P1</span>   <span class="c-green">open</span>      <span class="c-dim">-</span> <span class="c-magenta b">●</span>  Rotate signing keys without dropping sessions
-<span class="c-cyan b">AUTH-9p1q2r</span>  <span class="c-yellow b">P1</span>   <span class="c-green">open</span>      <span class="c-dim">-</span> <span class="c-dim">-</span>  Add OAuth PKCE verifier validation for mobile…
-<span class="c-cyan b">AUTH-3x8y1z</span>  P2   <span class="c-yellow">deferred</span>  <span class="c-dim">-</span> <span class="c-dim">-</span>  Support WebAuthn passkey enrollment flow
-<span class="c-cyan b">AUTH-6m3n8p</span>  P2   <span class="c-green">open</span>      <span class="c-green b">✓</span> <span class="c-dim">-</span>  Add unit tests for clock skew tolerance window
-<span class="c-cyan">AUTH-1a2b3c</span>  <span class="c-dim">P3</span>   <span class="c-dim">closed</span>    <span class="c-dim">-</span> <span class="c-dim">-</span>  <span class="c-dim">Document session cookie SameSite defaults</span>
+<span class="c-dim">ID           PRI  STATE     R C D  TITLE</span>
+<span class="c-cyan b">AUTH-7k2m9p</span>  <span class="c-red b">P0</span>   <span class="c-green">open</span>      <span class="c-green b">✓</span> <span class="c-dim">-</span> <span class="c-dim">-</span>  Fix JWT expiry off-by-one at midnight UTC
+<span class="c-cyan b">AUTH-4c5d6e</span>  <span class="c-yellow b">P1</span>   <span class="c-green">open</span>      <span class="c-dim">-</span> <span class="c-magenta b">●</span> <span class="c-cyan b">+</span>  Rotate signing keys without dropping sessions
+<span class="c-cyan b">AUTH-9p1q2r</span>  <span class="c-yellow b">P1</span>   <span class="c-green">open</span>      <span class="c-dim">-</span> <span class="c-dim">-</span> <span class="c-dim">-</span>  Add OAuth PKCE verifier validation for mobil…
+<span class="c-cyan b">AUTH-3x8y1z</span>  P2   <span class="c-yellow">deferred</span>  <span class="c-dim">-</span> <span class="c-dim">-</span> <span class="c-dim">-</span>  Support WebAuthn passkey enrollment flow
+<span class="c-cyan b">AUTH-6m3n8p</span>  P2   <span class="c-green">open</span>      <span class="c-green b">✓</span> <span class="c-dim">-</span> <span class="c-dim">-</span>  Add unit tests for clock skew tolerance wind…
+<span class="c-cyan">AUTH-1a2b3c</span>  <span class="c-dim">P3</span>   <span class="c-dim">closed</span>    <span class="c-dim">-</span> <span class="c-dim">-</span> <span class="c-dim">-</span>  <span class="c-dim">Document session cookie SameSite defaults</span>
 
-<span class="c-dim">6 tickets  ·  R: ✓ ready, C: ● claimed</span>
+<span class="c-dim">6 tickets  ·  R: ✓ ready, C: ● claimed, D: + has descendants</span>
 <span class="c-dim">Hint: Some titles were truncated; pass --no-trunc to show full titles.</span>
 
 <span class="c-prompt">$</span> nitpicking ready --label area:auth
@@ -1007,10 +1007,11 @@
 <span class="c-cyan b">AUTH-6m3n8p</span>  P2   Add unit tests for clock skew tolerance window
 <span class="c-cyan b">AUTH-7k2m9p</span>  <span class="c-red b">P0</span>   Fix JWT expiry off-by-one at midnight UTC
 
-<span class="c-dim">2 ready tickets  ·  ordered by priority:desc, ticket_id</span></pre>
+<span class="c-dim">2 ready tickets</span>
+<span class="c-dim">ordered by priority:desc, ticket_id</span></pre>
           </div></div>
           <div class="rationale">
-            <div class="rationale-box"><strong>Layout Rules</strong>Leaves 47 columns for <code>TITLE</code> on a 4-char prefix (and 41 columns even on a max 10-char prefix). One line per ticket maximizes vertical density and scans effortlessly.</div>
+            <div class="rationale-box"><strong>Layout Rules</strong>Leaves 45 columns for <code>TITLE</code> on a 4-char prefix (and 39 columns even on a max 10-char prefix). One line per ticket maximizes vertical density and scans effortlessly.</div>
             <div class="rationale-box"><strong>Edge Cases &amp; Constraints</strong>Very long titles truncate on narrow terminals (mitigated by the <code>--no-trunc</code> / <code>--trunc</code> implementation extension, which this design lists in <code>--help</code> although <code>NP-HELP-003</code> requires that only of specified flags, wider TTY auto-expansion, and untruncated piped output).</div>
           </div>
         </div>
@@ -1456,28 +1457,28 @@
             <span class="lineage">Inspired by <code>tokei</code> and <code>duf</code></span>
           </div>
           <p>
-            Emits exact <code>key:value</code> filter tokens directly in column 1 alongside uniform 6-character right-aligned <code>TOTAL</code>, <code>OPEN</code>, <code>DEF</code>, and <code>CLOSED</code> columns plus a fixed-width 20-cell 100% <code>DISTRIBUTION</code> bar (matching <a href="#sec-tally"><code>query tally</code></a>'s bracketed <code>[…]</code> bar grammar, with <code>█</code> open, <code>▒</code> deferred, and <code>░</code> exclusively for closed). Decoupling volume (the sorted <code>TOTAL</code> column) from state distribution keeps small labels completely immune to runaway outliers with zero scale distortion.
+            Emits exact <code>key:value</code> filter tokens directly in column 1 alongside right-aligned <code>TOTAL</code>, <code>OPEN</code>, <code>DEF</code>, and <code>CLOSED</code> columns plus a fixed-width 20-cell 100% <code>DISTRIBUTION</code> bar (matching <a href="#sec-tally"><code>query tally</code></a>'s bracketed <code>[…]</code> bar grammar, with <code>█</code> open, <code>▒</code> deferred, and <code>░</code> exclusively for closed). Decoupling volume (the sorted <code>TOTAL</code> column) from state distribution keeps small labels completely immune to runaway outliers with zero scale distortion.
           </p>
           <div class="term-wrap"><div class="term-frame">
             <div class="term-bar"><span><span class="term-dots"><i></i><i></i><i></i></span>TTY · 80 columns</span><span><code>nitpicking label list</code></span></div>
             <pre class="term-ruler">12345678901234567890123456789012345678901234567890123456789012345678901234567890</pre>
             <pre class="term-body"><span class="c-prompt">$</span> nitpicking label list
-<span class="c-dim">LABEL              TOTAL    OPEN     DEF  CLOSED  DISTRIBUTION</span>
-<span class="c-dim">────────────────────────────────────────────────────────────────────────────────</span>
-<span class="c-blue">area:auth</span>            142      <span class="c-green">45</span>      <span class="c-yellow">12</span>      <span class="c-dim">85</span>  <span class="c-dim">[</span><span class="c-green">██████</span><span class="c-yellow">▒▒</span><span class="c-dim">░░░░░░░░░░░░]</span>
-<span class="c-blue">area:api</span>              28      <span class="c-green">16</span>       <span class="c-yellow">2</span>      <span class="c-dim">10</span>  <span class="c-dim">[</span><span class="c-green">████████████</span><span class="c-yellow">▒</span><span class="c-dim">░░░░░░░]</span>
-<span class="c-blue">area:cli</span>               6       <span class="c-green">4</span>       <span class="c-yellow">1</span>       <span class="c-dim">1</span>  <span class="c-dim">[</span><span class="c-green">██████████████</span><span class="c-yellow">▒▒▒</span><span class="c-dim">░░░]</span>
-<span class="c-blue">area:storage</span>           2       <span class="c-green">1</span>       <span class="c-dim">0</span>       <span class="c-dim">1</span>  <span class="c-dim">[</span><span class="c-green">██████████</span><span class="c-dim">░░░░░░░░░░]</span>
-<span class="c-dim">────────────────────────────────────────────────────────────────────────────────</span>
-<span class="c-blue">kind:bug</span>              95      <span class="c-green">30</span>       <span class="c-yellow">8</span>      <span class="c-dim">57</span>  <span class="c-dim">[</span><span class="c-green">██████</span><span class="c-yellow">▒▒</span><span class="c-dim">░░░░░░░░░░░░]</span>
-<span class="c-blue">kind:feature</span>          54      <span class="c-green">25</span>       <span class="c-yellow">4</span>      <span class="c-dim">25</span>  <span class="c-dim">[</span><span class="c-green">█████████</span><span class="c-yellow">▒▒</span><span class="c-dim">░░░░░░░░░]</span>
-<span class="c-blue">kind:docs</span>              1       <span class="c-green">1</span>       <span class="c-dim">0</span>       <span class="c-dim">0</span>  <span class="c-dim">[</span><span class="c-green">████████████████████</span><span class="c-dim">]</span>
-<span class="c-dim">────────────────────────────────────────────────────────────────────────────────</span>
+<span class="c-dim">LABEL                      TOTAL    OPEN    DEF  CLOSED  DISTRIBUTION</span>
+<span class="c-dim">───────────────────────────────────────────────────────────────────────────────</span>
+<span class="c-blue">area:auth</span>                    142      <span class="c-green">45</span>     <span class="c-yellow">12</span>      <span class="c-dim">85</span>  <span class="c-dim">[</span><span class="c-green">██████</span><span class="c-yellow">▒▒</span><span class="c-dim">░░░░░░░░░░░░]</span>
+<span class="c-blue">area:api</span>                      28      <span class="c-green">16</span>      <span class="c-yellow">2</span>      <span class="c-dim">10</span>  <span class="c-dim">[</span><span class="c-green">████████████</span><span class="c-yellow">▒</span><span class="c-dim">░░░░░░░]</span>
+<span class="c-blue">area:cli</span>                       6       <span class="c-green">4</span>      <span class="c-yellow">1</span>       <span class="c-dim">1</span>  <span class="c-dim">[</span><span class="c-green">██████████████</span><span class="c-yellow">▒▒▒</span><span class="c-dim">░░░]</span>
+<span class="c-blue">area:storage</span>                   2       <span class="c-green">1</span>      <span class="c-dim">0</span>       <span class="c-dim">1</span>  <span class="c-dim">[</span><span class="c-green">██████████</span><span class="c-dim">░░░░░░░░░░]</span>
+<span class="c-dim">───────────────────────────────────────────────────────────────────────────────</span>
+<span class="c-blue">kind:bug</span>                      95      <span class="c-green">30</span>      <span class="c-yellow">8</span>      <span class="c-dim">57</span>  <span class="c-dim">[</span><span class="c-green">██████</span><span class="c-yellow">▒▒</span><span class="c-dim">░░░░░░░░░░░░]</span>
+<span class="c-blue">kind:feature</span>                  54      <span class="c-green">25</span>      <span class="c-yellow">4</span>      <span class="c-dim">25</span>  <span class="c-dim">[</span><span class="c-green">█████████</span><span class="c-yellow">▒▒</span><span class="c-dim">░░░░░░░░░]</span>
+<span class="c-blue">kind:docs</span>                      1       <span class="c-green">1</span>      <span class="c-dim">0</span>       <span class="c-dim">0</span>  <span class="c-dim">[</span><span class="c-green">████████████████████</span><span class="c-dim">]</span>
+<span class="c-dim">───────────────────────────────────────────────────────────────────────────────</span>
 <span class="c-dim">7 labels (2 keys)  ·  </span><span class="c-green">█</span> <span class="c-dim">open  </span><span class="c-yellow">▒</span> <span class="c-dim">deferred  ░ closed</span></pre>
           </div></div>
           <div class="rationale">
-            <div class="rationale-box"><strong>Layout Rules</strong>Completely immune to runaway outliers (a 142-ticket label never squishes a 2-ticket label), zero non-linear distortion, uniform numeric column alignment, copy-pasteable <code>--label area:auth</code> tokens, and shares the exact <code>[…]</code> bar grammar with <code>query tally</code>.</div>
-            <div class="rationale-box"><strong>Edge Cases &amp; Constraints</strong>Repeats the key prefix on every row; relative volume is read from the sorted <code>TOTAL</code> column rather than bar length. The <code>LABEL</code> column expands dynamically up to available slack (25 chars at 80 columns) before truncating longer <code>key:value</code> tokens at the character boundary with <code>…</code> on TTY, while piped TSV and <code>--no-trunc</code> emit the full token.</div>
+            <div class="rationale-box"><strong>Layout Rules</strong>Completely immune to runaway outliers (a 142-ticket label never squishes a 2-ticket label), zero non-linear distortion, uniform numeric column alignment, horizontal rules exactly as wide as the rows (ending at the closing <code>]</code>, or at the right edge of <code>CLOSED</code> when the <code>DISTRIBUTION</code> bar is omitted), copy-pasteable <code>--label area:auth</code> tokens, and shares the exact <code>[…]</code> bar grammar with <code>query tally</code>.</div>
+            <div class="rationale-box"><strong>Edge Cases &amp; Constraints</strong>Repeats the key prefix on every row; relative volume is read from the sorted <code>TOTAL</code> column rather than bar length. The <code>LABEL</code> column takes 25 columns at 80 columns, expands up to 40 on wider terminals, shrinks at 72–78 columns to keep the <code>DISTRIBUTION</code> bar, and below 72 columns takes the width that the omitted bar frees (at least 14), before truncating longer <code>key:value</code> tokens at the character boundary with <code>…</code> on TTY, while piped TSV and <code>--no-trunc</code> emit the full token.</div>
           </div>
         </div>
       </section>
@@ -1762,25 +1763,26 @@ only in second       5  <span class="c-dim">2026-12-06 16:05:00Z (2h ago)</span>
             <span class="lineage">Inspired by <code>rg</code> (ripgrep) and <code>git grep</code></span>
           </div>
           <p>
-            For <code>query search</code>, pairs the familiar ticket summary line with a dimmed match-context line identifying <em>which field</em> matched and highlighting the query term. For <code>comment search</code>, prints a concise 1-line metadata header (<code>ticket_id · author · timestamp · comment_id</code>) with a borderless 2-space-indented, whitespace-normalized clipped context snippet and a <code>Hint:</code> pointing to <code>comment show &lt;comment_id&gt;</code> for the full body. A ticket that matched on its creating author gets an <code>author:</code> context line with the highlighted author name, and a comment that matched on its author highlights the author name in its header; neither indicator appears when the author did not match.
+            For <code>query search</code>, pairs the familiar ticket summary line (<code>ready</code>, claimed, and descendants glyphs, as in <code>query list</code>) with a dimmed match-context line identifying <em>which field</em> matched and highlighting the query term. For <code>comment search</code>, prints a concise 1-line metadata header (<code>ticket_id · author · timestamp · comment_id</code>) with a borderless 2-space-indented, whitespace-normalized clipped context snippet and a <code>Hint:</code> pointing to <code>comment show &lt;comment_id&gt;</code> for the full body. A ticket that matched on its creating author gets an <code>author:</code> context line with the highlighted author name, and a comment that matched on its author highlights the author name in its header; neither indicator appears when the author did not match.
           </p>
           <div class="term-wrap"><div class="term-frame">
             <div class="term-bar"><span><span class="term-dots"><i></i><i></i><i></i></span>TTY · 80 columns</span><span><code>query search</code> &amp; <code>comment search</code></span></div>
             <pre class="term-ruler">12345678901234567890123456789012345678901234567890123456789012345678901234567890</pre>
             <pre class="term-body"><span class="c-prompt">$</span> nitpicking query search rotation --include-comments
-<span class="c-cyan b">AUTH-0r0t1v</span>  <span class="c-yellow b">P1</span>   <span class="c-green">open</span>      <span class="c-dim">- -</span>  Zero-downtime auth token <span class="hi">rotation</span>
+<span class="c-cyan b">AUTH-0r0t1v</span>  <span class="c-yellow b">P1</span>   <span class="c-green">open</span>      <span class="c-dim">- -</span> <span class="c-cyan b">+</span>  Zero-downtime auth token <span class="hi">rotation</span>
 
-<span class="c-cyan b">AUTH-4c5d6e</span>  <span class="c-yellow b">P1</span>   <span class="c-green">open</span>      <span class="c-dim">-</span> <span class="c-magenta b">●</span>  Rotate signing keys without dropping sessions
+<span class="c-cyan b">AUTH-4c5d6e</span>  <span class="c-yellow b">P1</span>   <span class="c-green">open</span>      <span class="c-dim">-</span> <span class="c-magenta b">●</span> <span class="c-cyan b">+</span>  Rotate signing keys without dropping sessions
   <span class="c-dim">description:</span> …valid during scheduled signing-key <span class="hi">rotation</span> windows.
   <span class="c-dim">comment:</span>     …ops that the <span class="hi">rotation</span> window should default to 24 hours.
 
-<span class="c-dim">2 matching tickets  ·  R: ✓ ready, C: ● claimed</span>
+<span class="c-dim">2 matching tickets  ·  R: ✓ ready, C: ● claimed, D: + has descendants</span>
 
 <span class="c-prompt">$</span> nitpicking query search bob
-<span class="c-cyan b">AUTH-6m3n8p</span>  P2   <span class="c-green">open</span>      <span class="c-green b">✓</span> <span class="c-dim">-</span>  Add unit tests for clock skew tolerance window
+<span class="c-cyan b">AUTH-6m3n8p</span>  P2   <span class="c-green">open</span>      <span class="c-green b">✓</span> <span class="c-dim">-</span> <span class="c-dim">-</span>  Add unit tests for clock skew tolerance
+                                   window
   <span class="c-dim">author:</span>      <span class="hi">bob</span>
 
-<span class="c-dim">1 matching ticket  ·  R: ✓ ready, C: ● claimed</span>
+<span class="c-dim">1 matching ticket  ·  R: ✓ ready, C: ● claimed, D: + has descendants</span>
 
 <span class="c-prompt">$</span> nitpicking comment search rotation
 <span class="c-cyan b">AUTH-4c5d6e</span>  <span class="c-white b">alice</span> <span class="c-dim">· 2026-12-02 09:15:00Z · AUTH-4c5d6e-c7k2m9p</span>
@@ -1991,7 +1993,7 @@ only in second       5  <span class="c-dim">2026-12-06 16:05:00Z (2h ago)</span>
             <span class="lineage">Inspired by <code>kubectl</code> / Terraform plan tables</span>
           </div>
           <p>
-            Renders every affected ticket in one sorted table with an explicit <code>OUTCOME</code> column (<code>→ closed</code>, <code>→ would close</code>, <code>would fail ● claimed</code>, <code>skipped (claimed)</code>, <code>deleted (children: detach)</code>, <code>cleared parent AUTH-dead00</code>) and a bottom <code>[DRY RUN]</code> banner on dry-run previews.
+            Renders every affected ticket in one sorted table with an explicit <code>OUTCOME</code> column (<code>→ closed</code>, <code>→ would close</code>, <code>would fail ● claimed</code>, <code>skipped (claimed)</code>, <code>deleted (children: detach)</code>, <code>cleared parent AUTH-dead00</code>, <code>→ removed claim</code>) and a bottom <code>[DRY RUN]</code> banner on dry-run previews.
           </p>
           <div class="term-wrap"><div class="term-frame">
             <div class="term-bar"><span><span class="term-dots"><i></i><i></i><i></i></span>TTY · 80 columns</span><span><code>state close-completed</code> (Committed &amp; <code>--dry-run</code>)</span></div>
@@ -2018,7 +2020,7 @@ only in second       5  <span class="c-dim">2026-12-06 16:05:00Z (2h ago)</span>
           </div></div>
           <div class="rationale">
             <div class="rationale-box"><strong>Layout Rules</strong>One unified sorted scan for verifying exact per-ticket outcomes on batch operations (illustrative completed-parent candidates shown above).</div>
-            <div class="rationale-box"><strong>Edge Cases &amp; Constraints</strong>By this design's choice, rows appear in sorted canonical <code>ticket_id</code> order, interleaving closed and skipped outcomes; <code>NP-CMD-STATE-004</code> requires every closed and every skipped ticket to be reported, and <code>NP-NITPICKING-006</code> leaves display order to the implementation. Tables scale linearly on large batches; always place the summary count footer and <code>[DRY RUN]</code> banner at the bottom so they stay visible after long tables. Single-ticket <code>state defer</code> and <code>state undefer</code> mirror <code>state close</code> (<a href="#sec-input">Section 14</a>), while <code>--cascade</code> and <code>state undefer --label</code> use this two-column Action-Delta Table.</div>
+            <div class="rationale-box"><strong>Edge Cases &amp; Constraints</strong>By this design's choice, rows appear in sorted canonical <code>ticket_id</code> order, interleaving closed and skipped outcomes; <code>NP-CMD-STATE-004</code> requires every closed and every skipped ticket to be reported, and <code>NP-NITPICKING-006</code> leaves display order to the implementation. Tables scale linearly on large batches; always place the summary count footer and <code>[DRY RUN]</code> banner at the bottom so they stay visible after long tables. Single-ticket <code>state defer</code> and <code>state undefer</code> mirror <code>state close</code> (<a href="#sec-input">Section 14</a>), while <code>--cascade</code> and <code>state undefer --label</code> use this two-column Action-Delta Table. <code>workspace fix local_claims</code> adds a footer line for what it cannot attribute to a ticket: <code>3 claim(s) removed, including 2 for no existing ticket</code>, and <code>A claim may be missing: one may have been deleted outside nitpicking.</code></div>
           </div>
         </div>
 
@@ -2141,7 +2143,7 @@ agent-auth-4f9a
 
 <span class="c-prompt">$</span> nitpicking version
 <span class="c-white b">nitpicking</span>   0.8.0
-<span class="c-dim">spec:</span>        1.3.0  <span class="c-dim">·</span>  <span class="c-dim">bundle formats:</span> 1  <span class="c-dim">·</span>  <span class="c-dim">platform:</span> darwin/arm64</pre>
+<span class="c-dim">spec:</span>        1.4.0  <span class="c-dim">·</span>  <span class="c-dim">bundle formats:</span> 1  <span class="c-dim">·</span>  <span class="c-dim">platform:</span> darwin/arm64</pre>
           </div></div>
         </div>
 
@@ -2177,13 +2179,13 @@ agent-auth-4f9a
         <div class="pattern">
           <div class="pattern-head">
             <h3>Privileged Command Controlling-Terminal Challenge</h3>
-            <span class="lineage">Gates the 9 <code>nitpicking</code>-only workspace-mutating commands under <code>NP-NITPICKING-002</code></span>
+            <span class="lineage">Gates the 10 <code>nitpicking</code>-only workspace-mutating commands under <code>NP-NITPICKING-002</code></span>
           </div>
           <p>
-            The 9 <code>nitpicking</code>-only workspace-mutating operations — <code>ticket delete</code>, <code>state close-completed</code> (except <code>--dry-run</code>), <code>claim break</code>, <code>workspace init</code>, <code>workspace fix search_index</code>, <code>workspace reset</code>, <code>workspace upgrade</code> (when the stored schema version is older than the binary's current version), <code>bundle restore</code>, and <code>bundle merge</code> (except <code>--dry-run</code>) — require a random 4-character Crockford Base32 challenge (no hyphen) written to and read directly from the controlling terminal (<code>/dev/tty</code> on Unix, <code>CONIN$</code>/<code>CONOUT$</code> on Windows) with no bypass flag. Pre-flight validation runs before prompting so invalid invocations fail immediately; on <code>workspace upgrade</code>, read-only pre-flight planning also detects already-current workspaces (exiting <code>0</code> idempotently with no prompt and zero broken claims, after verifying only <code>workspace_meta</code>; <code>workspace doctor</code> detects damage to the other tables) and workspaces that are missing, prefix-mismatched, corrupt, newer than supported, or on a prior schema with a tampered protected table (failing before prompting), and when <code>active_claims &gt; 0</code> explicitly warns in the challenge line that upgrading will break all <code>N</code> active claim(s). Line 1 and the 4-character code render in <code>yellow bold</code> (plain text under <code>NO_COLOR</code> or <code>TERM=dumb</code>), keeping <code>stdout</code> clean; one blank line is written to the controlling terminal after input before the command's <code>stdout</code> confirmation or <code>stderr</code> error diagnostic. Input matching is case-insensitive and accepts Crockford <code>i</code>/<code>l</code>→<code>1</code> and <code>o</code>→<code>0</code>; empty input, mismatch, EOF, interrupt, or no controlling terminal aborts without mutating the workspace (<code>validation_error</code>, exit <code>2</code>).
+            The 10 <code>nitpicking</code>-only workspace-mutating operations — <code>ticket delete</code>, <code>state close-completed</code> (except <code>--dry-run</code>), <code>claim break</code>, <code>workspace init</code>, <code>workspace fix search_index</code>, <code>workspace fix local_claims</code> (except <code>--dry-run</code>, or when no claim is damaged), <code>workspace reset</code>, <code>workspace upgrade</code> (when the stored schema version is older than the binary's current version), <code>bundle restore</code>, and <code>bundle merge</code> (except <code>--dry-run</code>) — require a random 4-character Crockford Base32 challenge (no hyphen) written to and read directly from the controlling terminal (<code>/dev/tty</code> on Unix, <code>CONIN$</code>/<code>CONOUT$</code> on Windows) with no bypass flag. Pre-flight validation runs before prompting so invalid invocations fail immediately; on <code>workspace upgrade</code>, read-only pre-flight planning also detects already-current workspaces (exiting <code>0</code> idempotently with no prompt and zero broken claims, after verifying only <code>workspace_meta</code>; <code>workspace doctor</code> detects damage to the other tables) and workspaces that are missing, prefix-mismatched, corrupt, newer than supported, or on a prior schema with a tampered protected table (failing before prompting), and when <code>active_claims &gt; 0</code> explicitly warns in the challenge line that upgrading will break all <code>N</code> active claim(s). <code>workspace fix local_claims</code> previews the repair in the same way: it exits <code>0</code> without a prompt if no claim is damaged, and otherwise the challenge line gives the number of claims that it will remove, names up to 5 of their tickets, and says if a claim may be missing. Line 1 and the 4-character code render in <code>yellow bold</code> (plain text under <code>NO_COLOR</code> or <code>TERM=dumb</code>), keeping <code>stdout</code> clean; one blank line is written to the controlling terminal after input before the command's <code>stdout</code> confirmation or <code>stderr</code> error diagnostic. Input matching is case-insensitive and accepts Crockford <code>i</code>/<code>l</code>→<code>1</code> and <code>o</code>→<code>0</code>; empty input, mismatch, EOF, interrupt, or no controlling terminal aborts without mutating the workspace (<code>validation_error</code>, exit <code>2</code>).
           </p>
           <div class="term-wrap"><div class="term-frame">
-            <div class="term-bar"><span><span class="term-dots"><i></i><i></i><i></i></span>TTY · /dev/tty + stdout/stderr · 80 columns</span><span>Privileged command challenge (confirm, upgrade with claims, mismatch, no TTY)</span></div>
+            <div class="term-bar"><span><span class="term-dots"><i></i><i></i><i></i></span>TTY · /dev/tty + stdout/stderr · 80 columns</span><span>Privileged command challenge (confirm, upgrade with claims, claim repair, mismatch, no TTY)</span></div>
             <pre class="term-ruler">12345678901234567890123456789012345678901234567890123456789012345678901234567890</pre>
             <pre class="term-body"><span class="c-prompt">$</span> nitpicking claim break AUTH-4c5d6e
 <span class="c-yellow b">Privileged operation — interactive confirmation required.</span>
@@ -2201,6 +2203,16 @@ Type <span class="c-yellow b">4H8N</span> to confirm (or press Enter / Ctrl-C to
 <span class="c-dim">Prefix:</span>      AUTH  <span class="c-dim">·</span>  <span class="c-dim">Schema:</span> v1 → v2  <span class="c-dim">·</span>  <span class="c-dim">Operations:</span> 53
 <span class="c-dim">Replica ID:</span>  rpl_6c2e9a4f1b8d3075e4a2c8f0d1b6e9a3
 <span class="c-dim">Local claims:</span> cleared (2 broken)
+
+<span class="c-prompt">$</span> nitpicking workspace fix local_claims --author alice
+<span class="c-yellow b">Privileged operation — interactive confirmation required.</span>
+Confirm workspace fix local_claims (removes 1 claim(s): AUTH-4c5d6e)
+Type <span class="c-yellow b">M3Q8</span> to confirm (or press Enter / Ctrl-C to abort): m3q8
+
+<span class="c-dim">ID           OUTCOME</span>
+<span class="c-cyan b">AUTH-4c5d6e</span>  <span class="c-green">→ removed claim</span>
+
+<span class="c-dim">1 claim(s) removed</span>
 
 <span class="c-prompt">$</span> nitpicking workspace reset
 <span class="c-yellow b">Privileged operation — interactive confirmation required.</span>
@@ -2398,8 +2410,8 @@ Display full ticket detail, readiness, claim info, relationships, and comments
   beyond the tolerance
   <span class="c-dim">Operation:</span> op_01JD9K5P1Q  <span class="c-dim">·  Ahead by:</span> 312s  <span class="c-dim">·  Tolerance:</span> 60s
   <span class="c-dim">Exit code: 2</span>
-  <span class="c-dim">Hint: Correct the clock on the originating machine, or pass</span>
-  <span class="c-dim">      --tolerance-seconds to accept a larger skew.</span>
+  <span class="c-dim">Hint: If this machine's clock is behind, correct it. Otherwise, pass</span>
+  <span class="c-dim">      --tolerance-seconds with a larger value to accept the bundle.</span>
 
 <span class="c-prompt">$</span> nitpicking query list
 <span class="c-red b">error[storage_error]:</span> workspace .np/state.db is corrupted or unreadable
@@ -2472,7 +2484,7 @@ Display full ticket detail, readiness, claim info, relationships, and comments
             </tr>
             <tr>
               <td><code>query list</code> / <code>query closable</code></td>
-              <td><code>ticket_id</code>, <code>priority</code>, <code>state</code>, <code>ready</code> (<code>true</code>|<code>false</code>), <code>claimed</code> (<code>true</code>|<code>false</code>), <code>title</code></td>
+              <td><code>ticket_id</code>, <code>priority</code>, <code>state</code>, <code>ready</code> (<code>true</code>|<code>false</code>), <code>claimed</code> (<code>true</code>|<code>false</code>), <code>has_descendants</code> (<code>true</code>|<code>false</code>), <code>title</code></td>
             </tr>
             <tr>
               <td><code>claim list</code></td>
@@ -2488,11 +2500,11 @@ Display full ticket detail, readiness, claim info, relationships, and comments
             </tr>
             <tr>
               <td><code>state close-completed</code> / <code>state defer</code> / <code>state undefer</code> / <code>state close --cascade</code> / <code>ticket delete</code> (multi-row) / <code>label propagate</code> / <code>workspace fix</code></td>
-              <td><code>ticket_id</code>, <code>outcome</code></td>
+              <td><code>ticket_id</code>, <code>outcome</code>. For <code>workspace fix local_claims</code>, a <code>ticket_id</code> of <code>-</code> marks an outcome without a known ticket: <code>removed_claims_without_ticket:&lt;n&gt;</code>, <code>signed_claims_again</code> (when no claim is removed), or <code>claim_may_be_missing</code>. With <code>--dry-run</code>, the outcomes are <code>would_remove_claim</code>, <code>would_remove_claims_without_ticket:&lt;n&gt;</code>, and <code>would_sign_claims_again</code>.</td>
             </tr>
             <tr>
               <td><code>query search</code></td>
-              <td><code>ticket_id</code>, <code>priority</code>, <code>state</code>, <code>ready</code> (<code>true</code>|<code>false</code>), <code>claimed</code> (<code>true</code>|<code>false</code>), <code>author</code>, <code>matched_author</code> (<code>true</code>|<code>false</code>), <code>title</code></td>
+              <td><code>ticket_id</code>, <code>priority</code>, <code>state</code>, <code>ready</code> (<code>true</code>|<code>false</code>), <code>claimed</code> (<code>true</code>|<code>false</code>), <code>has_descendants</code> (<code>true</code>|<code>false</code>), <code>author</code>, <code>matched_author</code> (<code>true</code>|<code>false</code>), <code>title</code></td>
             </tr>
             <tr>
               <td><code>comment search</code></td>
@@ -2516,9 +2528,9 @@ Display full ticket detail, readiness, claim info, relationships, and comments
             <div class="term-bar"><span><span class="term-dots"><i></i><i></i><i></i></span>Piped stdout · untruncated TSV</span><span>TSV mode (<code>⇥</code> = literal ASCII TAB <code>0x09</code>)</span></div>
             <pre class="term-ruler">12345678901234567890123456789012345678901234567890123456789012345678901234567890</pre>
             <pre class="term-body"><span class="c-prompt">$</span> nitpicking query list --label area:auth --state open --priority P0 --priority P1 | cat
-AUTH-7k2m9p<span class="c-dim">⇥</span>P0<span class="c-dim">⇥</span>open<span class="c-dim">⇥</span>true<span class="c-dim">⇥</span>false<span class="c-dim">⇥</span>Fix JWT expiry off-by-one at midnight UTC
-AUTH-4c5d6e<span class="c-dim">⇥</span>P1<span class="c-dim">⇥</span>open<span class="c-dim">⇥</span>false<span class="c-dim">⇥</span>true<span class="c-dim">⇥</span>Rotate signing keys without dropping sessions
-AUTH-9p1q2r<span class="c-dim">⇥</span>P1<span class="c-dim">⇥</span>open<span class="c-dim">⇥</span>false<span class="c-dim">⇥</span>false<span class="c-dim">⇥</span>Add OAuth PKCE verifier validation for mobile and desktop clients
+AUTH-7k2m9p<span class="c-dim">⇥</span>P0<span class="c-dim">⇥</span>open<span class="c-dim">⇥</span>true<span class="c-dim">⇥</span>false<span class="c-dim">⇥</span>false<span class="c-dim">⇥</span>Fix JWT expiry off-by-one at midnight UTC
+AUTH-4c5d6e<span class="c-dim">⇥</span>P1<span class="c-dim">⇥</span>open<span class="c-dim">⇥</span>false<span class="c-dim">⇥</span>true<span class="c-dim">⇥</span>true<span class="c-dim">⇥</span>Rotate signing keys without dropping sessions
+AUTH-9p1q2r<span class="c-dim">⇥</span>P1<span class="c-dim">⇥</span>open<span class="c-dim">⇥</span>false<span class="c-dim">⇥</span>false<span class="c-dim">⇥</span>false<span class="c-dim">⇥</span>Add OAuth PKCE verifier validation for mobile and desktop clients
 
 <span class="c-prompt">$</span> nitpicking ready --label area:billing | wc -l
 0</pre>
@@ -2552,12 +2564,12 @@ AUTH-9p1q2r<span class="c-dim">⇥</span>P1<span class="c-dim">⇥</span>open<sp
           <tbody>
             <tr>
               <td><strong>Narrow (&lt;80 cols, e.g. 60)</strong></td>
-              <td>Fixed left columns (<code>ID</code> sized to <code>max(2, max_id_len)</code>, <code>PRI</code> = 5, <code>STATE</code> = 10, <code>R C</code> = 5) stay intact; fluid <code>TITLE</code> shrinks and truncates with <code>…</code>. <code>label list</code> omits the <code>DISTRIBUTION</code> bar below 72 cols.</td>
+              <td>Fixed left columns (<code>ID</code> sized to <code>max(2, max_id_len)</code>, <code>PRI</code> = 5, <code>STATE</code> = 10, <code>R C D</code> = 7) stay intact; fluid <code>TITLE</code> shrinks and truncates with <code>…</code>. <code>label list</code> omits the <code>DISTRIBUTION</code> bar below 72 cols.</td>
               <td><code>ticket show</code> collapses 2-column <code>State:</code>/<code>Priority:</code> onto separate lines below 68 cols; long <code>Created:</code>/<code>Claimed:</code> lines wrap under the author; <code>───</code> rules and prose wrap to viewport width (40-col floor).</td>
             </tr>
             <tr>
               <td><strong>Baseline (80 cols)</strong></td>
-              <td>Full headers, <code>R C</code> glyphs, and 20-cell <code>DISTRIBUTION</code> bars fit with 41–47 cols remaining for <code>TITLE</code>.</td>
+              <td>Full headers, <code>R C D</code> glyphs, and 20-cell <code>DISTRIBUTION</code> bars fit with 39–45 cols remaining for <code>TITLE</code>.</td>
               <td>2-column <code>State:</code>/<code>Priority:</code> metadata row, 80-col <code>───</code> rules, and 80-col-safe conflict cards.</td>
             </tr>
             <tr>
@@ -2577,11 +2589,11 @@ AUTH-9p1q2r<span class="c-dim">⇥</span>P1<span class="c-dim">⇥</span>open<sp
             <div class="term-bar"><span><span class="term-dots"><i></i><i></i><i></i></span>Narrow TTY · 60 columns</span><span>1-col metadata collapse &amp; 60-col wrap</span></div>
             <pre class="term-ruler">123456789012345678901234567890123456789012345678901234567890</pre>
             <pre class="term-body"><span class="c-prompt">$</span> nitpicking query list
-<span class="c-dim">ID           PRI  STATE     R C  TITLE</span>
-<span class="c-cyan b">AUTH-7k2m9p</span>  <span class="c-red b">P0</span>   <span class="c-green">open</span>      <span class="c-green b">✓</span> <span class="c-dim">-</span>  Fix JWT expiry off-by-one…
-<span class="c-cyan b">AUTH-4c5d6e</span>  <span class="c-yellow b">P1</span>   <span class="c-green">open</span>      <span class="c-dim">-</span> <span class="c-magenta b">●</span>  Rotate signing keys withou…
+<span class="c-dim">ID           PRI  STATE     R C D  TITLE</span>
+<span class="c-cyan b">AUTH-7k2m9p</span>  <span class="c-red b">P0</span>   <span class="c-green">open</span>      <span class="c-green b">✓</span> <span class="c-dim">-</span> <span class="c-dim">-</span>  Fix JWT expiry off-by-on…
+<span class="c-cyan b">AUTH-4c5d6e</span>  <span class="c-yellow b">P1</span>   <span class="c-green">open</span>      <span class="c-dim">-</span> <span class="c-magenta b">●</span> <span class="c-cyan b">+</span>  Rotate signing keys with…
 
-<span class="c-dim">2 tickets  ·  R: ✓ ready, C: ● claimed</span>
+<span class="c-dim">2 tickets  ·  R: ✓ ready, C: ● claimed, D: + has descendants</span>
 <span class="c-dim">Hint: Some titles were truncated; pass --no-trunc to show</span>
 <span class="c-dim">      full titles.</span>
 
@@ -2608,12 +2620,12 @@ AUTH-9p1q2r<span class="c-dim">⇥</span>P1<span class="c-dim">⇥</span>open<sp
             <div class="term-bar"><span><span class="term-dots"><i></i><i></i><i></i></span>Wide TTY · 120 columns</span><span>Fluid <code>TITLE</code> expansion with zero truncation</span></div>
             <pre class="term-ruler">123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890</pre>
             <pre class="term-body"><span class="c-prompt">$</span> nitpicking query list
-<span class="c-dim">ID           PRI  STATE     R C  TITLE</span>
-<span class="c-cyan b">AUTH-7k2m9p</span>  <span class="c-red b">P0</span>   <span class="c-green">open</span>      <span class="c-green b">✓</span> <span class="c-dim">-</span>  Fix JWT expiry off-by-one at midnight UTC
-<span class="c-cyan b">AUTH-4c5d6e</span>  <span class="c-yellow b">P1</span>   <span class="c-green">open</span>      <span class="c-dim">-</span> <span class="c-magenta b">●</span>  Rotate signing keys without dropping sessions
-<span class="c-cyan b">AUTH-9p1q2r</span>  <span class="c-yellow b">P1</span>   <span class="c-green">open</span>      <span class="c-dim">-</span> <span class="c-dim">-</span>  Add OAuth PKCE verifier validation for mobile and desktop clients
+<span class="c-dim">ID           PRI  STATE     R C D  TITLE</span>
+<span class="c-cyan b">AUTH-7k2m9p</span>  <span class="c-red b">P0</span>   <span class="c-green">open</span>      <span class="c-green b">✓</span> <span class="c-dim">-</span> <span class="c-dim">-</span>  Fix JWT expiry off-by-one at midnight UTC
+<span class="c-cyan b">AUTH-4c5d6e</span>  <span class="c-yellow b">P1</span>   <span class="c-green">open</span>      <span class="c-dim">-</span> <span class="c-magenta b">●</span> <span class="c-cyan b">+</span>  Rotate signing keys without dropping sessions
+<span class="c-cyan b">AUTH-9p1q2r</span>  <span class="c-yellow b">P1</span>   <span class="c-green">open</span>      <span class="c-dim">-</span> <span class="c-dim">-</span> <span class="c-dim">-</span>  Add OAuth PKCE verifier validation for mobile and desktop clients
 
-<span class="c-dim">3 tickets  ·  R: ✓ ready, C: ● claimed</span></pre>
+<span class="c-dim">3 tickets  ·  R: ✓ ready, C: ● claimed, D: + has descendants</span></pre>
           </div></div>
         </div>
 
@@ -2623,17 +2635,17 @@ AUTH-9p1q2r<span class="c-dim">⇥</span>P1<span class="c-dim">⇥</span>open<sp
             <span class="lineage">Maximum <code>NPB1-TYPE-002</code> prefix across <code>query list</code>, depth-5 <code>rel tree</code>, <code>comment search</code>, and <code>bundle merge</code></span>
           </div>
           <p>
-            Even with a 17-character <code>TicketID</code> and 25-character <code>CommentID</code>, fixed columns leave 41 columns for <code>TITLE</code> in <code>query list</code> and 32 columns at depth 5 in <code>rel tree</code>, while <code>comment search</code> and <code>bundle merge</code> wrap long author/timestamp tails cleanly onto indented continuation lines.
+            Even with a 17-character <code>TicketID</code> and 25-character <code>CommentID</code>, fixed columns leave 39 columns for <code>TITLE</code> in <code>query list</code> and 32 columns at depth 5 in <code>rel tree</code>, while <code>comment search</code> and <code>bundle merge</code> wrap long author/timestamp tails cleanly onto indented continuation lines.
           </p>
           <div class="term-wrap"><div class="term-frame">
             <div class="term-bar"><span><span class="term-dots"><i></i><i></i><i></i></span>TTY · 80 columns</span><span>10-char prefix stress tests (<code>NITPICKING-*</code>)</span></div>
             <pre class="term-ruler">12345678901234567890123456789012345678901234567890123456789012345678901234567890</pre>
             <pre class="term-body"><span class="c-prompt">$</span> nitpicking query list
-<span class="c-dim">ID                 PRI  STATE     R C  TITLE</span>
-<span class="c-cyan b">NITPICKING-7k2m9p</span>  <span class="c-red b">P0</span>   <span class="c-green">open</span>      <span class="c-green b">✓</span> <span class="c-dim">-</span>  Fix JWT expiry off-by-one at midnight UTC
-<span class="c-cyan b">NITPICKING-a1b2c3</span>  <span class="c-yellow b">P1</span>   <span class="c-green">open</span>      <span class="c-dim">-</span> <span class="c-magenta b">●</span>  Rotate signing keys without dropping ses…
+<span class="c-dim">ID                 PRI  STATE     R C D  TITLE</span>
+<span class="c-cyan b">NITPICKING-7k2m9p</span>  <span class="c-red b">P0</span>   <span class="c-green">open</span>      <span class="c-green b">✓</span> <span class="c-dim">-</span> <span class="c-dim">-</span>  Fix JWT expiry off-by-one at midnight…
+<span class="c-cyan b">NITPICKING-a1b2c3</span>  <span class="c-yellow b">P1</span>   <span class="c-green">open</span>      <span class="c-dim">-</span> <span class="c-magenta b">●</span> <span class="c-cyan b">+</span>  Rotate signing keys without dropping s…
 
-<span class="c-dim">2 tickets  ·  R: ✓ ready, C: ● claimed</span>
+<span class="c-dim">2 tickets  ·  R: ✓ ready, C: ● claimed, D: + has descendants</span>
 <span class="c-dim">Hint: Some titles were truncated; pass --no-trunc to show full titles.</span>
 
 <span class="c-prompt">$</span> nitpicking rel tree NITPICKING-5d6e7f
@@ -2984,7 +2996,7 @@ AUTH-9p1q2r<span class="c-dim">⇥</span>P1<span class="c-dim">⇥</span>open<sp
             <tr>
               <td>Privileged command controlling-terminal challenge (<a href="#sec-batch">Sections 15</a>–<a href="#sec-confirmations">16</a>)</td>
               <td><code>NP-NITPICKING-002</code>, <code>NP-CMD-TICKET-006</code>, <code>NP-FLAGS-004</code></td>
-              <td>The specification leaves confirmation prompts to the implementation. This design gates the 9 <code>nitpicking</code>-only workspace-mutating operations (<code>ticket delete</code>, <code>state close-completed</code> without <code>--dry-run</code>, <code>claim break</code>, <code>workspace init</code>, <code>workspace fix search_index</code>, <code>workspace reset</code>, <code>workspace upgrade</code> when the stored schema is older than current, <code>bundle restore</code>, and <code>bundle merge</code> without <code>--dry-run</code>) behind a 4-character Crockford Base32 challenge on the controlling terminal (<code>/dev/tty</code> / <code>CONIN$</code>+<code>CONOUT$</code>) with no bypass flag, while still enforcing <code>--children</code>, <code>--claim-token</code>, and <code>--overwrite</code>.</td>
+              <td>The specification leaves confirmation prompts to the implementation. This design gates the 10 <code>nitpicking</code>-only workspace-mutating operations (<code>ticket delete</code>, <code>state close-completed</code> without <code>--dry-run</code>, <code>claim break</code>, <code>workspace init</code>, <code>workspace fix search_index</code>, <code>workspace fix local_claims</code> (except <code>--dry-run</code>, or when no claim is damaged), <code>workspace reset</code>, <code>workspace upgrade</code> when the stored schema is older than current, <code>bundle restore</code>, and <code>bundle merge</code> without <code>--dry-run</code>) behind a 4-character Crockford Base32 challenge on the controlling terminal (<code>/dev/tty</code> / <code>CONIN$</code>+<code>CONOUT$</code>) with no bypass flag, while still enforcing <code>--children</code>, <code>--claim-token</code>, and <code>--overwrite</code>.</td>
             </tr>
             <tr>
               <td><code>comment show</code> &amp; <code>CommentID</code> (<a href="#sec-search">Section 13</a>)</td>
@@ -2999,7 +3011,7 @@ AUTH-9p1q2r<span class="c-dim">⇥</span>P1<span class="c-dim">⇥</span>open<sp
             <tr>
               <td><code>version</code> specification &amp; bundle formats (<a href="#sec-confirmations">Section 16</a>)</td>
               <td><code>NP-CMD-VERSION-001</code>, <code>NP-FLAGS-007</code></td>
-              <td>Shows the supported specification version (<code>spec: 1.3.0</code>) and every supported bundle format version (<code>bundle formats: 1</code>), matching the version written by <code>bundle create</code> and <code>bundle combine</code>.</td>
+              <td>Shows the supported specification version (<code>spec: 1.4.0</code>) and every supported bundle format version (<code>bundle formats: 1</code>), matching the version written by <code>bundle create</code> and <code>bundle combine</code>.</td>
             </tr>
             <tr>
               <td>Crockford Base32 IDs &amp; sorted blockers (<a href="#sec-blocked">Section 4</a>)</td>

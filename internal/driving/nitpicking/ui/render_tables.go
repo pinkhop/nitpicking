@@ -38,7 +38,7 @@ func RenderReady(tickets []*core.TicketView, orderBy []string, trunc bool, cfg D
 			anyTrunc = true
 		}
 		line := new(fieldLine).styled(theme.CyanBold, padRight(tv.TicketID, idWidth)).
-			text("  ").priority(tv.Priority, theme).
+			text("  ").paddedPriority(tv.Priority, theme.priorityStyle(tv.Priority)).
 			text("  ").startField().text(title)
 		sb.WriteString(line.render(cfg, theme))
 	}
@@ -79,7 +79,7 @@ func RenderQueryList(tickets []*core.TicketView, orderBy []string, trunc bool, e
 			idStyle, titleStyle = theme.Cyan, theme.Dim
 		}
 		line := new(fieldLine).styled(idStyle, padRight(tv.TicketID, idWidth)).
-			text("  ").priority(tv.Priority, theme).
+			text("  ").paddedPriority(tv.Priority, theme.priorityStyle(tv.Priority)).
 			text("  ").paddedState(tv.State, 8, theme).
 			text("  ").flag(tv.Ready, theme.GreenBold, "✓", theme).
 			text(" ").flag(tv.Claimed, theme.MagentaBold, "●", theme).
@@ -115,7 +115,7 @@ func RenderClaimList(tickets []*core.TicketView, orderBy []string, now time.Time
 			sb.WriteByte('\n')
 		}
 		titleLine := new(fieldLine).styled(theme.CyanBold, padRight(tv.TicketID, idWidth)).
-			text("  ").priority(tv.Priority, theme).
+			text("  ").paddedPriority(tv.Priority, theme.priorityStyle(tv.Priority)).
 			text("  ").paddedState(tv.State, 8, theme).
 			text("  ").startField().text(cfg.storedLine(tv.Title))
 		sb.WriteString(titleLine.render(cfg, theme))
@@ -163,7 +163,7 @@ func RenderQueryBlocked(tickets []*core.TicketView, orderBy []string, trunc bool
 			anyTrunc = true
 		}
 		titleLine := new(fieldLine).styled(theme.CyanBold, padRight(tv.TicketID, idWidth)).
-			text("  ").priority(tv.Priority, theme).
+			text("  ").paddedPriority(tv.Priority, theme.priorityStyle(tv.Priority)).
 			text("  ").flag(tv.Claimed, theme.MagentaBold, "●", theme).
 			text("  ").startField().text(title)
 		sb.WriteString(titleLine.render(cfg, theme))
@@ -214,7 +214,7 @@ func RenderQuerySearch(hits []core.QuerySearchHit, query string, includeComments
 		}
 		tv := h.Ticket
 		titleLine := new(fieldLine).styled(theme.CyanBold, padRight(tv.TicketID, idWidth)).
-			text("  ").priority(tv.Priority, theme).
+			text("  ").paddedPriority(tv.Priority, theme.priorityStyle(tv.Priority)).
 			text("  ").paddedState(tv.State, 8, theme).
 			text("  ").flag(tv.Ready, theme.GreenBold, "✓", theme).
 			text(" ").flag(tv.Claimed, theme.MagentaBold, "●", theme).

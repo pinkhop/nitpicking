@@ -482,7 +482,7 @@ func RenderRelGraph(res core.RelGraphResult, trunc bool, cfg DisplayConfig, them
 		}
 		title, _ := truncateDisplay(cfg.storedLine(tv.Title), max(16, cfg.Width-len(tv.TicketID)-20), trunc)
 		titleLine := new(fieldLine).styled(theme.CyanBold, tv.TicketID).
-			text("  ").priority(tv.Priority, theme).
+			text("  ").paddedPriority(tv.Priority, theme.priorityStyle(tv.Priority)).
 			text("  ").paddedState(tv.State, 8, theme).
 			text("  ").flag(tv.Claimed, theme.MagentaBold, "●", theme).
 			text("  ").startField().text(title)
@@ -545,7 +545,7 @@ func RenderRelTree(res core.RelTreeResult, trunc bool, cfg DisplayConfig, theme 
 	}
 	sb.WriteString(theme.S(theme.Dim, "  PRI  STATE     HIERARCHY") + "\n")
 
-	const treeColumn = 16 // Where the tree starts, after the marker, priority, and state.
+	const treeColumn = 17 // Where the tree starts, after the marker, priority, and state.
 
 	cycleParentID := ""
 	if res.CycleDetected {
@@ -563,18 +563,11 @@ func RenderRelTree(res core.RelTreeResult, trunc bool, cfg DisplayConfig, theme 
 			priorityStyle, titleStyle = theme.Dim, theme.Dim
 		}
 		collapsedSuffix := ""
+		suffixWidth := 0
 		if !n.Expanded && n.ChildCount > 0 {
 			anyCollapsed = true
 			collapsedSuffix = fmt.Sprintf("(+%d children)", n.ChildCount)
-		}
-		title := cfg.storedLine(n.Title)
-		if trunc && cfg.IsTTY {
-			budget := max(12, cfg.Width-18-displayWidth(prefix)-len(n.TicketID)-2-displayWidth(" "+collapsedSuffix))
-			var t bool
-			title, t = truncateDisplay(title, budget, true)
-			if t {
-				anyTrunc = true
-			}
+			suffixWidth = 1 + displayWidth(collapsedSuffix)
 		}
 
 		hasCycleGhost := res.CycleDetected && n.TicketID == cycleParentID
@@ -589,7 +582,7 @@ func RenderRelTree(res core.RelTreeResult, trunc bool, cfg DisplayConfig, theme 
 		} else {
 			line.text(" ")
 		}
-		line.text(" ").styled(priorityStyle, string(n.Priority)).text("  ").paddedState(n.State, 8, theme).text("  ")
+		line.text(" ").paddedPriority(n.Priority, priorityStyle).text("  ").paddedState(n.State, 8, theme).text("  ")
 		// Continuation lines keep the rails that lead to later siblings and to children.
 		rail := strings.Repeat(" ", treeColumn) + childPrefix
 		if totalChildren > 0 {
@@ -598,7 +591,19 @@ func RenderRelTree(res core.RelTreeResult, trunc bool, cfg DisplayConfig, theme 
 		if !isRoot {
 			line.styled(theme.Dim, prefix)
 		}
-		line.styled(idStyle, n.TicketID).text("  ").startField().styled(titleStyle, title).withRail(rail)
+		line.styled(idStyle, n.TicketID).text("  ").startField()
+
+		title := cfg.storedLine(n.Title)
+		if trunc && cfg.IsTTY {
+			budget := max(12, cfg.Width-line.fieldColumn-suffixWidth)
+			var t bool
+			title, t = truncateDisplay(title, budget, true)
+			if t {
+				anyTrunc = true
+			}
+		}
+
+		line.styled(titleStyle, title).withRail(rail)
 		if collapsedSuffix != "" {
 			line.text(" ").styled(theme.Dim, collapsedSuffix)
 		}

@@ -49,22 +49,22 @@ func longFieldCases() []longFieldCase {
 		return RenderBundleMerge(core.BundleMergeResult{InputPath: "a.npb", Report: report}, cfg, th)
 	}
 	return []longFieldCase{
-		{"ready title", 16, "", func(s string, cfg DisplayConfig, th Theme) string {
+		{"ready title", 17, "", func(s string, cfg DisplayConfig, th Theme) string {
 			return RenderReady(titled(s), nil, false, cfg, th)
 		}},
-		{"query list title", 31, "", func(s string, cfg DisplayConfig, th Theme) string {
+		{"query list title", 32, "", func(s string, cfg DisplayConfig, th Theme) string {
 			return RenderQueryList(titled(s), nil, false, "", cfg, th)
 		}},
-		{"query blocked title", 19, "", func(s string, cfg DisplayConfig, th Theme) string {
+		{"query blocked title", 20, "", func(s string, cfg DisplayConfig, th Theme) string {
 			return RenderQueryBlocked(titled(s), nil, false, cfg, th)
 		}},
-		{"claim list title", 26, "", func(s string, cfg DisplayConfig, th Theme) string {
+		{"claim list title", 27, "", func(s string, cfg DisplayConfig, th Theme) string {
 			return RenderClaimList(titled(s), nil, now, cfg, th)
 		}},
 		{"claim list author", 15, "", func(s string, cfg DisplayConfig, th Theme) string {
 			return RenderClaimList(claimedBy(s), nil, now, cfg, th)
 		}},
-		{"query search title", 31, "", func(s string, cfg DisplayConfig, th Theme) string {
+		{"query search title", 32, "", func(s string, cfg DisplayConfig, th Theme) string {
 			return RenderQuerySearch([]core.QuerySearchHit{{Ticket: titled(s)[0]}}, "zz", false, cfg, th)
 		}},
 		{"query search author", 15, "", func(s string, cfg DisplayConfig, th Theme) string {
@@ -74,14 +74,14 @@ func longFieldCases() []longFieldCase {
 		{"comment search author", 12, "", func(s string, cfg DisplayConfig, th Theme) string {
 			return RenderCommentSearch([]core.CommentMatch{{TicketID: id, Comment: comment(s), MatchedAuthor: true}}, "zz", cfg, th)
 		}},
-		{"rel graph title", 29, "", func(s string, cfg DisplayConfig, th Theme) string {
+		{"rel graph title", 30, "", func(s string, cfg DisplayConfig, th Theme) string {
 			return RenderRelGraph(core.RelGraphResult{Nodes: titled(s)}, false, cfg, th)
 		}},
-		{"rel tree root title", 28, "", func(s string, cfg DisplayConfig, th Theme) string {
+		{"rel tree root title", 29, "", func(s string, cfg DisplayConfig, th Theme) string {
 			root := &core.TreeNode{TicketID: id, Title: s, Priority: crdt.PriorityP1, State: crdt.StateOpen}
 			return RenderRelTree(core.RelTreeResult{Root: root}, false, cfg, th)
 		}},
-		{"rel tree title above a sibling and a child", 31, strings.Repeat(" ", 16) + "|  |", func(s string, cfg DisplayConfig, th Theme) string {
+		{"rel tree title above a sibling and a child", 32, strings.Repeat(" ", 17) + "|  |", func(s string, cfg DisplayConfig, th Theme) string {
 			node := func(title string, children ...*core.TreeNode) *core.TreeNode {
 				return &core.TreeNode{TicketID: id, Title: title, Priority: crdt.PriorityP1, State: crdt.StateOpen, Expanded: true, Children: children}
 			}

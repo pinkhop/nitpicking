@@ -300,11 +300,11 @@ func TestRenderRelTree_ParentCycles(t *testing.T) {
 		}
 		wantASCII := strings.Join([]string{
 			"  PRI  STATE     HIERARCHY",
-			"  P2  open      APP-cccccc  Cycle C",
-			"  P2  open      \\- APP-bbbbbb  Cycle B",
-			"> P2  open         \\- APP-aaaaaa  Cycle A",
-			"  P3  open            |- APP-hhhhhh  Hanging branch",
-			"                      \\- APP-cccccc [cycle]",
+			"  P2   open      APP-cccccc  Cycle C",
+			"  P2   open      \\- APP-bbbbbb  Cycle B",
+			"> P2   open         \\- APP-aaaaaa  Cycle A",
+			"  P3   open            |- APP-hhhhhh  Hanging branch",
+			"                       \\- APP-cccccc [cycle]",
 			"",
 			"> focused ticket  |  (+N children) collapsed branch",
 			"",
@@ -321,7 +321,7 @@ func TestRenderRelTree_ParentCycles(t *testing.T) {
 		if strings.Contains(gotRich, "[parent_cycle]") {
 			t.Fatalf("unexpected [parent_cycle] banner in colored output:\n%s", gotRich)
 		}
-		wantCycleLine := "                " + richTheme.S(richTheme.Dim, "      └─ ") + richTheme.S(richTheme.Cyan, "APP-cccccc") + " " + richTheme.S(richTheme.RedBold, "[cycle]")
+		wantCycleLine := "                 " + richTheme.S(richTheme.Dim, "      └─ ") + richTheme.S(richTheme.Cyan, "APP-cccccc") + " " + richTheme.S(richTheme.RedBold, "[cycle]")
 		if !strings.Contains(gotRich, wantCycleLine) {
 			t.Fatalf("expected colored inline [cycle] row %q in:\n%q", wantCycleLine, gotRich)
 		}
@@ -353,8 +353,8 @@ func TestRenderRelTree_ParentCycles(t *testing.T) {
 		// Then
 		want := strings.Join([]string{
 			"  PRI  STATE     HIERARCHY",
-			"> P2  open      APP-self00  Self loop",
-			"                \\- APP-self00 [cycle]",
+			"> P2   open      APP-self00  Self loop",
+			"                 \\- APP-self00 [cycle]",
 			"",
 			"> focused ticket  |  (+N children) collapsed branch",
 			"",
@@ -408,10 +408,10 @@ func TestRenderRelTree_ParentCycles(t *testing.T) {
 		// Then: "|  " rail stays intact between Cycle B and Sibling branch.
 		wantASCII := strings.Join([]string{
 			"  PRI  STATE     HIERARCHY",
-			"  P2  open      APP-cccccc  Cycle C",
-			"> P2  open      |- APP-bbbbbb  Cycle B",
-			"                |  \\- APP-cccccc [cycle]",
-			"  P3  open      \\- APP-zzzzzz  Sibling branch (+1 children)",
+			"  P2   open      APP-cccccc  Cycle C",
+			"> P2   open      |- APP-bbbbbb  Cycle B",
+			"                 |  \\- APP-cccccc [cycle]",
+			"  P3   open      \\- APP-zzzzzz  Sibling branch (+1 children)",
 			"",
 			"> focused ticket  |  (+N children) collapsed branch",
 			"Hint: Pass --expand siblings or --expand all to expand collapsed branches.",
@@ -424,7 +424,7 @@ func TestRenderRelTree_ParentCycles(t *testing.T) {
 		// When: rich TTY mode preserves Unicode "│  " rail down to [cycle].
 		richTheme := ui.NewTheme(true)
 		gotRich := ui.RenderRelTree(res, true, ui.DisplayConfig{IsTTY: true, Color: true, Width: 80}, richTheme)
-		wantRail := "                " + richTheme.S(richTheme.Dim, "│  └─ ") + richTheme.S(richTheme.Cyan, "APP-cccccc") + " " + richTheme.S(richTheme.RedBold, "[cycle]")
+		wantRail := "                 " + richTheme.S(richTheme.Dim, "│  └─ ") + richTheme.S(richTheme.Cyan, "APP-cccccc") + " " + richTheme.S(richTheme.RedBold, "[cycle]")
 		if !strings.Contains(gotRich, wantRail) {
 			t.Fatalf("expected Unicode continuation rail %q in:\n%q", wantRail, gotRich)
 		}

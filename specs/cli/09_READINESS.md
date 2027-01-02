@@ -1,6 +1,6 @@
 # 9. Read Model, Computed Readiness, and `reasons_not_ready`
 
-**NP-READINESS-001:** For any workspace state, every ticket read command MUST derive from one mutually consistent read model covering materialized fields (`ticket_id`, `title`, `description`, `acceptance_criteria`, `priority`, `state`, `author`, `parent`, `labels`, `created_at`, active `blocked_by`, `blocks`, and `related_to`, and chronological `comments`), computed properties (`ready`, `reasons_not_ready`, and `child_count`), and non-secret local claim metadata (`claimed`, `claim_author`, and `claimed_at`), while omitting `claim_token` (`NP-CLAIMS-006`). Specifically, `ticket show` exposes the complete 20-field `<Ticket>` view (`NP-NIT-008`), list and graph node views (`ready`, `query list`, `query closable`, and `rel graph` `nodes`) expose the 6-field `<TicketSummary>` projection (`NP-NIT-009`), and specialized read commands (`claim list`, `query blocked`, `query search`, `query tally`, `ticket progress`, `rel summary`, and `rel tree`) expose the specific subsets or aggregates defined for each command in its command chapter.
+**NP-READINESS-001:** For any workspace state, every ticket read command MUST derive from one mutually consistent read model covering materialized fields (`ticket_id`, `title`, `description`, `acceptance_criteria`, `priority`, `state`, `author`, `parent`, `labels`, `created_at`, active `blocked_by`, `blocks`, and `related_to`, and chronological `comments`), computed properties (`ready`, `reasons_not_ready`, and `child_count`), and non-secret local claim metadata (`claimed`, `claim_author`, and `claimed_at`), while omitting `claim_token` (`NP-CLAIMS-006`). Specifically, `ticket show` exposes the complete 20-field `<Ticket>` view (`NP-NIT-008`), list and graph node views (`ready`, `query list`, `query closable`, and `rel graph` `nodes`) expose the 7-field `<TicketSummary>` projection (`NP-NIT-009`), and specialized read commands (`claim list`, `query blocked`, `query search`, `query tally`, `ticket progress`, `rel summary`, and `rel tree`) expose the specific subsets or aggregates defined for each command in its command chapter.
 
 **NP-READINESS-002:** For non-open tickets, computed readiness MUST populate as follows:
 
@@ -11,7 +11,7 @@
 
 | Canonical Order | Condition Token | Active When |
 | --- | --- | --- |
-| 1 | `claimed` | The ticket currently holds an active local claim. |
+| 1 | `claimed` | The ticket currently holds an active local claim (`NP-CLAIMS-008`). |
 | 2 | `blocked` | The ticket has at least one direct `blocked_by` relationship targeting a non-deleted ticket whose state is `open` or `deferred`. |
 | 3 | `ancestor_blocked` | At least one `open` ancestor reached by walking `parent` links upward from the ticket (stopping before any non-open, missing, or previously encountered cyclic ancestor per `NP-HIERARCHY-002`) has at least one direct `blocked_by` relationship targeting a non-deleted ticket whose state is `open` or `deferred`. |
 | 4 | `ancestor_closed` | Walking `parent` links upward encounters a non-open, missing, or cyclic ancestor, and the nearest such ancestor is a non-deleted `closed` ticket. |

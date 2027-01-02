@@ -545,3 +545,88 @@ func TestHeaderlessViews_PipedOutput_KeepPriorityUnpadded(t *testing.T) {
 		})
 	}
 }
+
+func TestRenderLabelList_AnyTerminalWidth_RulesMatchRowWidth(t *testing.T) {
+	t.Parallel()
+
+	const narrowestTable = 44 // LABEL keeps 14 columns, however narrow the terminal is.
+	widths := []struct {
+		terminal        int
+		table           int
+		hasDistribution bool
+	}{
+		{terminal: 30, table: narrowestTable},
+		{terminal: 44, table: narrowestTable},
+		{terminal: 47, table: 45},
+		{terminal: 60, table: 58},
+		{terminal: 71, table: 69},
+		{terminal: 72, table: 72, hasDistribution: true},
+		{terminal: 78, table: 78, hasDistribution: true},
+		{terminal: 79, table: 79, hasDistribution: true},
+		{terminal: 80, table: 79, hasDistribution: true},
+		{terminal: 81, table: 80, hasDistribution: true},
+		{terminal: 95, table: 94, hasDistribution: true},
+		{terminal: 100, table: 94, hasDistribution: true},
+		{terminal: 120, table: 94, hasDistribution: true},
+	}
+	for _, width := range widths {
+		for _, color := range []bool{false, true} {
+			for _, trunc := range []bool{false, true} {
+				t.Run(fmt.Sprintf("width=%d/color=%t/trunc=%t", width.terminal, color, trunc), func(t *testing.T) {
+					t.Parallel()
+
+					// Given: three keys, whose labels are short, too long for any LABEL column, and wide.
+					groups := []core.LabelListGroup{
+						{Key: "area", Values: []core.LabelValueStat{
+							{Value: "cli", Total: 4, Open: 2, Deferred: 1, Closed: 1},
+							{Value: strings.Repeat("x", 60), Total: 3, Closed: 3},
+						}},
+						{Key: "team", Values: []core.LabelValueStat{{Value: strings.Repeat("界", 30), Total: 2, Deferred: 2}}},
+						{Key: "type", Values: []core.LabelValueStat{{Value: "fix", Total: 99999, Open: 99999}}},
+					}
+					cfg := DisplayConfig{IsTTY: true, Color: color, Color256: color, Width: width.terminal}
+
+					// When
+					output := RenderLabelList(groups, trunc, cfg, NewThemeForConfig(cfg))
+
+					// Then
+					if hasColor := output != ansi.Strip(output); hasColor != color {
+						t.Fatalf("expected color=%t, got:\n%q", color, output)
+					}
+					lines := strings.Split(ansi.Strip(output), "\n")
+					if got := strings.Contains(lines[0], "DISTRIBUTION"); got != width.hasDistribution {
+						t.Errorf("expected DISTRIBUTION shown=%t, got header %q", width.hasDistribution, lines[0])
+					}
+					rules, rows := 0, 0
+					for _, line := range lines[1:] {
+						isRule := line != "" && strings.Trim(line, "─") == ""
+						isRow := strings.HasPrefix(line, "area:") || strings.HasPrefix(line, "team:") || strings.HasPrefix(line, "type:")
+						if !isRule && !isRow {
+							continue
+						}
+						if got := columnsOnWidestTerminal(line); got != width.table {
+							t.Errorf("expected %d columns, got %d: %q", width.table, got, line)
+						}
+						if isRule {
+							rules++
+							continue
+						}
+						rows++
+						counts, _, _ := strings.Cut(line, "  [")
+						headerThroughCounts, _, _ := strings.Cut(lines[0], "  DISTRIBUTION")
+						if want, got := columnsOnWidestTerminal(counts), columnsOnWidestTerminal(headerThroughCounts); got != want {
+							t.Errorf("expected CLOSED to end in column %d like its counts, got %d:\n%s\n%s", want, got, lines[0], line)
+						}
+						if got := strings.HasSuffix(line, "]"); got != width.hasDistribution {
+							t.Errorf("expected row to end with a bar=%t: %q", width.hasDistribution, line)
+						}
+					}
+					// One rule under the header, one between each pair of keys, and one above the footer.
+					if rules != 4 || rows != 4 {
+						t.Errorf("expected 4 rules and 4 rows, got %d and %d:\n%s", rules, rows, strings.Join(lines, "\n"))
+					}
+				})
+			}
+		}
+	}
+}

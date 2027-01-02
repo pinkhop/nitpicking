@@ -316,30 +316,36 @@ func RenderLabelList(groups []core.LabelListGroup, trunc bool, cfg DisplayConfig
 		return theme.S(theme.Dim, "No labels are in use.") + "\n"
 	}
 
+	const barColW = 2 + stackedBarCells + 2 // The gap before the bar, its cells, and its brackets.
+	countHeaders := fmt.Sprintf("  %5s  %6s  %5s  %6s", "TOTAL", "OPEN", "DEF", "CLOSED")
+	countColsW := displayWidth(countHeaders)
+
 	showDist := cfg.Width >= 72
-	labelColW := 25
-	if cfg.Width > 80 {
-		labelColW = min(40, 25+(cfg.Width-80))
-	} else if !showDist {
-		labelColW = max(14, cfg.Width-32)
+	var labelColW, tableW int
+	if showDist {
+		fixedColsW := countColsW + barColW
+		// LABEL takes 25 columns at 80, grows on wider terminals, and shrinks only if the
+		// table would not fit.
+		labelColW = min(40, 25+max(0, cfg.Width-80), cfg.Width-fixedColsW)
+		tableW = labelColW + fixedColsW
+	} else {
+		labelColW = max(14, cfg.Width-countColsW-2)
+		tableW = labelColW + countColsW
 	}
 
 	var sb strings.Builder
-	ruleW := min(cfg.Width, 80)
+	header := padRight("LABEL", labelColW) + countHeaders
 	if showDist {
-		fmt.Fprintf(&sb, "%s\n", theme.S(theme.Dim, fmt.Sprintf("%s  %5s  %6s  %5s  %6s  DISTRIBUTION",
-			padRight("LABEL", labelColW), "TOTAL", "OPEN", "DEF", "CLOSED")))
-	} else {
-		fmt.Fprintf(&sb, "%s\n", theme.S(theme.Dim, fmt.Sprintf("%s  %5s  %6s  %5s  %6s",
-			padRight("LABEL", labelColW), "TOTAL", "OPEN", "DEF", "CLOSED")))
+		header += "  DISTRIBUTION"
 	}
-	sb.WriteString(theme.Rule(ruleW) + "\n")
+	fmt.Fprintf(&sb, "%s\n", theme.S(theme.Dim, header))
+	sb.WriteString(theme.Rule(tableW) + "\n")
 
 	totalLabels := 0
 	anyTrunc := false
 	for gi, g := range groups {
 		if gi > 0 {
-			sb.WriteString(theme.Rule(ruleW) + "\n")
+			sb.WriteString(theme.Rule(tableW) + "\n")
 		}
 		for _, v := range g.Values {
 			totalLabels++
@@ -357,7 +363,7 @@ func RenderLabelList(groups []core.LabelListGroup, trunc bool, cfg DisplayConfig
 				defStr = theme.S(theme.Yellow, defStr)
 			}
 			if showDist {
-				bar := renderStackedBar20(v.Open, v.Deferred, v.Closed, v.Total, theme)
+				bar := renderStackedBar20(v.Open, v.Deferred, v.Closed, theme)
 				fmt.Fprintf(&sb, "%s  %5d  %s  %s  %s  %s\n",
 					theme.S(theme.Blue, padRight(labelLines[0], labelColW)),
 					v.Total,
@@ -378,7 +384,7 @@ func RenderLabelList(groups []core.LabelListGroup, trunc bool, cfg DisplayConfig
 			}
 		}
 	}
-	sb.WriteString(theme.Rule(ruleW) + "\n")
+	sb.WriteString(theme.Rule(tableW) + "\n")
 	fmt.Fprintf(&sb, "%s\n", theme.S(theme.Dim, fmt.Sprintf("%d labels (%d keys)  ·  %s open  %s deferred  ░ closed",
 		totalLabels, len(groups), theme.S(theme.Green, "█"), theme.S(theme.Yellow, "▒"))))
 	if anyTrunc {
@@ -387,50 +393,77 @@ func RenderLabelList(groups []core.LabelListGroup, trunc bool, cfg DisplayConfig
 	return sb.String()
 }
 
-func renderStackedBar20(open, def, closed, total int, theme Theme) string {
-	const cells = 20
+// stackedBarCells is the number of cells between the brackets of renderStackedBar20.
+const stackedBarCells = 20
 
-	// Counts from a damaged database can be negative, exceed the total, or be too large to
-	// multiply, and any of these would ask for a negative number of cells.
+func renderStackedBar20(open, def, closed int, theme Theme) string {
+	const cells = stackedBarCells
+
+	// Counts from a damaged database can be negative or too large to multiply;
+	// clamp each state count so every count*cells and their sum stay well within int.
 	const maxCount = math.MaxInt / (3 * cells)
-	open = min(max(0, open), maxCount)
-	def = min(max(0, def), maxCount)
-	closed = min(max(0, closed), maxCount)
-	total = min(max(total, open+def+closed), 3*maxCount)
-	if total <= 0 {
+	counts := [3]int{
+		min(max(0, open), maxCount),
+		min(max(0, def), maxCount),
+		min(max(0, closed), maxCount),
+	}
+	sum := counts[0] + counts[1] + counts[2]
+	if sum <= 0 {
 		return theme.S(theme.Dim, "["+strings.Repeat("░", cells)+"]")
 	}
-	oCells := (open * cells) / total
-	dCells := (def * cells) / total
-	cCells := cells - oCells - dCells
-	if open > 0 && oCells == 0 {
-		oCells = 1
-		if cCells > 0 {
-			cCells--
-		} else if dCells > 1 {
-			dCells--
+
+	var alloc [3]int
+	var rem [3]int
+	used := 0
+	for i, count := range counts {
+		if count == 0 {
+			continue
 		}
-	}
-	if def > 0 && dCells == 0 {
-		dCells = 1
-		if cCells > 0 {
-			cCells--
-		} else if oCells > 1 {
-			oCells--
+		alloc[i] = (count * cells) / sum
+		rem[i] = (count * cells) % sum
+		if alloc[i] == 0 {
+			// Keep every non-zero state visible with at least one cell, and
+			// clear its remainder so it does not claim another rounding cell.
+			alloc[i] = 1
+			rem[i] = 0
 		}
+		used += alloc[i]
 	}
-	if closed > 0 && cCells == 0 {
-		cCells = 1
-		if oCells > 1 {
-			oCells--
-		} else if dCells > 1 {
-			dCells--
+
+	// When two non-zero states are bumped to 1 and the third holds 19, reclaim
+	// the single extra cell from the dominant state.
+	for used > cells {
+		maxIdx := 0
+		for i, n := range alloc {
+			if n > alloc[maxIdx] {
+				maxIdx = i
+			}
 		}
+		alloc[maxIdx]--
+		used--
 	}
+
+	// Award any cells lost to floor division to the states with the largest
+	// remainders, breaking ties in display order (open, deferred, closed).
+	for used < cells {
+		bestIdx := 0
+		for i, r := range rem {
+			if r > rem[bestIdx] {
+				bestIdx = i
+			}
+		}
+		if rem[bestIdx] == 0 {
+			break
+		}
+		alloc[bestIdx]++
+		rem[bestIdx] = 0
+		used++
+	}
+
 	return theme.S(theme.Dim, "[") +
-		theme.S(theme.Green, strings.Repeat("█", oCells)) +
-		theme.S(theme.Yellow, strings.Repeat("▒", dCells)) +
-		theme.S(theme.Dim, strings.Repeat("░", cCells)) +
+		theme.S(theme.Green, strings.Repeat("█", alloc[0])) +
+		theme.S(theme.Yellow, strings.Repeat("▒", alloc[1])) +
+		theme.S(theme.Dim, strings.Repeat("░", alloc[2])) +
 		theme.S(theme.Dim, "]")
 }
 
